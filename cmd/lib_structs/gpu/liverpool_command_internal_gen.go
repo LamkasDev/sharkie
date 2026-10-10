@@ -25,10 +25,17 @@ func (z LiverpoolBindComputePipelineInternal) Msgsize() (s int) {
 func (z *LiverpoolBindPipelineInternal) MarshalHash() (o []byte, err error) {
 	var b []byte
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 49
-	o = append(o, 0xde, 0x0, 0x31)
-	o = hsp.AppendUint64(o, uint64(z.CbColorInfo0))
+	// map header, size 39
+	o = append(o, 0xde, 0x0, 0x27)
 	o = hsp.AppendUint64(o, uint64(z.CbShaderMask))
+	o = hsp.AppendArrayHeader(o, uint32(8))
+	for za0001 := range z.ColorTargets {
+		if oTemp, err := z.ColorTargets[za0001].MarshalHash(); err != nil {
+			return nil, err
+		} else {
+			o = hsp.AppendBytes(o, oTemp)
+		}
+	}
 	o = hsp.AppendUint32(o, z.DbDepthClearValue)
 	o = hsp.AppendUint64(o, uint64(z.DbDepthControl))
 	o = hsp.AppendUint64(o, uint64(z.DbDepthSize))
@@ -59,21 +66,11 @@ func (z *LiverpoolBindPipelineInternal) MarshalHash() (o []byte, err error) {
 	o = hsp.AppendUint64(o, uint64(z.PsInControl))
 	o = hsp.AppendUint64(o, uint64(z.PsInputAddress))
 	o = hsp.AppendArrayHeader(o, uint32(32))
-	for za0001 := range z.PsInputControls {
-		o = hsp.AppendUint32(o, z.PsInputControls[za0001])
+	for za0002 := range z.PsInputControls {
+		o = hsp.AppendUint32(o, z.PsInputControls[za0002])
 	}
-	o = hsp.AppendUint64(o, uint64(z.RtAttrib))
-	o = hsp.AppendUint64(o, uint64(z.RtBase))
-	o = hsp.AppendUint64(o, uint64(z.RtBlendControl))
-	o = hsp.AppendUint32(o, z.RtClearWord0)
-	o = hsp.AppendUint32(o, z.RtClearWord1)
 	o = hsp.AppendUint64(o, uint64(z.RtColorControl))
-	o = hsp.AppendUint16(o, z.RtHeight)
-	o = hsp.AppendUint64(o, uint64(z.RtPitch))
-	o = hsp.AppendUint32(o, z.RtSlice)
 	o = hsp.AppendUint64(o, uint64(z.RtTargetMask))
-	o = hsp.AppendUint64(o, uint64(z.RtView))
-	o = hsp.AppendUint16(o, z.RtWidth)
 	o = hsp.AppendUint64(o, uint64(z.SpiShaderColFormat))
 	o = hsp.AppendUint64(o, uint64(z.SpiShaderZFormat))
 	o = hsp.AppendUint64(o, uint64(z.SpiVsOutConfig))
@@ -84,7 +81,11 @@ func (z *LiverpoolBindPipelineInternal) MarshalHash() (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *LiverpoolBindPipelineInternal) Msgsize() (s int) {
-	s = 3 + hsp.Uint64Size + hsp.Uint64Size + 18 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 20 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 8 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 22 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 16 + hsp.ArrayHeaderSize + (int(32) * (hsp.Uint32Size)) + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 13 + hsp.Uint32Size + 13 + hsp.Uint32Size + hsp.Uint64Size + 9 + hsp.Uint16Size + hsp.Uint64Size + 8 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 8 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 13 + hsp.Uint32Size + hsp.Uint64Size
+	s = 3 + hsp.Uint64Size + 13 + hsp.ArrayHeaderSize
+	for za0001 := range z.ColorTargets {
+		s += z.ColorTargets[za0001].Msgsize()
+	}
+	s += 18 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 20 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 8 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 22 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 16 + hsp.ArrayHeaderSize + (int(32) * (hsp.Uint32Size)) + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 13 + hsp.Uint32Size + hsp.Uint64Size
 	return
 }
 
@@ -122,6 +123,32 @@ func (z *LiverpoolBindResourcesInternal) MarshalHash() (o []byte, err error) {
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *LiverpoolBindResourcesInternal) Msgsize() (s int) {
 	s = 1 + 15 + z.ComputeContext.Msgsize() + hsp.Uint64Size + hsp.Uint64Size + 16 + z.FragmentContext.Msgsize() + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 13 + hsp.Uint32Size + 14 + z.VertexContext.Msgsize() + hsp.Uint64Size
+	return
+}
+
+// MarshalHash marshals for hash
+func (z *LiverpoolColorTarget) MarshalHash() (o []byte, err error) {
+	var b []byte
+	o = hsp.Require(b, z.Msgsize())
+	// map header, size 11
+	o = append(o, 0x8b)
+	o = hsp.AppendUint64(o, uint64(z.Attrib))
+	o = hsp.AppendUint64(o, uint64(z.Base))
+	o = hsp.AppendUint64(o, uint64(z.BlendControl))
+	o = hsp.AppendUint32(o, z.ClearWord0)
+	o = hsp.AppendUint32(o, z.ClearWord1)
+	o = hsp.AppendUint16(o, z.Height)
+	o = hsp.AppendUint64(o, uint64(z.Info))
+	o = hsp.AppendUint64(o, uint64(z.Pitch))
+	o = hsp.AppendUint32(o, z.Slice)
+	o = hsp.AppendUint64(o, uint64(z.View))
+	o = hsp.AppendUint16(o, z.Width)
+	return
+}
+
+// Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
+func (z *LiverpoolColorTarget) Msgsize() (s int) {
+	s = 1 + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 11 + hsp.Uint32Size + 11 + hsp.Uint32Size + 7 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 6 + hsp.Uint32Size + hsp.Uint64Size + 6 + hsp.Uint16Size
 	return
 }
 

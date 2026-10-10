@@ -156,7 +156,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		}
 	case gcn.GcnDataFormat8_8_8_8:
 		switch numFormat {
-		case gcn.GcnNumFormatUnorm, gcn.GcnNumFormatSnormOgl:
+		case gcn.GcnNumFormatUnorm, gcn.GcnNumFormatSnormOgl, gcn.GcnNumFormatSrgb:
 			r = float32(word0&0xFF) / 255.0
 			g = float32((word0>>8)&0xFF) / 255.0
 			b = float32((word0>>16)&0xFF) / 255.0
@@ -171,6 +171,9 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		}
 		if compSwap == 1 {
 			r, b = b, r
+		}
+		if numFormat == gcn.GcnNumFormatSnormOgl || numFormat == gcn.GcnNumFormatSrgb {
+			r, g, b = srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)
 		}
 	case gcn.GcnDataFormat16_16_16_16:
 		switch numFormat {
@@ -190,4 +193,11 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 	}
 
 	return []float32{r, g, b, a}
+}
+
+func srgbToLinear(value float32) float32 {
+	if value <= 0.04045 {
+		return value / 12.92
+	}
+	return float32(math.Pow((float64(value)+0.055)/1.055, 2.4))
 }

@@ -19,9 +19,9 @@ import (
 
 func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) {
 	t.activeCbMode = bind.RtColorControl.Mode()
-	rtAddress := bind.RtBase.Address()
+	rtAddress := bind.ColorTargets[0].Base.Address()
 	dbAddress := bind.DbZWriteBase.Address()
-	if rtAddress == 0 && dbAddress == 0 {
+	if t.activeCbMode == reg.CbModeFmaskDecompress {
 		return
 	}
 
@@ -62,72 +62,44 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	}
 	t.activeDepthSurface = depthSurface
 
-	// Handle color surface.
-	var rtWidth, rtHeight uint32
-	var colorSurface *vulkan.VulkanSurface
-	rtFormat, _ := vkGcn.TranslateGcnFormat(uint8(bind.CbColorInfo0.Format()), uint8(bind.CbColorInfo0.NumberType()), bind.CbColorInfo0.CompSwap())
-	if rtAddress != 0 && rtFormat != vk.FormatUndefined {
-		rtWidth = uint32(bind.RtWidth)
-		if rtWidth == 0 {
-			rtWidth = vkGcn.ColorBufferPitch(reg.CbColorPitch(bind.RtPitch))
-		}
-		rtHeight = uint32(bind.RtHeight)
-		if rtHeight == 0 {
-			rtHeight = vkGcn.ColorBufferHeight(reg.CbColorPitch(bind.RtPitch), bind.RtSlice)
-		}
-		// TODO: can't figure this out.
-		if rtWidth == 1920 && rtHeight == 1088 {
-			rtHeight = 1080
-		}
-		if rtWidth == 640 && rtHeight == 512 {
-			rtHeight = 480
-		}
-
-		pitch := vkGcn.ColorBufferPitch(reg.CbColorPitch(bind.RtPitch))
-		var err error
-		colorSurface, err = t.GetSurface(spirvStructs.ImageDescriptor{
-			BaseAddress: rtAddress,
-			Width:       uint16(rtWidth), Height: uint16(rtHeight),
-			DataFormat: uint8(bind.CbColorInfo0.Format()), NumFormat: uint8(bind.CbColorInfo0.NumberType()),
-			DstSelX: 4, DstSelY: 5, DstSelZ: 6, DstSelW: 7,
-			Depth: 1, Pitch: uint16(pitch),
-			TilingIndex: uint8(bind.RtAttrib.TileModeIndex()),
-			Type:        gcn2.GcnImageTypeColor2D,
-		}, bind.CbColorInfo0.CompSwap())
-		if err != nil {
-			return
-		}
+	// Bind target 0 separately because it supplies the primary pipeline extent.
+	colorSurface, err := t.bindPrimaryColorTarget(frame, bind)
+	if err != nil {
+		return
+	}
+	rtWidth, rtHeight := dbWidth, dbHeight
+	if colorSurface != nil {
 		rtWidth = uint32(colorSurface.ImageView.Image.FirstDescriptor.Width)
 		rtHeight = uint32(colorSurface.ImageView.Image.FirstDescriptor.Height)
-	} else {
-		// Fallback for depth-only rendering.
-		rtWidth = dbWidth
-		rtHeight = dbHeight
 	}
-	t.activeSurface = colorSurface
-	t.lastColorRtAddress = rtAddress
+	rtWidth, rtHeight, err = t.bindSecondaryColorTargets(frame, bind, rtWidth, rtHeight)
+	if err != nil {
+		panic(err)
+	}
+	if rtWidth == 0 || rtHeight == 0 {
+		t.EndRenderPass()
+		t.activePipeline = vk.NullPipeline
+		return
+	}
 	t.activePrimType = bind.PrimType
-	if t.handleColorMetadata(frame, bind, colorSurface) {
+	if t.handleColorMetadata(frame, bind) {
 		return
 	}
 
 	// Get or create framebuffer.
-	format := vk.FormatUndefined
-	if colorSurface != nil {
-		format = colorSurface.ImageView.Image.ImageFormat
-	}
 	fbRequest := vulkan.FramebufferRequest{
-		ImageView: nil,
 		FramebufferKey: vulkan.FramebufferKey{
-			GpuAddress:      rtAddress,
 			DepthGpuAddress: dbAddress,
-			Format:          format,
+			ColorFormats:    colorFormats(t.activeColorSurfaces),
 			Width:           rtWidth,
 			Height:          rtHeight,
 		},
 	}
-	if colorSurface != nil {
-		fbRequest.ImageView = colorSurface.ImageView
+	for slot, surface := range t.activeColorSurfaces {
+		if surface != nil {
+			fbRequest.ImageViews[slot] = surface.ImageView
+			fbRequest.GpuAddresses[slot] = surface.Address
+		}
 	}
 	if depthSurface != nil {
 		fbRequest.DepthFormat = depthSurface.ImageView.Image.ImageFormat
@@ -182,15 +154,10 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	}
 
 	// Translate pipeline parameters.
-	colorWriteMask := bind.RtTargetMask
-	if bind.RtColorControl.Mode() == 0 { // CB_DISABLE
-		colorWriteMask = 0
-	}
-
 	logicOpEnable := vk.Bool32(vk.False)
 	logicOp := vk.LogicOpCopy
-	if !bind.RtBlendControl.Enable() { // 0 means blending disabled.
-		if !bind.RtBlendControl.DisableRop3() { // 1 means ROP3 disabled.
+	if !bind.ColorTargets[0].BlendControl.Enable() { // 0 means blending disabled.
+		if !bind.ColorTargets[0].BlendControl.DisableRop3() { // 1 means ROP3 disabled.
 			rop3 := bind.RtColorControl.Rop3()
 			logicOpEnable = vk.Bool32(vk.True)
 			logicOp = vkGcn.TranslateLogicOp(rop3)
@@ -220,22 +187,20 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		SpiShaderZFormat:          bind.SpiShaderZFormat,
 		SpiVsOutConfig:            bind.SpiVsOutConfig,
 		PaClVsOutCntl:             bind.PaClVsOutCntl,
-		CbColorInfo0:              bind.CbColorInfo0,
 		CbTargetMask:              bind.RtTargetMask,
 		CbShaderMask:              bind.CbShaderMask,
 		CbColorControl:            bind.RtColorControl,
-		CbColorAttrib:             bind.RtAttrib,
 		PaSuPolyOffsetClamp:       bind.PaSuPolyOffsetClamp,
 		PaSuPolyOffsetFrontScale:  bind.PaSuPolyOffsetFrontScale,
 		PaSuPolyOffsetFrontOffset: bind.PaSuPolyOffsetFrontOffset,
 		PaSuPolyOffsetBackScale:   bind.PaSuPolyOffsetBackScale,
 		PaSuPolyOffsetBackOffset:  bind.PaSuPolyOffsetBackOffset,
 		DbRenderControl:           bind.DbRenderControl,
-
-		BlendAttachment:   vkGcn.TranslateBlendControl(bind.RtBlendControl, reg.CbTargetMask(colorWriteMask), bind.CbColorInfo0.BlendBypass()),
-		DepthStencilState: vkGcn.TranslateDepthControl(bind.DbDepthControl, bind.DbStencilControl, bind.DbStencilRefMask, bind.DbStencilRefMaskBf, bind.DbRenderControl),
-		LogicOpEnable:     logicOpEnable,
-		LogicOp:           logicOp,
+		BlendAttachments:          colorBlendAttachments(bind),
+		ColorFormats:              fb.ColorFormats,
+		DepthStencilState:         vkGcn.TranslateDepthControl(bind.DbDepthControl, bind.DbStencilControl, bind.DbStencilRefMask, bind.DbStencilRefMaskBf, bind.DbRenderControl),
+		LogicOpEnable:             logicOpEnable,
+		LogicOp:                   logicOp,
 	}
 	pipeline, err := t.GetPipeline(vulkan.GraphicsPipelineRequest{
 		VertexModule:        vsModule,
@@ -243,7 +208,6 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		TessEvalModule:      tesModule,
 		GeometryModule:      gsModule,
 		FragmentModule:      psModule,
-		ColorFormat:         fb.ColorFormat,
 		DepthFormat:         fb.DepthFormat,
 		GraphicsPipelineKey: key,
 	})
@@ -258,40 +222,12 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		LayerCount: 1,
 	}
 
-	colorAttachments := make([]vk.RenderingAttachmentInfo, 8)
-	for i := 0; i < 8; i++ {
-		colorAttachments[i] = vk.RenderingAttachmentInfo{
-			SType: vk.StructureTypeRenderingAttachmentInfo,
-		}
-	}
-	if colorSurface != nil {
-		clearColorNeeded := colorSurface.FrameUsed < frame
-		loadOp := vk.AttachmentLoadOpLoad
-		if clearColorNeeded {
-			loadOp = vk.AttachmentLoadOpClear
-			colorSurface.FrameUsed = frame
-		}
-
-		clearColor := vk.ClearValue{}
-		clearColorFloat := vkGcn.TranslateClearColor(bind.RtClearWord0, bind.RtClearWord1, bind.CbColorInfo0.Format(), bind.CbColorInfo0.NumberType(), bind.CbColorInfo0.CompSwap())
-		clearColor.SetColor(clearColorFloat)
-
-		colorAttachments[0] = vk.RenderingAttachmentInfo{
-			SType:       vk.StructureTypeRenderingAttachmentInfo,
-			ImageView:   fb.ColorView,
-			ImageLayout: vk.ImageLayoutGeneral,
-			LoadOp:      loadOp,
-			StoreOp:     vk.AttachmentStoreOpStore,
-			ClearValue:  clearColor,
-		}
-		colorSurface.ImageView.Image.BarrierColorAttachment(t.commandBuffer)
-	}
-
-	renderingInfo.ColorAttachmentCount = 8
-	renderingInfo.PColorAttachments = colorAttachments
+	renderingInfo.ColorAttachmentCount = uint32(len(t.activeColorSurfaces))
+	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews)
 
 	var depthAttachments []vk.RenderingAttachmentInfo
 	if depthSurface != nil {
+		depthSurface.ImageView.Image.BarrierDepthStencilAttachment(t.commandBuffer)
 		clearDepthNeeded := depthSurface.FrameUsed < frame
 		loadOp := vk.AttachmentLoadOpLoad
 		if clearDepthNeeded {
@@ -331,7 +267,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 			color.Blue.Sprintf("Frame %d", frame),
 			color.Yellow.Sprintf("0x%X", vertexShaderKey.Address),
 			color.Yellow.Sprintf("0x%X", fragmentShaderKey.Address),
-			rtAddress, bind.RtPitch, rtWidth, rtHeight,
+			rtAddress, bind.ColorTargets[0].Pitch, rtWidth, rtHeight,
 		)
 	}
 }

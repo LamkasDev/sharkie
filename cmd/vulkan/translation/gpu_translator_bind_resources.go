@@ -20,6 +20,9 @@ import (
 
 func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResources) {
 	t.EndRenderPass()
+	if t.failureProgressBuffer != vk.NullBuffer {
+		t.recordFailureProgress(bind)
+	}
 
 	// Get buffer addresses.
 	t.userDataBuffersMutex.Lock()
@@ -65,6 +68,9 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 		t.activeGeometryShader = gsSpirv
 		t.activeGeometryShaderKey = gsKey
 		shaders = append(shaders, gsSpirv)
+	} else {
+		t.activeGeometryShader = nil
+		t.activeGeometryShaderKey = spirvCommon.SpirvShaderKey{}
 	}
 	if bind.ComputeShader != nil {
 		bind.ComputeContext.MubufFormats = t.GetMubufFormats(bind.ComputeShader, userData[:])
@@ -209,15 +215,16 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 		}
 
 		// Get image view and sampler.
-		view, err, _ := t.GetImageView(access.Descriptor, 0)
+		view, err, _ := t.GetImageView(access.Descriptor, 0, access.Kind != spirvCommon.ImageAccessStore)
 		if err != nil {
 			return nil, nil, vk.NullDescriptorSet, vk.NullDescriptorSet, err
 		}
 		sampler := t.defaultSampler
 		if access.Kind == spirvCommon.ImageAccessSample {
 			// The compare function is always present in a GCN sampler.
-			// Only image_sample_c emits a SPIR-V depth-reference operation.
-			comparison := instr.Details.(*gcnSpec.MimgDetails).Op == gcnSpec.MimgOpSampleC
+			// Depth-reference instructions require comparison-enabled samplers.
+			op := instr.Details.(*gcnSpec.MimgDetails).Op
+			comparison := op == gcnSpec.MimgOpSampleC || op == gcnSpec.MimgOpSampleCLz
 			sampler, err = t.GetSampler(*access.Sampler, comparison)
 			if err != nil {
 				return nil, nil, vk.NullDescriptorSet, vk.NullDescriptorSet, err

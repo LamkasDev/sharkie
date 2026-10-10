@@ -1,11 +1,23 @@
 package reg
 
+import "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+
 type CbColorInfo Reg
 
-func (r CbColorInfo) Endian() uint32               { return Reg(r).Extract(0, 0x3) } // TODO: Unused in pipeline
-func (r CbColorInfo) Format() uint32               { return Reg(r).Extract(2, 0x1F) }
-func (r CbColorInfo) LinearGeneral() bool          { return Reg(r).ExtractBool(7) } // TODO: Unused in pipeline
-func (r CbColorInfo) NumberType() uint32           { return Reg(r).Extract(8, 0x7) }
+func (r CbColorInfo) Endian() uint32      { return Reg(r).Extract(0, 0x3) } // TODO: Unused in pipeline
+func (r CbColorInfo) Format() uint32      { return Reg(r).Extract(2, 0x1F) }
+func (r CbColorInfo) LinearGeneral() bool { return Reg(r).ExtractBool(7) } // TODO: Unused in pipeline
+func (r CbColorInfo) NumberType() uint32  { return Reg(r).Extract(8, 0x7) }
+
+// TextureNumberFormat converts the CB encoding to the texture descriptor encoding.
+// CB number type 6 is sRGB; texture number format 6 is SNORM_OGL.
+func (r CbColorInfo) TextureNumberFormat() uint8 {
+	if r.NumberType() == 6 {
+		return gcn.GcnNumFormatSrgb
+	}
+	return uint8(r.NumberType())
+}
+
 func (r CbColorInfo) CompSwap() uint32             { return Reg(r).Extract(11, 0x3) }
 func (r CbColorInfo) FastClear() bool              { return Reg(r).ExtractBool(13) }
 func (r CbColorInfo) Compression() bool            { return Reg(r).ExtractBool(14) }

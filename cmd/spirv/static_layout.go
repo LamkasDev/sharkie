@@ -1,6 +1,7 @@
 package spirv
 
 import (
+	"fmt"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
@@ -12,13 +13,16 @@ type SpirvShaderStaticLayout map[*gcnSpec.Instruction]ShaderResourceBinding
 func BuildStaticLayout(resources []SpirvShaderResource, shader *gcn.GcnShader) SpirvShaderStaticLayout {
 	layout := make(map[*gcnSpec.Instruction]ShaderResourceBinding)
 	var sampledImageIndex, storageImageIndex uint32
-	var translationBufferIndex uint32
+	if shader.Stage < gcn.GcnShaderStageVertex || shader.Stage > gcn.GcnShaderStageCompute {
+		panic(fmt.Sprintf("unsupported resource-binding shader stage %s", shader.Stage))
+	}
+	translationBufferIndex := uint32(shader.Stage-gcn.GcnShaderStageVertex) * spirvStructs.MemoryBindingsPerStage
+	translationBufferEnd := translationBufferIndex + spirvStructs.MemoryBindingsPerStage
 
 	// Offset bindings for vertex shaders so they don't overlap with fragment shaders.
 	if shader.Stage == gcn.GcnShaderStageVertex {
 		sampledImageIndex = spirvStructs.VertexBindingOffset
 		storageImageIndex = spirvStructs.VertexBindingOffset
-		translationBufferIndex = spirvStructs.VertexBindingOffset
 	}
 
 	for _, resource := range resources {
@@ -64,6 +68,9 @@ func BuildStaticLayout(resources []SpirvShaderResource, shader *gcn.GcnShader) S
 				sampledImageIndex++
 			}
 		} else {
+			if translationBufferIndex >= translationBufferEnd {
+				panic(fmt.Sprintf("%s shader 0x%X exceeds %d memory bindings at dword 0x%X", shader.Stage, shader.Address, spirvStructs.MemoryBindingsPerStage, resource.Instruction.DwordOffset))
+			}
 			bindingIndex = translationBufferIndex
 			translationBufferIndex++
 		}

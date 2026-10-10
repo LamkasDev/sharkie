@@ -153,6 +153,7 @@ const (
 	SpvImageOperandsNone       = uint32(0x0)
 	SpvImageOperandsBiasMask   = uint32(0x1)
 	SpvImageOperandsLodMask    = uint32(0x2)
+	SpvImageOperandsGradMask   = uint32(0x4)
 	SpvImageOperandsOffsetMask = uint32(0x10)
 )
 

@@ -19,4 +19,9 @@ const (
 
 	VertexBindingOffset = 64
 	MaxStaticBindings   = 128
+
+	// Memory instructions need more slots than sampled images. Keep stages
+	// disjoint even for shaders with more than 64 scalar/buffer loads.
+	MemoryBindingsPerStage  = 128
+	MaxStaticMemoryBindings = MemoryBindingsPerStage * 6
 )

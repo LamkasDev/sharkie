@@ -52,6 +52,13 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 
 		// Load vertex index and instance index into v0 and v1.
 		if ctx.Stage == GcnShaderStageVertex {
+			// Give unused interface outputs a defined value. Rectangle/quad
+			// helpers also consume outputs beyond the guest's export count.
+			zero := ctx.GetConstId(ConstIdFloat0)
+			zeroVector := b.EmitCompositeConstruct(ctx.GetId(BlockContextIdTypeV4Float), zero, zero, zero, zero)
+			for i := uint32(0); i <= ctx.Context.(SpirvVertexShaderContext).VsExportCount; i++ {
+				b.EmitStore(ctx.GetId(BlockContextIdParamOut0+SpirvId(i)), zeroVector)
+			}
 			b.EmitString("load vertex and instance index")
 			v0 := b.EmitLoad(ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdVertexIndex))
 			ctx.SetGcnVgprId(b, 0, v0)

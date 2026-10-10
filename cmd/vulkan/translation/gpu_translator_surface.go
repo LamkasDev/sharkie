@@ -31,9 +31,12 @@ func (t *GpuTranslator) GetSurface(descriptor spirvStructs.ImageDescriptor, comp
 
 	if ok {
 		delete(t.surfaces, descriptor.BaseAddress)
-		if t.activeSurface != nil && t.activeSurface.Address == descriptor.BaseAddress {
-			t.activeSurface = nil
+		for slot, active := range t.activeColorSurfaces {
+			if active == surface {
+				t.activeColorSurfaces[slot] = nil
+			}
 		}
+		t.activeSurface = t.activeColorSurfaces[0]
 		if t.activeDepthSurface != nil && t.activeDepthSurface.Address == descriptor.BaseAddress {
 			t.activeDepthSurface = nil
 		}

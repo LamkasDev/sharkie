@@ -1,0 +1,134 @@
+package translation
+
+import (
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/reg"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
+	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
+	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
+	vk "github.com/goki/vulkan"
+)
+
+func (t *GpuTranslator) bindColorTarget(frame uint64, mode uint32, target gpu.LiverpoolColorTarget) (*vulkan.VulkanSurface, error) {
+	if target.Base.Address() == 0 || target.Info.Format() == 0 {
+		return nil, nil
+	}
+	descriptor := colorTargetDescriptor(target)
+	format, _ := vkGcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, target.Info.CompSwap())
+	if format == vk.FormatUndefined || descriptor.Width == 0 || descriptor.Height == 0 {
+		return nil, nil
+	}
+	// Metadata elimination must not create a new alias and upload stale guest
+	// bytes over a surface already rendered in this frame.
+	if mode == reg.CbModeEliminateFastClear {
+		if surface := t.GetSurfaceByAddress(descriptor.BaseAddress); surface != nil && surface.ContentValid && surface.FrameUsed == frame {
+			return surface, nil
+		}
+	}
+
+	return t.GetSurface(descriptor, target.Info.CompSwap())
+}
+
+func (t *GpuTranslator) bindPrimaryColorTarget(frame uint64, bind *gpu.LiverpoolBindPipeline) (*vulkan.VulkanSurface, error) {
+	clear(t.activeColorSurfaces[:])
+	t.activeSurface = nil
+	surface, err := t.bindColorTarget(frame, bind.RtColorControl.Mode(), bind.ColorTargets[0])
+	if err != nil {
+		return nil, err
+	}
+	t.activeColorSurfaces[0] = surface
+	t.activeSurface = surface
+
+	return surface, nil
+}
+
+func (t *GpuTranslator) bindSecondaryColorTargets(frame uint64, bind *gpu.LiverpoolBindPipeline, width, height uint32) (uint32, uint32, error) {
+	for slot := 1; slot < len(bind.ColorTargets); slot++ {
+		if uint32(bind.RtTargetMask)>>uint(slot*4)&15 == 0 {
+			continue
+		}
+		surface, err := t.bindColorTarget(frame, bind.RtColorControl.Mode(), bind.ColorTargets[slot])
+		if err != nil {
+			return 0, 0, err
+		}
+		t.activeColorSurfaces[slot] = surface
+		if surface == nil {
+			continue
+		}
+		descriptor := surface.ImageView.Image.FirstDescriptor
+		if width == 0 || height == 0 {
+			width, height = uint32(descriptor.Width), uint32(descriptor.Height)
+		} else {
+			width, height = min(width, uint32(descriptor.Width)), min(height, uint32(descriptor.Height))
+		}
+	}
+
+	return width, height, nil
+}
+
+func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPipeline, views [8]vk.ImageView) []vk.RenderingAttachmentInfo {
+	attachments := make([]vk.RenderingAttachmentInfo, len(t.activeColorSurfaces))
+	for slot, surface := range t.activeColorSurfaces {
+		attachments[slot].SType = vk.StructureTypeRenderingAttachmentInfo
+		if surface == nil {
+			continue
+		}
+		target := bind.ColorTargets[slot]
+		loadOp := vk.AttachmentLoadOpLoad
+		if surface.FrameUsed < frame {
+			loadOp = vk.AttachmentLoadOpClear
+			surface.FrameUsed = frame
+		}
+		clearValue := vk.ClearValue{}
+		clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1, target.Info.Format(), target.Info.NumberType(), target.Info.CompSwap()))
+		surface.ImageView.Image.BarrierColorAttachment(t.commandBuffer)
+		attachments[slot] = vk.RenderingAttachmentInfo{
+			SType: vk.StructureTypeRenderingAttachmentInfo, ImageView: views[slot],
+			ImageLayout: vk.ImageLayoutGeneral, LoadOp: loadOp, StoreOp: vk.AttachmentStoreOpStore, ClearValue: clearValue,
+		}
+	}
+
+	return attachments
+}
+
+func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDescriptor {
+	pitch := vkGcn.ColorBufferPitch(target.Pitch)
+	width, height := uint32(target.Width), uint32(target.Height)
+	if width == 0 {
+		width = pitch
+	}
+	if height == 0 {
+		height = vkGcn.ColorBufferHeight(target.Pitch, target.Slice)
+	}
+	// TODO: derive the visible extent instead of recognizing padded dimensions.
+	if width == 1920 && height == 1088 {
+		height = 1080
+	}
+	if width == 640 && height == 512 {
+		height = 480
+	}
+
+	return spirvStructs.ImageDescriptor{
+		BaseAddress: target.Base.Address(), Width: uint16(width), Height: uint16(height), Pitch: uint16(pitch),
+		DataFormat: uint8(target.Info.Format()), NumFormat: target.Info.TextureNumberFormat(),
+		DstSelX: 4, DstSelY: 5, DstSelZ: 6, DstSelW: 7,
+		Depth: 1, Type: gcn.GcnImageTypeColor2D, TilingIndex: uint8(target.Attrib.TileModeIndex()),
+	}
+}
+
+func colorBlendAttachments(bind *gpu.LiverpoolBindPipeline) (attachments [8]vk.PipelineColorBlendAttachmentState) {
+	for slot, target := range bind.ColorTargets {
+		attachments[slot] = vkGcn.TranslateBlendControl(target.BlendControl, target.Info.BlendBypass())
+	}
+	return
+}
+
+func colorFormats(surfaces [8]*vulkan.VulkanSurface) (formats [8]vk.Format) {
+	for slot, surface := range surfaces {
+		if surface != nil {
+			formats[slot] = surface.ImageView.Image.ImageFormat
+		}
+	}
+	return
+}

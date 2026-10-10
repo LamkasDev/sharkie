@@ -64,6 +64,7 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 			UserDataHash: l.SnapshotUserData(),
 		},
 	}
+	stageEnable := l.Registers.Context[GREG_MM_VGT_SHADER_STAGES_EN]
 	if address := l.VsGpuAddress(); address != 0 {
 		bindResources.VertexShader = l.GetShader(GcnShaderStageVertex, address)
 		bindResources.VertexShaderAddress = address
@@ -72,6 +73,12 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 			ClipDistEnable: paClVsOutCntl.ClipDistEna(),
 			CullDistEnable: paClVsOutCntl.CullDistEna(),
 			VsExportCount:  reg.SpiVsOutConfig(l.Registers.Context[GREG_MM_SPI_VS_OUT_CONFIG]).VsExportCount(),
+		}
+		primitiveType := l.Registers.UserConfig[GREG_MM_VGT_PRIMITIVE_TYPE__CI__VI]
+		if primitiveType == 17 || primitiveType == 19 {
+			// The rectangle/quad tessellation helpers consume 16 parameters.
+			// Declare matching outputs even when the guest exports fewer.
+			bindResources.VertexContext.VsExportCount = max(bindResources.VertexContext.VsExportCount, 15)
 		}
 	} else {
 		panic("no vertex shader")
@@ -90,15 +97,15 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 		}
 		copy(bindResources.FragmentContext.PsInputControls[:], l.Registers.Context[GREG_MM_SPI_PS_INPUT_CNTL_0:GREG_MM_SPI_PS_INPUT_CNTL_31+1])
 	}
-	if address := l.HsGpuAddress(); address != 0 {
+	if address := l.HsGpuAddress(); address != 0 && stageEnable&(1<<2) != 0 {
 		bindResources.HullShader = l.GetShader(GcnShaderStageHull, address)
 		bindResources.HullShaderAddress = address
 	}
-	if address := l.EsGpuAddress(); address != 0 {
+	if address := l.EsGpuAddress(); address != 0 && stageEnable&(3<<3) != 0 {
 		bindResources.EvalShader = l.GetShader(GcnShaderStageEvaluation, address)
 		bindResources.EvalShaderAddress = address
 	}
-	if address := l.GsGpuAddress(); address != 0 {
+	if address := l.GsGpuAddress(); address != 0 && stageEnable&(1<<5) != 0 {
 		bindResources.GeometryShader = l.GetShader(GcnShaderStageGeometry, address)
 		bindResources.GeometryShaderAddress = address
 	}
@@ -116,29 +123,17 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 	// Construct pipeline state.
 	bindPipeline := LiverpoolBindPipeline{
 		LiverpoolBindPipelineInternal: LiverpoolBindPipelineInternal{
-			PrimType: l.Registers.UserConfig[GREG_MM_VGT_PRIMITIVE_TYPE__CI__VI],
-
-			RtBase:             reg.GpuMemoryBase(l.Registers.Context[GREG_MM_CB_COLOR0_BASE]),
-			RtWidth:            uint16(l.Registers.CbColorExtent[0] & 0xFFFF),
-			RtHeight:           uint16(l.Registers.CbColorExtent[0] >> 16),
-			RtPitch:            reg.CbColorPitch(l.Registers.Context[GREG_MM_CB_COLOR0_PITCH]),
-			RtSlice:            l.Registers.Context[GREG_MM_CB_COLOR0_SLICE],
-			RtView:             reg.CbColorView(l.Registers.Context[GREG_MM_CB_COLOR0_VIEW]),
-			RtAttrib:           reg.CbColorAttrib(l.Registers.Context[GREG_MM_CB_COLOR0_ATTRIB]),
+			PrimType:           l.Registers.UserConfig[GREG_MM_VGT_PRIMITIVE_TYPE__CI__VI],
+			ColorTargets:       l.colorTargets(),
 			RtTargetMask:       reg.CbTargetMask(l.Registers.Context[GREG_MM_CB_TARGET_MASK]),
 			RtColorControl:     reg.CbColorControl(l.Registers.Context[GREG_MM_CB_COLOR_CONTROL]),
-			RtBlendControl:     reg.CbBlendControl(l.Registers.Context[GREG_MM_CB_BLEND0_CONTROL]),
 			SpiShaderColFormat: reg.SpiShaderColFormat(l.Registers.Context[GREG_MM_SPI_SHADER_COL_FORMAT]),
 			SpiShaderZFormat:   reg.SpiShaderZFormat(l.Registers.Context[GREG_MM_SPI_SHADER_Z_FORMAT]),
 			SpiVsOutConfig:     reg.SpiVsOutConfig(l.Registers.Context[GREG_MM_SPI_VS_OUT_CONFIG]),
 			PaClVsOutCntl:      reg.PaClVsOutCntl(l.Registers.Context[GREG_MM_PA_CL_VS_OUT_CNTL]),
-			RtClearWord0:       l.Registers.Context[GREG_MM_CB_COLOR0_CLEAR_WORD0],
-			RtClearWord1:       l.Registers.Context[GREG_MM_CB_COLOR0_CLEAR_WORD1],
 
 			PaSuScModeCntl: reg.PaSuScModeCntl(l.Registers.Context[GREG_MM_PA_SU_SC_MODE_CNTL]),
-
-			CbColorInfo0: reg.CbColorInfo(l.Registers.Context[GREG_MM_CB_COLOR0_INFO]),
-			CbShaderMask: reg.CbShaderMask(l.Registers.Context[GREG_MM_CB_SHADER_MASK]),
+			CbShaderMask:   reg.CbShaderMask(l.Registers.Context[GREG_MM_CB_SHADER_MASK]),
 
 			PaSuPolyOffsetClamp:       reg.PaSuPolyOffsetClamp(l.Registers.Context[GREG_MM_PA_SU_POLY_OFFSET_CLAMP]),
 			PaSuPolyOffsetFrontScale:  reg.PaSuPolyOffsetFrontScale(l.Registers.Context[GREG_MM_PA_SU_POLY_OFFSET_FRONT_SCALE]),
@@ -298,7 +293,7 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 				color.Yellow.Sprintf("0x%X", draw.IndexBase),
 				color.Green.Sprintf("%d", draw.IndexCount),
 				color.Green.Sprintf("%d", draw.PrimType),
-				color.Yellow.Sprintf("0x%X", bindPipeline.RtBase),
+				color.Yellow.Sprintf("0x%X", bindPipeline.ColorTargets[0].Base),
 				color.Yellow.Sprintf("0x%X", bindResources.VertexShaderAddress),
 				color.Yellow.Sprintf("0x%X", bindResources.FragmentShaderAddress),
 			)
@@ -307,7 +302,7 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 				color.Green.Sprintf("PM4-%s", stream.Name),
 				color.Green.Sprintf("%d", draw.IndexCount),
 				color.Green.Sprintf("%d", draw.PrimType),
-				color.Yellow.Sprintf("0x%X", bindPipeline.RtBase),
+				color.Yellow.Sprintf("0x%X", bindPipeline.ColorTargets[0].Base),
 				color.Yellow.Sprintf("0x%X", bindResources.VertexShaderAddress),
 				color.Yellow.Sprintf("0x%X", bindResources.FragmentShaderAddress),
 			)

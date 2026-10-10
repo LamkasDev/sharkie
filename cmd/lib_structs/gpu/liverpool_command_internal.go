@@ -29,25 +29,14 @@ type LiverpoolBindPipelineInternal struct {
 	// Draw parameters.
 	PrimType uint32
 
-	// Render target.
-	RtBase         reg.GpuMemoryBase
-	RtWidth        uint16
-	RtHeight       uint16
-	RtPitch        reg.CbColorPitch
-	RtSlice        uint32
-	RtView         reg.CbColorView
-	RtAttrib       reg.CbColorAttrib
+	// Color targets and shared color-buffer control.
+	ColorTargets   [8]LiverpoolColorTarget
 	RtTargetMask   reg.CbTargetMask
 	RtColorControl reg.CbColorControl
-	RtBlendControl reg.CbBlendControl
-	RtClearWord0   uint32
-	RtClearWord1   uint32
 
 	// Culling and polygon mode.
 	PaSuScModeCntl reg.PaSuScModeCntl
 
-	// Render target info (decoded from CB_COLOR0_INFO).
-	CbColorInfo0 reg.CbColorInfo
 	CbShaderMask reg.CbShaderMask
 
 	PaSuPolyOffsetClamp       reg.PaSuPolyOffsetClamp

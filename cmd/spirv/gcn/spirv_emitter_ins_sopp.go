@@ -15,6 +15,8 @@ func EmitSOPP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		// No-op in SPIR-V for now.
 	case gcnSpec.SoppOpTtraceData:
 		// Sends M0 to the hardware thread-trace stream; no-op for now.
+	case gcnSpec.SoppOpSendmsg:
+		// No-op in SPIR-V; debug message.
 	case gcnSpec.SoppOpBranch:
 		// No-op in SPIR-V; CFG handler automatically emits the branch.
 	case gcnSpec.SoppOpCbranchVccz:

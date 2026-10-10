@@ -1,6 +1,7 @@
 package spirv
 
 import (
+	"fmt"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
@@ -36,7 +37,7 @@ func analyzeInstruction(instr *gcnSpec.Instruction) *SpirvShaderResource {
 		details := instr.Details.(*gcnSpec.MimgDetails)
 		kind := MimgAccessKind(details.Op)
 		if kind == ImageAccessUnknown {
-			panic("unknown image access")
+			panic(fmt.Sprintf("unsupported image access at dword 0x%X: %s", instr.DwordOffset, instr.String()))
 		}
 		return &SpirvShaderResource{
 			Instruction: instr,
@@ -82,7 +83,7 @@ func MimgAccessKind(op uint32) ImageAccessKind {
 		return ImageAccessLoad
 	case gcnSpec.MimgOpStore, gcnSpec.MimgOpStoreMip:
 		return ImageAccessStore
-	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpGetLod:
+	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd, gcnSpec.MimgOpGetLod:
 		return ImageAccessSample
 	case gcnSpec.MimgOpAtomicAdd, gcnSpec.MimgOpAtomicUmin:
 		return ImageAccessAtomic

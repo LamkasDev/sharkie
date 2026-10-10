@@ -2,6 +2,8 @@ package translation
 
 import (
 	"math"
+	"math/bits"
+	"sync"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -10,6 +12,15 @@ import (
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	"go101.org/nstd"
 )
+
+type resourceBlockState struct {
+	registers gcnSpec.GcnRegisters
+	resolved  bool
+}
+
+var resourceBlockStates = sync.Pool{New: func() any {
+	return new([]resourceBlockState)
+}}
 
 // ResolveResources simulates scalar SGPR updates and resolves T# descriptors.
 func (t *GpuTranslator) ResolveResources(shader *gcn.GcnShader, userData []uint32) ([]ResolvedImageAccess, []ResolvedBufferAccess, []ResolvedMemoryAccess) {
@@ -23,13 +34,35 @@ func (t *GpuTranslator) ResolveResources(shader *gcn.GcnShader, userData []uint3
 	var imageAccesses []ResolvedImageAccess
 	var bufferAccesses []ResolvedBufferAccess
 	var memoryAccesses []ResolvedMemoryAccess
+	scratch := resourceBlockStates.Get().(*[]resourceBlockState)
+	if cap(*scratch) < len(shader.Cfg.Blocks) {
+		*scratch = make([]resourceBlockState, len(shader.Cfg.Blocks))
+	}
+	states := (*scratch)[:len(shader.Cfg.Blocks)]
+	for i := range states {
+		states[i].resolved = false
+	}
+	defer resourceBlockStates.Put(scratch)
+	entryRegisters := registers
 	rpo := shader.Cfg.ReversePostOrder()
 	for _, blockId := range rpo {
 		block := &shader.Cfg.Blocks[blockId]
+		registers = entryRegisters
+
+		// RPO can visit a loop exit before its body. Inherit a predecessor's
+		// state, never the state of an unrelated block visited immediately
+		// before this one. Ignore backedges not yet evaluated in this pass.
+		for _, predecessor := range block.Predecessors {
+			if states[predecessor].resolved {
+				registers = states[predecessor].registers
+				break
+			}
+		}
 		for i := range block.Instructions {
 			instr := &block.Instructions[i]
 			imageAccesses, bufferAccesses, memoryAccesses = t.resolveResourcesIns(shader, instr, &registers, imageAccesses, bufferAccesses, memoryAccesses)
 		}
+		states[blockId] = resourceBlockState{registers: registers, resolved: true}
 	}
 
 	return imageAccesses, bufferAccesses, memoryAccesses
@@ -101,6 +134,9 @@ func applySOP1(shader *gcn.GcnShader, instr *gcnSpec.Instruction, registers *gcn
 	switch details.Op {
 	case gcnSpec.Sop1OpMovB32:
 		registers[dst] = readScalarOperand(details.Src0, instr, registers)
+	case gcnSpec.Sop1OpGetpcB64:
+		pc := uint64(shader.Address) + uint64(instr.DwordOffset+uintptr(instr.DwordLen))*4
+		registers[dst], registers[dst+1] = uint32(pc), uint32(pc>>32)
 	case gcnSpec.Sop1OpAndSaveexecB64:
 		registers[dst] = registers[gcnSpec.OpExecLo]
 		registers[dst+1] = registers[gcnSpec.OpExecHi]
@@ -125,6 +161,12 @@ func applySOP2(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) {
 	src1 := readScalarOperand(details.Src1, instr, registers)
 
 	switch details.Op {
+	case gcnSpec.Sop2OpAddU32, gcnSpec.Sop2OpAddcU32:
+		carry := uint32(0)
+		if details.Op == gcnSpec.Sop2OpAddcU32 {
+			carry = registers[gcnSpec.OpScc] & 1
+		}
+		registers[dst], registers[gcnSpec.OpScc] = bits.Add32(src0, src1, carry)
 	case gcnSpec.Sop2OpCselectB32:
 		registers[dst] = src0
 		if registers[gcnSpec.OpScc] != 0 {

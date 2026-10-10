@@ -37,7 +37,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	}
 	bindingIndex := b.EmitConstantUint(typeUint, binding.BindingIndex)
 	switch details.Op {
-	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleL:
+	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
 		idStaticTextures1D := ctx.GetId(BlockContextIdStaticTextures1d)
 		idStaticTextures2D := ctx.GetId(BlockContextIdStaticTextures2d)
 		idStaticTextures3D := ctx.GetId(BlockContextIdStaticTextures3d)
@@ -65,9 +65,10 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		// Flags for our supported prefixes.
 		isOffset := details.Op == gcnSpec.MimgOpSampleLzO
 		isBias := details.Op == gcnSpec.MimgOpSampleB
-		isLz := details.Op == gcnSpec.MimgOpSampleLz || details.Op == gcnSpec.MimgOpSampleLzO
+		isLz := details.Op == gcnSpec.MimgOpSampleLz || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCLz
 		isLod := details.Op == gcnSpec.MimgOpSampleL
-		isPcf := details.Op == gcnSpec.MimgOpSampleC
+		isPcf := details.Op == gcnSpec.MimgOpSampleC || details.Op == gcnSpec.MimgOpSampleCLz
+		isGrad := details.Op == gcnSpec.MimgOpSampleD || details.Op == gcnSpec.MimgOpSampleCd
 		vaddrOffset := uint32(0)
 
 		// { offset } - send X, Y, Z integer offsets (packed into 1 dword) to offset XYZ address.
@@ -98,9 +99,12 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		}
 
 		// { body } - coordinates from remaining VGPRs.
-		coordX := b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset))
-		coordY := b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+1))
-		coordZ := b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+2))
+		coordX, coordY, coordZ := ctx.GetConstId(ConstIdFloat0), ctx.GetConstId(ConstIdFloat0), ctx.GetConstId(ConstIdFloat0)
+		if !isGrad {
+			coordX = b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset))
+			coordY = b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+1))
+			coordZ = b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+2))
+		}
 
 		coord1D := coordX
 		coord2D := b.EmitCompositeConstruct(typeV2Float, coordX, coordY)
@@ -112,6 +116,38 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 			sampledImage1D, sampledImage2D, sampledImage3D, sampledImage2DArray,
 			coord1D, coord2D, coord3D, coord2DArray,
 			func(imageId, coord SpirvId, resType int) SpirvId {
+				var gradientX, gradientY SpirvId
+				if isGrad {
+					// Both _D and _CD supply gradients before the coordinates.
+					// Array layers are coordinates, but have no gradient component.
+					dimensions := uint32(2)
+					vectorType := typeV2Float
+					if resType == ResType1D {
+						dimensions = 1
+					} else if resType == ResType3D {
+						dimensions = 3
+						vectorType = typeV3Float
+					}
+					loadVector := func(offset uint32, count uint32, resultType SpirvId) SpirvId {
+						components := make([]SpirvId, count)
+						for i := range components {
+							components[i] = b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+offset+uint32(i)))
+						}
+						if count == 1 {
+							return components[0]
+						}
+						return b.EmitCompositeConstruct(resultType, components...)
+					}
+					gradientX = loadVector(0, dimensions, vectorType)
+					gradientY = loadVector(dimensions, dimensions, vectorType)
+					coordinateCount := dimensions
+					if resType == ResType2DArray {
+						coordinateCount = 3
+						vectorType = typeV3Float
+					}
+					coord = loadVector(dimensions*2, coordinateCount, vectorType)
+				}
+
 				// Manually apply the offset to the coordinates before sampling.
 				if isOffset {
 					// Convert the extracted integer offsets into floats for math.
@@ -227,6 +263,10 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 				// Build SPIR-V operands.
 				mask := uint32(0)
 				var args []SpirvId
+				if isGrad {
+					mask |= spec.SpvImageOperandsGradMask
+					args = append(args, gradientX, gradientY)
+				}
 				if isBias {
 					mask |= spec.SpvImageOperandsBiasMask
 					args = append(args, bias)
@@ -278,7 +318,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 				}
 
 				// If no explicit lod is given; rely on ImplicitLod (only valid in Fragment stages).
-				if !isLz && !isLod && ctx.Stage == gcn.GcnShaderStageFragment {
+				if !isLz && !isLod && !isGrad && ctx.Stage == gcn.GcnShaderStageFragment {
 					if mask == 0 {
 						return b.EmitImageSampleImplicitLod(typeV4Float, imageId, coord)
 					}

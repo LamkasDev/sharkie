@@ -113,16 +113,16 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 		dstAccess = vk.AccessFlags(vk.AccessDepthStencilAttachmentReadBit | vk.AccessDepthStencilAttachmentWriteBit)
 	}
 
-	// Fix up format.
-	if imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 && request.Descriptor.NumFormat == gcn2.GcnNumFormatSrgb {
-		format, _ = gcn.TranslateGcnFormat(request.Descriptor.DataFormat, gcn2.GcnNumFormatUnorm, request.CompSwap)
-	}
-
 	// Filter unsupported usage bits based on format properties.
 	var formatProps vk.FormatProperties
 	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, format, &formatProps)
 	formatProps.Deref()
-	if (formatProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit)) == 0 {
+	storageProps := formatProps
+	if storageFormat := StorageImageFormat(format); storageFormat != format {
+		vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, storageFormat, &storageProps)
+		storageProps.Deref()
+	}
+	if (storageProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit)) == 0 {
 		if imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
 			logger.Printf("Failed assigning storage bit to format %d.\n", format)
 		}
@@ -185,6 +185,10 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 	}
 
 	createFlags := vk.ImageCreateFlags(vk.ImageCreateMutableFormatBit)
+	if StorageImageFormat(format) != format && imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
+		// The linear storage view supports usage absent from the sRGB format.
+		createFlags |= vk.ImageCreateFlags(vk.ImageCreateExtendedUsageBit)
+	}
 	if request.Descriptor.InferredType() == gcn2.GcnImageTypeCubeOrArray {
 		createFlags |= vk.ImageCreateFlags(vk.ImageCreateCubeCompatibleBit)
 	}
@@ -259,16 +263,6 @@ func (image *VulkanImage) Destroy(device vk.Device) {
 
 func (image *VulkanImage) BarrierShaderRead(commandBuffer *VulkanCommandBuffer) {
 	image.ClearSync(ImageSyncNeedsReadBarrier)
-	if IsDepthFormat(image.ImageFormat) {
-		ImageBarrier(commandBuffer, image,
-			vk.ImageLayoutDepthStencilAttachmentOptimal,
-			vk.AccessFlags(vk.AccessShaderReadBit|vk.AccessDepthStencilAttachmentReadBit),
-			vk.PipelineStageFlags(vk.PipelineStageFragmentShaderBit),
-			GetFormatAspectFlags(image.ImageFormat),
-		)
-		return
-	}
-
 	ImageBarrier(commandBuffer, image,
 		vk.ImageLayoutGeneral,
 		vk.AccessFlags(vk.AccessShaderReadBit),
@@ -294,20 +288,8 @@ func (image *VulkanImage) BarrierColorAttachment(commandBuffer *VulkanCommandBuf
 }
 
 func (image *VulkanImage) BarrierSampledRead(commandBuffer *VulkanCommandBuffer) {
-	if IsDepthFormat(image.ImageFormat) {
-		expectedAccess := vk.AccessFlags(vk.AccessShaderReadBit | vk.AccessDepthStencilAttachmentReadBit)
-		if image.ImageAccess == expectedAccess && !image.HasSync(ImageSyncNeedsReadBarrier) {
-			return
-		}
-		image.ClearSync(ImageSyncNeedsReadBarrier)
-		ImageBarrier(commandBuffer, image,
-			vk.ImageLayoutDepthStencilAttachmentOptimal,
-			expectedAccess,
-			vk.PipelineStageFlags(vk.PipelineStageFragmentShaderBit),
-			GetFormatAspectFlags(image.ImageFormat),
-		)
-		return
-	}
+	// Sampled-image descriptors use GENERAL for both color and depth.
+	// Attachment-only depth layouts do not permit these shader reads.
 	if image.ImageLayout == vk.ImageLayoutGeneral && image.ImageAccess == vk.AccessFlags(vk.AccessShaderReadBit) && !image.HasSync(ImageSyncNeedsReadBarrier) {
 		return
 	}
@@ -316,6 +298,20 @@ func (image *VulkanImage) BarrierSampledRead(commandBuffer *VulkanCommandBuffer)
 		vk.ImageLayoutGeneral,
 		vk.AccessFlags(vk.AccessShaderReadBit),
 		vk.PipelineStageFlags(vk.PipelineStageAllGraphicsBit|vk.PipelineStageComputeShaderBit),
+		GetFormatAspectFlags(image.ImageFormat),
+	)
+}
+
+func (image *VulkanImage) BarrierDepthStencilAttachment(commandBuffer *VulkanCommandBuffer) {
+	expectedAccess := vk.AccessFlags(vk.AccessDepthStencilAttachmentReadBit | vk.AccessDepthStencilAttachmentWriteBit)
+	if image.ImageLayout == vk.ImageLayoutDepthStencilAttachmentOptimal && image.ImageAccess == expectedAccess && !image.HasSync(ImageSyncNeedsReadBarrier) {
+		return
+	}
+	image.ClearSync(ImageSyncNeedsReadBarrier)
+	ImageBarrier(commandBuffer, image,
+		vk.ImageLayoutDepthStencilAttachmentOptimal,
+		expectedAccess,
+		vk.PipelineStageFlags(vk.PipelineStageEarlyFragmentTestsBit|vk.PipelineStageLateFragmentTestsBit),
 		GetFormatAspectFlags(image.ImageFormat),
 	)
 }

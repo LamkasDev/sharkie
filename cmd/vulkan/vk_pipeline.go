@@ -15,7 +15,6 @@ type GraphicsPipelineRequest struct {
 	TessEvalModule    vk.ShaderModule
 	GeometryModule    vk.ShaderModule
 	FragmentModule    vk.ShaderModule
-	ColorFormat       vk.Format
 	DepthFormat       vk.Format
 
 	GraphicsPipelineKey
@@ -45,11 +44,9 @@ type GraphicsPipelineKey struct {
 	SpiShaderZFormat          reg.SpiShaderZFormat
 	SpiVsOutConfig            reg.SpiVsOutConfig
 	PaClVsOutCntl             reg.PaClVsOutCntl
-	CbColorInfo0              reg.CbColorInfo
 	CbTargetMask              reg.CbTargetMask
 	CbShaderMask              reg.CbShaderMask
 	CbColorControl            reg.CbColorControl
-	CbColorAttrib             reg.CbColorAttrib
 	PaSuPolyOffsetClamp       reg.PaSuPolyOffsetClamp
 	PaSuPolyOffsetFrontScale  reg.PaSuPolyOffsetFrontScale
 	PaSuPolyOffsetFrontOffset reg.PaSuPolyOffsetFrontOffset
@@ -58,7 +55,8 @@ type GraphicsPipelineKey struct {
 	DbRenderControl           reg.DbRenderControl
 
 	// Render control flags.
-	BlendAttachment   vk.PipelineColorBlendAttachmentState
+	BlendAttachments  [8]vk.PipelineColorBlendAttachmentState
+	ColorFormats      [8]vk.Format
 	DepthStencilState vk.PipelineDepthStencilStateCreateInfo
 	LogicOpEnable     vk.Bool32
 	LogicOp           vk.LogicOp
@@ -182,7 +180,7 @@ func CreateGraphicsPipeline(handles *VulkanHandles, request GraphicsPipelineRequ
 	multisample := gcn.CreateMultisampleState(request.PaScAaConfig, request.PaScModeCntl0, request.DbShaderControl, request.PaScAaMaskX0y0X1y0, request.PaScAaMaskX0y1X1y1)
 
 	// Setup blend attachments.
-	blendAttachments := gcn.CreateBlendAttachments(request.BlendAttachment, request.CbTargetMask, request.CbShaderMask, request.SpiShaderColFormat, request.CbColorControl)
+	blendAttachments := gcn.CreateBlendAttachments(request.BlendAttachments, request.CbTargetMask, request.CbShaderMask, request.SpiShaderColFormat, request.CbColorControl)
 
 	// Setup blending.
 	blend := vk.PipelineColorBlendStateCreateInfo{
@@ -194,17 +192,10 @@ func CreateGraphicsPipeline(handles *VulkanHandles, request GraphicsPipelineRequ
 	}
 
 	// Setup dynamic rendering info.
-	colorFormats := make([]vk.Format, 8)
-	for i := 0; i < 8; i++ {
-		colorFormats[i] = vk.FormatUndefined
-	}
-	if request.ColorFormat != vk.FormatUndefined {
-		colorFormats[0] = request.ColorFormat
-	}
 	renderingInfo := &vk.PipelineRenderingCreateInfo{
 		SType:                   vk.StructureTypePipelineRenderingCreateInfo,
 		ColorAttachmentCount:    8,
-		PColorAttachmentFormats: colorFormats,
+		PColorAttachmentFormats: request.ColorFormats[:],
 	}
 	if request.DepthFormat != vk.FormatUndefined {
 		renderingInfo.DepthAttachmentFormat = request.DepthFormat

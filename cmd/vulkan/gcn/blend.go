@@ -6,7 +6,7 @@ import (
 	"go101.org/nstd"
 )
 
-func TranslateBlendControl(blendControl reg.CbBlendControl, colorWriteMask reg.CbTargetMask, blendBypass bool) vk.PipelineColorBlendAttachmentState {
+func TranslateBlendControl(blendControl reg.CbBlendControl, blendBypass bool) vk.PipelineColorBlendAttachmentState {
 	srcColor := blendControl.ColorSrcblend()
 	dstColor := blendControl.ColorDestblend()
 	opColor := blendControl.ColorCombFcn()
@@ -38,55 +38,19 @@ func TranslateBlendControl(blendControl reg.CbBlendControl, colorWriteMask reg.C
 	}
 }
 
-func CreateBlendAttachments(baseAttachment vk.PipelineColorBlendAttachmentState, targetMask reg.CbTargetMask, shaderMask reg.CbShaderMask, colFormat reg.SpiShaderColFormat, colorControl reg.CbColorControl) []vk.PipelineColorBlendAttachmentState {
+func CreateBlendAttachments(baseAttachments [8]vk.PipelineColorBlendAttachmentState, targetMask reg.CbTargetMask, shaderMask reg.CbShaderMask, colFormat reg.SpiShaderColFormat, colorControl reg.CbColorControl) []vk.PipelineColorBlendAttachmentState {
 	attachments := make([]vk.PipelineColorBlendAttachmentState, 8)
-	for i := 0; i < 8; i++ {
-		attachments[i] = baseAttachment
-
-		var enabled bool
-		var format uint32
-		var writeMask uint32
-		switch i {
-		case 0:
-			enabled = targetMask.Target0Enable() != 0
-			format = colFormat.Col0ExportFormat()
-			writeMask = targetMask.Target0Enable()
-		case 1:
-			enabled = targetMask.Target1Enable() != 0
-			format = colFormat.Col1ExportFormat()
-			writeMask = targetMask.Target1Enable()
-		case 2:
-			enabled = targetMask.Target2Enable() != 0
-			format = colFormat.Col2ExportFormat()
-			writeMask = targetMask.Target2Enable()
-		case 3:
-			enabled = targetMask.Target3Enable() != 0
-			format = colFormat.Col3ExportFormat()
-			writeMask = targetMask.Target3Enable()
-		case 4:
-			enabled = targetMask.Target4Enable() != 0
-			format = colFormat.Col4ExportFormat()
-			writeMask = targetMask.Target4Enable()
-		case 5:
-			enabled = targetMask.Target5Enable() != 0
-			format = colFormat.Col5ExportFormat()
-			writeMask = targetMask.Target5Enable()
-		case 6:
-			enabled = targetMask.Target6Enable() != 0
-			format = colFormat.Col6ExportFormat()
-			writeMask = targetMask.Target6Enable()
-		case 7:
-			enabled = targetMask.Target7Enable() != 0
-			format = colFormat.Col7ExportFormat()
-			writeMask = targetMask.Target7Enable()
-		}
-
-		if enabled && format != 0 && colorControl.Mode() != 0 /* CB_DISABLE */ {
+	for i := range 8 {
+		attachments[i] = baseAttachments[i]
+		writeMask := uint32(targetMask) >> uint(i*4) & 15
+		format := uint32(colFormat) >> uint(i*4) & 15
+		if writeMask != 0 && format != 0 && colorControl.Mode() != 0 /* CB_DISABLE */ {
 			attachments[i].ColorWriteMask = vk.ColorComponentFlags(writeMask)
 		} else {
 			attachments[i].ColorWriteMask = 0
 		}
 	}
+
 	return attachments
 }
 

@@ -55,7 +55,7 @@ func (t *GpuTranslator) ResolveImageTargets(accesses []ResolvedImageAccess, kind
 		if _, ok := seen[access.Descriptor.BaseAddress]; ok {
 			continue
 		}
-		view, err, _ := t.GetImageView(access.Descriptor, 0)
+		view, err, _ := t.GetImageView(access.Descriptor, 0, access.Kind != ImageAccessStore)
 		if err != nil {
 			return nil, err
 		}

@@ -3,6 +3,7 @@ package translation
 import (
 	"context"
 	"fmt"
+	"os"
 	"runtime"
 	"runtime/pprof"
 	"strings"
@@ -96,8 +97,8 @@ type GpuTranslator struct {
 	fencePending uint64
 
 	// Active state for chronological stream processing.
-	lastColorRtAddress              uintptr
 	activeSurface                   *vulkan.VulkanSurface
+	activeColorSurfaces             [8]*vulkan.VulkanSurface
 	activeDepthSurface              *vulkan.VulkanSurface
 	insideRenderPass                bool
 	activePipeline                  vk.Pipeline
@@ -134,17 +135,25 @@ type GpuTranslator struct {
 	currentGuestFrame  uint64
 
 	// Debug dump state.
-	debugDumpEnabled bool
-	debugDumpFrame   uint64
-	debugDumpLog     strings.Builder
-	debugDumpMutex   sync.Mutex
+	debugDumpEnabled      bool
+	debugDumpFrame        uint64
+	debugDumpLog          strings.Builder
+	debugDumpShaders      map[common.SpirvShaderKey]bool
+	debugDumpMutex        sync.Mutex
+	failureDumpEnabled    bool
+	failureStreams        []*gpu.LiverpoolCommandStream
+	failureProgressBuffer vk.Buffer
+	failureProgressMemory vk.DeviceMemory
+	failureProgressData   []byte
+	failureProgressLabels []string
 }
 
 // NewGpuTranslator creates a GpuTranslator, loads stub shaders and builds the stub pipeline layout.
 func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvulkanbackend.GLFWWindowFlags]) (*GpuTranslator, error) {
 	t := &GpuTranslator{
-		handles: handles,
-		backend: bknd,
+		failureDumpEnabled: os.Getenv("SHARKIE_GPU_FAILURE_DUMP") == "1",
+		handles:            handles,
+		backend:            bknd,
 
 		surfacesMutex: sync.Mutex{},
 		surfaces:      map[uintptr]*vulkan.VulkanSurface{},
@@ -201,13 +210,22 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 	t.userDataBufferMem = userDataBufferMem
 	t.userDataBufferData = t.handles.MapMemory(t.userDataBufferMem, vk.DeviceSize(spirvStructs.UserDataBufferSize))
 	t.userDataBufferAddress = t.GetBufferAddress(userDataBuffer)
+	if t.failureDumpEnabled && os.Getenv("SHARKIE_GPU_PROGRESS") == "1" {
+		t.failureProgressBuffer, t.failureProgressMemory, err = vulkan.AllocateBuffer(t.handles, 4,
+			vk.BufferUsageFlags(vk.BufferUsageTransferDstBit),
+			vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit))
+		if err != nil {
+			return nil, fmt.Errorf("GpuTranslator: failure progress buffer: %w", err)
+		}
+		t.failureProgressData = t.handles.MapMemory(t.failureProgressMemory, 4)
+	}
 
 	// Allocate SSBO for address translation.
 	t.addressTranslationRing, err = vulkan.CreateBufferRing(
 		t.handles, 6,
 		vk.DeviceSize(spirvStructs.AddressTranslationBufferSize),
 		vk.BufferUsageFlags(vk.BufferUsageStorageBufferBit),
-		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit|vk.MemoryPropertyDeviceLocalBit),
+		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit),
 	)
 	if err != nil {
 		return nil, err
@@ -373,6 +391,11 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 
 // Destroy frees all Vulkan resources.
 func (t *GpuTranslator) Destroy() {
+	if t.failureProgressBuffer != vk.NullBuffer {
+		vk.UnmapMemory(t.handles.Device, t.failureProgressMemory)
+		vk.DestroyBuffer(t.handles.Device, t.failureProgressBuffer, nil)
+		vk.FreeMemory(t.handles.Device, t.failureProgressMemory, nil)
+	}
 	vk.DeviceWaitIdle(t.handles.Device)
 	t.globalDescriptorPool.Destroy(t.handles)
 	t.imageDescriptorPool.Destroy(t.handles)
@@ -447,10 +470,15 @@ func (t *GpuTranslator) Destroy() {
 }
 
 func (t *GpuTranslator) ResetFrameState(frame uint64) {
+	clear(t.failureProgressLabels)
+	t.failureProgressLabels = t.failureProgressLabels[:0]
+	clear(t.failureProgressData)
+	clear(t.failureStreams)
+	t.failureStreams = t.failureStreams[:0]
 	t.currentGuestFrame = frame
 	t.activeSurface = nil
+	clear(t.activeColorSurfaces[:])
 	t.activeDepthSurface = nil
-	t.lastColorRtAddress = 0
 	t.insideRenderPass = false
 	t.activePipeline = vk.NullPipeline
 	t.activeVteControl = 0
@@ -475,6 +503,9 @@ func (t *GpuTranslator) ResetFrameState(frame uint64) {
 
 // Translate translates Liverpool draw/compute commands into Vulkan commands and returns the command buffer.
 func (t *GpuTranslator) Translate(frame uint64, stream *gpu.LiverpoolCommandStream) {
+	if t.failureDumpEnabled {
+		t.failureStreams = append(t.failureStreams, stream)
+	}
 	remaining := len(stream.Commands) - stream.CommandIndex
 	if remaining == 0 {
 		return
@@ -571,6 +602,7 @@ func (t *GpuTranslator) FlushCommandBuffers() bool {
 			return false
 		}
 		if err := commandBuffer.SubmitAndWait(t.handles.GraphicsQueue, t.handles, t.currentGuestFrame); err != nil {
+			t.dumpFailedSubmission(err)
 			panic(err)
 		}
 		commandBuffer.Submitted = true

@@ -27,6 +27,9 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 		t.LogDebug("--- METADATA PASS: color mode %d, shader draw skipped ---", t.activeCbMode)
 		return
 	}
+	if !t.insideRenderPass || t.activePipeline == vk.NullPipeline {
+		return
+	}
 
 	// Get buffer addresses.
 	t.userDataBuffersMutex.Lock()
@@ -154,9 +157,11 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 	}
 
 	// Mark surface as modified.
-	if t.activeSurface != nil {
-		t.activeSurface.ContentValid = true
-		t.activeSurface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+	for _, surface := range t.activeColorSurfaces {
+		if surface != nil {
+			surface.ContentValid = true
+			surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+		}
 	}
 	if t.activeDepthSurface != nil {
 		t.activeDepthSurface.ContentValid = true

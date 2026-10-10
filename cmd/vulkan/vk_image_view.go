@@ -31,7 +31,7 @@ func CreateImageView(handles *VulkanHandles, request VulkanImageViewRequest) (*V
 	}
 	var storageImageView vk.ImageView
 	isBlock := request.Descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && request.Descriptor.DataFormat <= gcn2.GcnDataFormatBC7
-	if !isBlock {
+	if !isBlock && !IsDepthFormat(request.Image.ImageFormat) && request.Image.ImageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
 		storageImageView, err = CreateVkImageView(handles, request, true)
 		if err != nil {
 			vk.DestroyImageView(handles.Device, imageView, nil)
@@ -51,6 +51,10 @@ func CreateImageView(handles *VulkanHandles, request VulkanImageViewRequest) (*V
 
 func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, storageLayout bool) (vk.ImageView, error) {
 	components := imageViewComponentMapping(request, storageLayout)
+	format := request.Image.ImageFormat
+	if storageLayout {
+		format = StorageImageFormat(format)
+	}
 	viewType := vk.ImageViewType2d
 	baseArray := uint32(request.Descriptor.BaseArray)
 	layerCount := uint32(1)
@@ -75,10 +79,14 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 
 	// Filter unsupported usage bits based on format properties.
 	var formatProps vk.FormatProperties
-	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, request.Image.ImageFormat, &formatProps)
+	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, format, &formatProps)
 	formatProps.Deref()
 	imageUsage := request.Image.ImageUsage
-	if request.ForPresentation {
+	if storageLayout {
+		// The compatible linear view is used only for storage. Attachment and
+		// sampling support are checked against the original image format.
+		imageUsage = vk.ImageUsageFlags(vk.ImageUsageStorageBit)
+	} else if request.ForPresentation {
 		imageUsage = vk.ImageUsageFlags(vk.ImageUsageSampledBit)
 	}
 	if (formatProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit)) == 0 {
@@ -94,15 +102,16 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 	}
 
 	var view vk.ImageView
+	aspect := imageViewAspect(request)
 	result := vk.CreateImageView(handles.Device, &vk.ImageViewCreateInfo{
 		SType:      vk.StructureTypeImageViewCreateInfo,
 		PNext:      unsafe.Pointer(&usageInfo),
 		Image:      request.Image.Image,
 		ViewType:   viewType,
-		Format:     request.Image.ImageFormat,
+		Format:     format,
 		Components: components,
 		SubresourceRange: vk.ImageSubresourceRange{
-			AspectMask:     request.Image.ImageAspect,
+			AspectMask:     aspect,
 			BaseMipLevel:   min(uint32(request.Descriptor.BaseLevel), 15),
 			LevelCount:     1,
 			BaseArrayLayer: baseArray,
@@ -125,6 +134,14 @@ func (view *VulkanImageView) Destroy(device vk.Device) {
 		vk.DestroyImageView(device, view.StorageImageView, nil)
 		view.StorageImageView = vk.NullImageView
 	}
+}
+
+func imageViewAspect(request VulkanImageViewRequest) vk.ImageAspectFlags {
+	if !request.IsSurface && IsDepthFormat(request.Image.ImageFormat) {
+		return vk.ImageAspectFlags(vk.ImageAspectDepthBit)
+	}
+
+	return request.Image.ImageAspect
 }
 
 func imageViewComponentMapping(request VulkanImageViewRequest, storageLayout bool) vk.ComponentMapping {

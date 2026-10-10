@@ -40,6 +40,9 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 		ImageStage:      vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit),
 		IsSurface:       true,
 	}
+	if swapchainFormat := vk.Format(handles.Context.SwapchainDimensions.Format); StorageImageFormat(swapchainFormat) == swapchainFormat {
+		image.ImageFormat = StorageImageFormat(image.ImageFormat)
+	}
 	surface := &VulkanSurface{ImageView: &VulkanImageView{Image: image, Descriptor: descriptor}}
 	defer func() {
 		if err != nil {
@@ -84,6 +87,7 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 		return nil, err
 	}
 	surface.Sampler = sampler
+
 	return surface, nil
 }
 
@@ -104,6 +108,5 @@ func CopyToPresentation(command *VulkanCommandBuffer, source *VulkanImageView, d
 			Extent:         PresentationExtent(source),
 		}})
 	source.Image.BarrierGeneralShaderAccess(command)
-	// This also orders the next copy after frontend sampling on GraphicsQueue.
 	destination.BarrierSampledRead(command)
 }

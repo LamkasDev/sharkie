@@ -3,20 +3,37 @@ package translation
 import (
 	"fmt"
 
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
 )
 
-func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, compSwap uint32) (*vulkan.VulkanImageView, error, bool) {
+func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, compSwap uint32, readOnly bool) (*vulkan.VulkanImageView, error, bool) {
 	hash := descriptor.Hash()
 	format, _ := vkGcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, 0)
 	if format == vk.FormatUndefined {
 		return nil, fmt.Errorf("invalid format"), false
 	}
 
-	image, err, created := t.GetImage(descriptor, compSwap, false)
+	// A float texture at a rendered Z32 address reads the depth attachment.
+	// Creating a color alias instead uploads stale guest memory: depth surfaces
+	// are never downloaded by the generic image-group synchronization path.
+	var image *vulkan.VulkanImage
+	if readOnly {
+		if surface := t.GetSurfaceByAddress(descriptor.BaseAddress); surface != nil && surface.ContentValid {
+			candidate := surface.ImageView.Image
+			if canSampleDepthAlias(candidate, descriptor, format) {
+				image = candidate
+			}
+		}
+	}
+	var err error
+	var created bool
+	if image == nil {
+		image, err, created = t.GetImage(descriptor, compSwap, false)
+	}
 	if err != nil {
 		return nil, err, false
 	}
@@ -55,4 +72,13 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 	t.imageViewsMutex.Unlock()
 
 	return view, nil, recreated
+}
+
+func canSampleDepthAlias(image *vulkan.VulkanImage, descriptor spirvStructs.ImageDescriptor, format vk.Format) bool {
+	return format == vk.FormatR32Sfloat &&
+		image.FirstDescriptor.NumFormat == gcn.GcnNumFormatConvertToDepthPls && image.FirstDescriptor.DataFormat == 3 && // DB Z_32_FLOAT
+		(image.ImageFormat == vk.FormatD32Sfloat || image.ImageFormat == vk.FormatD32SfloatS8Uint) &&
+		descriptor.Width == image.FirstDescriptor.Width && descriptor.Height == image.FirstDescriptor.Height &&
+		descriptor.BaseLevel == 0 && descriptor.BaseArray == 0 && descriptor.LastArray == 0 &&
+		descriptor.InferredType() == image.FirstDescriptor.InferredType()
 }

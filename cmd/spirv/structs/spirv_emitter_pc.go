@@ -40,7 +40,7 @@ const (
 
 const (
 	AddressTranslationBlockEntrySize = 8
-	AddressTranslationBlockEntries   = MaxStaticBindings
+	AddressTranslationBlockEntries   = MaxStaticMemoryBindings
 	AddressTranslationBlockSize      = AddressTranslationBlockEntries * AddressTranslationBlockEntrySize
 	AddressTranslationBufferSize     = AddressTranslationBlockSize * MaxCommandsPerFrame
 )
