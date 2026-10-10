@@ -11,6 +11,7 @@ import (
 type RingWork struct {
 	Number   uint64
 	RingWork *gpu.RingWork
+	ready    chan struct{}
 }
 
 type RingWorkSource struct {
@@ -29,14 +30,18 @@ func (s *RingWorkSource) Submit(ringWork *gpu.RingWork) {
 		return
 	}
 
+	work := &RingWork{Number: s.Count, RingWork: ringWork, ready: make(chan struct{})}
 	select {
-	case s.Channel <- &RingWork{Number: s.Count, RingWork: ringWork}:
+	case s.Channel <- work:
 		if s.OnSubmit != nil {
 			s.OnSubmit()
 		}
-		logger.Printf("[%s] submitted ring work to channel.\n",
-			color.Blue.Sprintf("Frame %d", s.Count),
-		)
+		close(work.ready)
+		if logger.LogRendererInternal {
+			logger.Printf("[%s] submitted ring work to channel.\n",
+				color.Blue.Sprintf("Frame %d", s.Count),
+			)
+		}
 		s.Count++
 	default:
 	}

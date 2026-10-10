@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/LamkasDev/cimgui-go-vulkan/backend"
@@ -37,18 +38,20 @@ type Renderer struct {
 
 	FrameReady chan struct{}
 
-	DisplayTextureId       imgui.TextureRef
-	DisplayTextureModified bool
-	DrawUI                 func()
-	FramebufferOffsetY     float32
+	displayMutex         sync.Mutex
+	displaySurface       *vulkan.VulkanSurface
+	presentationSurfaces map[presentationKey]*vulkan.VulkanSurface
+	DrawUI               func()
+	FramebufferOffsetY   float32
 }
 
 func NewRenderer(context *vulkan.VulkanContext, dimensions *backend.SwapchainDimensions) *Renderer {
 	r := &Renderer{
-		SwapchainDimensions: dimensions,
-		RingWorkSource:      NewRingWorkSource(),
-		FrameSource:         NewFlipSource(),
-		FrameReady:          make(chan struct{}, 1),
+		SwapchainDimensions:  dimensions,
+		RingWorkSource:       NewRingWorkSource(),
+		FrameSource:          NewFlipSource(),
+		FrameReady:           make(chan struct{}, 1),
+		presentationSurfaces: make(map[presentationKey]*vulkan.VulkanSurface),
 	}
 	r.Handles = vulkan.NewVulkanHandles(context)
 
@@ -72,6 +75,10 @@ func NewRenderer(context *vulkan.VulkanContext, dimensions *backend.SwapchainDim
 func (r *Renderer) Destroy() {
 	vk.DeviceWaitIdle(r.Handles.Device)
 	r.Backend.Cleanup()
+	for _, surface := range r.presentationSurfaces {
+		surface.Destroy(r.Handles.Device)
+		surface.ImageView.Image.Destroy(r.Handles.Device)
+	}
 	if r.GpuTranslator != nil {
 		r.GpuTranslator.Destroy()
 	}
@@ -94,16 +101,27 @@ func (r *Renderer) DrawFramebuffer() {
 	imgui.SetNextWindowSize(imgui.Vec2{X: float32(r.SwapchainDimensions.Width), Y: float32(r.SwapchainDimensions.Height) - r.FramebufferOffsetY})
 	imgui.PushStyleColorVec4(imgui.ColWindowBg, imgui.Vec4{X: 0, Y: 0, Z: 0, W: 1.0})
 	imgui.PushStyleVarVec2(imgui.StyleVarWindowPadding, imgui.Vec2{X: 0, Y: 0})
-	if imgui.BeginV("##fb", nil, ImguiOverlayFlags|imgui.WindowFlagsNoBringToFrontOnFocus) {
-		texId := r.DisplayTextureId
+	visible := imgui.BeginV("##fb", nil, ImguiOverlayFlags|imgui.WindowFlagsNoBringToFrontOnFocus)
+	if visible {
+		r.displayMutex.Lock()
+		var texId imgui.TextureRef
+		if r.displaySurface != nil {
+			var err error
+			texId, err = r.GpuTranslator.GetSurfaceTexture(r.displaySurface)
+			if err != nil {
+				panic(err)
+			}
+		}
+		r.displayMutex.Unlock()
 		if texId.CData != nil {
 			imgui.Image(texId, imgui.Vec2{
 				X: float32(r.SwapchainDimensions.Width),
 				Y: float32(r.SwapchainDimensions.Height) - r.FramebufferOffsetY,
 			})
 		}
-		imgui.End()
 	}
+	// Dear ImGui requires End even when Begin reports a clipped window.
+	imgui.End()
 	imgui.PopStyleVar()
 	imgui.PopStyleColor()
 }
@@ -114,15 +132,20 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 	defer close(done)
 
 	for ringWork := range r.RingWorkSource.Channel {
-		logger.Printf("[%s] retrieved ring work from channel.\n",
-			color.Blue.Sprintf("Frame %d", ringWork.Number),
-		)
+		// Register outstanding work before this worker can signal completion.
+		<-ringWork.ready
+		if logger.LogRendererInternal {
+			logger.Printf("[%s] retrieved ring work from channel.\n",
+				color.Blue.Sprintf("Frame %d", ringWork.Number),
+			)
+		}
 
 		// Fetch PM4 command streams.
 		gpu.GlobalLiverpool.FrameNumber = ringWork.Number
 		streams := gpu.GlobalLiverpool.Walk(ringWork.RingWork)
 
 		// Translate command streams.
+		r.GpuTranslator.WorkMutex.Lock()
 		r.GpuTranslator.ResetFrameState(ringWork.Number)
 		if IsDumpRequested() {
 			r.GpuTranslator.EnableDebugDump(ringWork.Number)
@@ -135,11 +158,15 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 			r.GpuTranslator.UpdateUserDataBuffers(stream)
 			r.GpuTranslator.Translate(ringWork.Number, stream)
 		}
+		r.GpuTranslator.DisableDebugDump()
 
 		// Submit command buffer.
 		r.GpuTranslator.EndCommandBuffer()
+		r.GpuTranslator.WorkMutex.Unlock()
 		r.GpuTranslator.SubmitCommandBuffers()
+		r.GpuTranslator.WorkMutex.Lock()
 		r.Handles.FlushDeferredDestruction()
+		r.GpuTranslator.WorkMutex.Unlock()
 
 		// Signal that we're done.
 		irq.GlobalInterruptHandler.Signal(irq.InterruptIdGpuIdle)
@@ -153,103 +180,118 @@ func (r *Renderer) ConsumeFlips(done chan struct{}) {
 	defer close(done)
 
 	for frame := range r.FrameSource.Channel {
+		r.consumeFlip(frame)
+	}
+}
+
+func (r *Renderer) consumeFlip(frame *Flip) {
+	defer close(frame.captured)
+	r.GpuTranslator.WorkMutex.Lock()
+	defer r.GpuTranslator.WorkMutex.Unlock()
+	if logger.LogRendererInternal {
 		logger.Printf("[%s] retrieved flip from channel.\n",
 			color.Blue.Sprintf("Frame %d", frame.Number),
 		)
-		r.UpdateCounters()
+	}
+	r.UpdateCounters()
 
-		// Get surface.
-		var err error
-		surface := r.GpuTranslator.GetSurfaceByAddress(frame.Flip.GpuAddress)
-		if surface == nil {
-			group := r.GpuTranslator.GetImageByAddress(frame.Flip.GpuAddress)
-			if group == nil {
-				logger.Printf("[%s] failed to find surface image.\n",
-					color.Blue.Sprintf("Frame %d", frame.Number),
-				)
-			} else {
-				surface, err = r.GpuTranslator.GetSurface(group.LeadingImage.FirstDescriptor, 0)
+	// Get surface.
+	var err error
+	surface := r.GpuTranslator.GetSurfaceByAddress(frame.Flip.GpuAddress)
+	if surface == nil {
+		group := r.GpuTranslator.GetImageByAddress(frame.Flip.GpuAddress)
+		if group == nil {
+			logger.Printf("[%s] failed to find surface image.\n",
+				color.Blue.Sprintf("Frame %d", frame.Number),
+			)
+		} else {
+			surface, err = r.GpuTranslator.GetSurface(group.LeadingImage.FirstDescriptor, 0)
+			if err != nil {
+				panic(err)
+			}
+		}
+	}
+
+	// Transition surface and update texture ID for display.
+	if surface != nil {
+		presentation, err := r.getPresentationSurface(surface.ImageView)
+		if err != nil {
+			panic(err)
+		}
+		var dumpedStaging *vulkan.VulkanStagingBuffer
+		var dumpSize vk.DeviceSize
+		var dumpWidth, dumpHeight int
+		var dumpFormat vk.Format
+
+		shouldDump := DumpPending.Load()
+		if shouldDump && surface.ImageView != nil && surface.ImageView.Image != nil {
+			dumpWidth = int(surface.ImageView.Image.FirstDescriptor.Width)
+			dumpHeight = int(surface.ImageView.Image.FirstDescriptor.Height)
+			dumpFormat = surface.ImageView.Image.ImageFormat
+			if dumpWidth > 0 && dumpHeight > 0 {
+				dumpSize = vk.DeviceSize(dumpWidth * dumpHeight * 4)
+				dumpedStaging, _ = r.Handles.StagingBufferPool.Get(r.Handles, dumpSize)
+			}
+		}
+
+		err = vulkan.RunWithCommandBuffer(r.Handles.GraphicsQueue, r.Handles, func(commandBuffer *vulkan.VulkanCommandBuffer) {
+			if surface.ImageView.Image.ShouldUploadToVkImage(frame.Number) {
+				err = surface.ImageView.Image.UploadToVkImage(r.Handles, commandBuffer, r.GpuTranslator.GetLinearBuffer, frame.Number)
 				if err != nil {
 					panic(err)
 				}
 			}
-		}
-
-		// Transition surface and update texture ID for display.
-		if surface != nil {
-			var dumpedStaging *vulkan.VulkanStagingBuffer
-			var dumpSize vk.DeviceSize
-			var dumpWidth, dumpHeight int
-			var dumpFormat vk.Format
-
-			shouldDump := DumpPending.Load()
-			if shouldDump && surface.ImageView != nil && surface.ImageView.Image != nil {
-				dumpWidth = int(surface.ImageView.Image.FirstDescriptor.Width)
-				dumpHeight = int(surface.ImageView.Image.FirstDescriptor.Height)
-				dumpFormat = surface.ImageView.Image.ImageFormat
-				if dumpWidth > 0 && dumpHeight > 0 {
-					dumpSize = vk.DeviceSize(dumpWidth * dumpHeight * 4)
-					dumpedStaging, _ = r.Handles.StagingBufferPool.Get(r.Handles, dumpSize)
-				}
-			}
-
-			err = vulkan.RunWithCommandBuffer(r.Handles.GraphicsQueue, r.Handles, func(commandBuffer *vulkan.VulkanCommandBuffer) {
-				if surface.ImageView.Image.ShouldUploadToVkImage(frame.Number) {
-					err = surface.ImageView.Image.UploadToVkImage(r.Handles, commandBuffer, r.GpuTranslator.GetLinearBuffer, frame.Number)
-					if err != nil {
-						panic(err)
-					}
-				}
-				if dumpedStaging != nil {
-					surface.ImageView.Image.BarrierTransferSrc(commandBuffer)
-					vk.CmdCopyImageToBuffer(commandBuffer.CommandBuffer, surface.ImageView.Image.Image, vk.ImageLayoutTransferSrcOptimal, dumpedStaging.Buffer, 1, []vk.BufferImageCopy{{
-						BufferOffset:      0,
-						BufferRowLength:   0,
-						BufferImageHeight: 0,
-						ImageSubresource: vk.ImageSubresourceLayers{
-							AspectMask:     vk.ImageAspectFlags(vk.ImageAspectColorBit),
-							MipLevel:       0,
-							BaseArrayLayer: 0,
-							LayerCount:     1,
-						},
-						ImageOffset: vk.Offset3D{X: 0, Y: 0, Z: 0},
-						ImageExtent: vk.Extent3D{Width: uint32(dumpWidth), Height: uint32(dumpHeight), Depth: 1},
-					}})
-					vk.CmdPipelineBarrier(commandBuffer.CommandBuffer,
-						vk.PipelineStageFlags(vk.PipelineStageTransferBit),
-						vk.PipelineStageFlags(vk.PipelineStageHostBit),
-						0, 1, []vk.MemoryBarrier{{
-							SType:         vk.StructureTypeMemoryBarrier,
-							SrcAccessMask: vk.AccessFlags(vk.AccessTransferWriteBit),
-							DstAccessMask: vk.AccessFlags(vk.AccessHostReadBit),
-						}}, 0, nil, 0, nil)
-				}
-				surface.ImageView.Image.BarrierGeneralShaderAccess(commandBuffer)
-			}, frame.Number)
-			if err != nil {
-				panic(err)
-			}
-			r.DisplayTextureId = r.GpuTranslator.GetSurfaceTexture(surface)
-
 			if dumpedStaging != nil {
-				r.saveDumpPNG(dumpedStaging, dumpSize, dumpWidth, dumpHeight, dumpFormat, frame.Number)
-				r.Handles.StagingBufferPool.Put(dumpedStaging)
-				report, _ := r.GpuTranslator.GetAndClearDebugDump()
-				if report != "" {
-					txtPath, err := SaveDebugText(report, frame.Number)
-					if err == nil {
-						logger.Printf("[F9] Saved frame %d debug info to %s\n", frame.Number, txtPath)
-					}
-				}
-				DumpPending.Store(false)
+				surface.ImageView.Image.BarrierTransferSrc(commandBuffer)
+				vk.CmdCopyImageToBuffer(commandBuffer.CommandBuffer, surface.ImageView.Image.Image, vk.ImageLayoutTransferSrcOptimal, dumpedStaging.Buffer, 1, []vk.BufferImageCopy{{
+					BufferOffset:      0,
+					BufferRowLength:   0,
+					BufferImageHeight: 0,
+					ImageSubresource: vk.ImageSubresourceLayers{
+						AspectMask:     vk.ImageAspectFlags(vk.ImageAspectColorBit),
+						MipLevel:       0,
+						BaseArrayLayer: 0,
+						LayerCount:     1,
+					},
+					ImageOffset: vk.Offset3D{X: 0, Y: 0, Z: 0},
+					ImageExtent: vk.Extent3D{Width: uint32(dumpWidth), Height: uint32(dumpHeight), Depth: 1},
+				}})
+				vk.CmdPipelineBarrier(commandBuffer.CommandBuffer,
+					vk.PipelineStageFlags(vk.PipelineStageTransferBit),
+					vk.PipelineStageFlags(vk.PipelineStageHostBit),
+					0, 1, []vk.MemoryBarrier{{
+						SType:         vk.StructureTypeMemoryBarrier,
+						SrcAccessMask: vk.AccessFlags(vk.AccessTransferWriteBit),
+						DstAccessMask: vk.AccessFlags(vk.AccessHostReadBit),
+					}}, 0, nil, 0, nil)
 			}
+			vulkan.CopyToPresentation(commandBuffer, surface.ImageView, presentation.ImageView.Image)
+		}, frame.Number)
+		if err != nil {
+			panic(err)
 		}
+		r.displayMutex.Lock()
+		r.displaySurface = presentation
+		r.displayMutex.Unlock()
 
-		// Wait on next frame.
-		select {
-		case r.FrameReady <- struct{}{}:
-		default:
+		if dumpedStaging != nil {
+			r.saveDumpPNG(dumpedStaging, dumpSize, dumpWidth, dumpHeight, dumpFormat, frame.Number)
+			r.Handles.StagingBufferPool.Put(dumpedStaging)
+			report, _ := r.GpuTranslator.GetAndClearDebugDump()
+			if report != "" {
+				txtPath, err := SaveDebugText(report, frame.Number)
+				if err == nil {
+					logger.Printf("[F9] Saved frame %d debug info to %s\n", frame.Number, txtPath)
+				}
+			}
+			DumpPending.Store(false)
 		}
+	}
+
+	// Wait on next frame.
+	select {
+	case r.FrameReady <- struct{}{}:
+	default:
 	}
 }
 
@@ -381,7 +423,9 @@ func (r *Renderer) saveDumpPNG(staging *vulkan.VulkanStagingBuffer, size vk.Devi
 	data := r.Handles.MapMemory(staging.Memory, size)
 	defer vk.UnmapMemory(r.Handles.Device, staging.Memory)
 
-	rgbaImg := image.NewRGBA(image.Rect(0, 0, width, height))
+	// The GPU buffer contains straight RGBA; image.RGBA would unpremultiply
+	// the RGB values during PNG encoding and corrupt low-alpha captures.
+	rgbaImg := image.NewNRGBA(image.Rect(0, 0, width, height))
 	isBGRA := (format == vk.FormatB8g8r8a8Unorm || format == vk.FormatB8g8r8a8Srgb)
 	for y := 0; y < height; y++ {
 		rowSrc := data[y*width*4 : (y+1)*width*4]

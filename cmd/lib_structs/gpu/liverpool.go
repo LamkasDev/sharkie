@@ -123,12 +123,14 @@ func (l *Liverpool) GetShader(stage GcnShaderStage, address uintptr) *GcnShader 
 	if err != nil {
 		panic(err)
 	}
-	logger.Printf("[%s] Loaded %s shader %s of %s bytes...\n",
-		color.Blue.Sprint("SHADER"),
-		color.Blue.Sprint(stage),
-		color.Yellow.Sprintf("0x%X", address),
-		color.Green.Sprint(shader.DwordLength*4),
-	)
+	if logger.LogShaders {
+		logger.Printf("[%s] Loaded %s shader %s of %s bytes...\n",
+			color.Blue.Sprint("SHADER"),
+			color.Blue.Sprint(stage),
+			color.Yellow.Sprintf("0x%X", address),
+			color.Green.Sprint(shader.DwordLength*4),
+		)
+	}
 	if err = l.DumpShaderOnce(shader); err != nil {
 		panic(err)
 	}

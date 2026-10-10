@@ -4,7 +4,6 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/dce"
-	"github.com/LamkasDev/sharkie/cmd/lib_structs/irq"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/video"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
@@ -58,12 +57,14 @@ func libSceVideoOut_sceVideoOutSetFlipRate(rawHandle, flipRate uintptr) uintptr 
 
 	handle.FlipRate = uint32(flipRate)
 
-	logger.Printf("%-132s %s set %s's flip rate to %s.\n",
-		emu.GlobalModuleManager.GetCallSiteText(),
-		color.Magenta.Sprint("sceVideoOutSetFlipRate"),
-		color.Yellow.Sprintf("0x%X", handle.Id),
-		color.Green.Sprintf("%d", flipRate),
-	)
+	if logger.LogGraphics {
+		logger.Printf("%-132s %s set %s's flip rate to %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceVideoOutSetFlipRate"),
+			color.Yellow.Sprintf("0x%X", handle.Id),
+			color.Green.Sprintf("%d", flipRate),
+		)
+	}
 	return 0
 }
 
@@ -154,7 +155,7 @@ func libSceVideoOut_sceVideoOutSubmitEopFlip(rawHandle, bufferIndex, flipMode, f
 	}
 
 	// Ask GPU to present new buffer.
-	irq.GlobalInterruptHandler.RegisterOnce(irq.InterruptIdGraphicsFlip, func(id irq.InterruptId) {
+	pendingEopFlips.submit(func() {
 		handle.SubmitFlip(&VideoOutFlip{
 			BufferIndex: int32(bufferIndex),
 			FlipArg:     int64(flipArg),

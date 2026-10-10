@@ -205,7 +205,14 @@ func (b *SpvBuilder) EmitULessThanEqual(resultType, op1, op2 SpirvId) SpirvId {
 	return id
 }
 
-// EmitSLessThanEqual emits OpSLessThan and returns the result ID.
+// EmitSLessThan emits OpSLessThan and returns the result ID.
+func (b *SpvBuilder) EmitSLessThan(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpSLessThan, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
+// EmitSLessThanEqual emits OpSLessThanEqual and returns the result ID.
 func (b *SpvBuilder) EmitSLessThanEqual(resultType, op1, op2 SpirvId) SpirvId {
 	id := b.AllocId()
 	b.instr(&b.code, spec.SpvOpSLessThanEqual, uint32(resultType), uint32(id), uint32(op1), uint32(op2))

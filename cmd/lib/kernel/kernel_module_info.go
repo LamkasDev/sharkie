@@ -11,6 +11,10 @@ import (
 	"github.com/gookit/color"
 )
 
+func SceKernelGetModuleInfoForUnwind(addr, flags uintptr, info *ModuleInfoForUnwind) uintptr {
+	return libKernel_sceKernelGetModuleInfoForUnwind(addr, flags, info)
+}
+
 // 0x000000000002CD00
 // __int64 __fastcall sceKernelGetModuleInfoForUnwind(unsigned __int64, int, _QWORD *, __m128 _XMM0)
 func libKernel_sceKernelGetModuleInfoForUnwind(addr, flags uintptr, moduleInfoForUnwind *ModuleInfoForUnwind) uintptr {
@@ -20,6 +24,9 @@ func libKernel_sceKernelGetModuleInfoForUnwind(addr, flags uintptr, moduleInfoFo
 			color.Magenta.Sprint("sceKernelGetModuleInfoForUnwind"),
 		)
 		return SCE_KERNEL_ERROR_EFAULT
+	}
+	if flags > 2 || moduleInfoForUnwind.Size < uint64(ModuleInfoForUnwindSize) {
+		return SCE_KERNEL_ERROR_EINVAL
 	}
 
 	module := emu.GetModuleAtAddress(addr)
@@ -32,21 +39,29 @@ func libKernel_sceKernelGetModuleInfoForUnwind(addr, flags uintptr, moduleInfoFo
 		return SCE_KERNEL_ERROR_ESRCH
 	}
 	textSection, _ := emu.GetModuleSections(module)
+	if textSection == nil {
+		return SCE_KERNEL_ERROR_ESRCH
+	}
 
+	*moduleInfoForUnwind = ModuleInfoForUnwind{}
 	CString(Cstring(&moduleInfoForUnwind.Name[0]), module.Name)
-	moduleInfoForUnwind.ExceptionFrameHeaderAddress = module.ExceptionFrameSection.Address
+	if module.ExceptionFrameSection != nil {
+		moduleInfoForUnwind.ExceptionFrameHeaderAddress = module.ExceptionFrameSection.Address
+	}
 	moduleInfoForUnwind.ExceptionFrameAddress = module.ExceptionFrameDataAddress
 	moduleInfoForUnwind.ExceptionFrameSize = module.ExceptionFrameDataSize
 	moduleInfoForUnwind.TextSectionAddress = textSection.Address
 	moduleInfoForUnwind.TextSectionSize = textSection.LoadedSize
 
-	logger.Printf("%-132s %s returned unwind module info for %s (addr=%s, flags=%s).\n",
-		emu.GlobalModuleManager.GetCallSiteText(),
-		color.Magenta.Sprint("sceKernelGetModuleInfoForUnwind"),
-		color.Blue.Sprint(module.Name),
-		color.Yellow.Sprintf("0x%X", addr),
-		color.Yellow.Sprintf("0x%X", flags),
-	)
+	if logger.LogMisc {
+		logger.Printf("%-132s %s returned unwind module info for %s (addr=%s, flags=%s).\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceKernelGetModuleInfoForUnwind"),
+			color.Blue.Sprint(module.Name),
+			color.Yellow.Sprintf("0x%X", addr),
+			color.Yellow.Sprintf("0x%X", flags),
+		)
+	}
 	return 0
 }
 

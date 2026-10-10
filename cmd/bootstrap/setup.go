@@ -79,6 +79,7 @@ func SetupEmulatorGuest(gameNameOrPath string) error {
 	emu.GlobalModuleManager.LinkPaths = []string{
 		filepath.Join(config.GameDirectory, "Image0", "sce_module"),
 		filepath.Join(config.GameDirectory, "Image0"),
+		filepath.Join(config.GameDirectory, "Image0", "Media", "Plugins"),
 		config.GetLibDir(),
 	}
 
@@ -139,15 +140,10 @@ func SetupEmulatorGuest(gameNameOrPath string) error {
 	symbol.LoadSymbolMap("data/aerolib.csv")
 	lib.RegisterStubs()
 
-	// Convert eboot.bin to eboot.elf, if necessary.
-	ebootElfPath := filepath.Join(config.GameDirectory, "Image0", "eboot.elf")
-	ebootBinPath := filepath.Join(config.GameDirectory, "Image0", "eboot.bin")
-	if _, err := os.Stat(ebootElfPath); err != nil {
-		logger.Printf("converting to eboot.elf using ps4_unfself.py...\n")
-		err = config.RunTool("ps4_unfself.py", ebootBinPath)
-		if err != nil {
-			return fmt.Errorf("failed to convert eboot.bin to eboot.elf: %v", err)
-		}
+	// Prefer the original executable over ELF files produced by the old converter.
+	executable := "eboot.bin"
+	if _, err := os.Stat(filepath.Join(config.GameDirectory, "Image0", executable)); os.IsNotExist(err) {
+		executable = "eboot.elf"
 	}
 
 	// Hacky check for Unity games to ensure archive.psarc is generated.
@@ -167,10 +163,10 @@ func SetupEmulatorGuest(gameNameOrPath string) error {
 	}
 
 	// Run main executable.
-	if _, err := emu.GlobalModuleManager.LoadModule("eboot.elf", false); err != nil {
+	if _, err := emu.GlobalModuleManager.LoadModule(executable, false); err != nil {
 		return err
 	}
-	emu.GlobalModuleManager.RunModule("eboot.elf")
+	emu.GlobalModuleManager.RunModule(executable)
 
 	return nil
 }

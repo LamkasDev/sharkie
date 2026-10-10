@@ -244,6 +244,7 @@ const (
 	SpvOpUGreaterThan               = uint32(172)
 	SpvOpUGreaterThanEqual          = uint32(174)
 	SpvOpULessThan                  = uint32(176)
+	SpvOpSLessThan                  = uint32(177)
 	SpvOpULessThanEqual             = uint32(178)
 	SpvOpSLessThanEqual             = uint32(179)
 	SpvOpFOrdEqual                  = uint32(180)

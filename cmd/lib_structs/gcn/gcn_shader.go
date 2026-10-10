@@ -1,6 +1,7 @@
 package gcn
 
 import (
+	"fmt"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -56,23 +57,13 @@ func NewGcnShader(stage GcnShaderStage, address uintptr) (*GcnShader, error) {
 		Address: address,
 	}
 
-	// Scan guest memory for shader byte-code.
-	var dwords []uint32
-	var foundEndProgram bool
-	for i := uintptr(0); i < GcnShaderMaxDwords; i += 4 {
-		dw := *(*uint32)(unsafe.Pointer(address + i))
-		if dw == GcnShaderEndProgramRaw {
-			dw = GcnShaderEndProgramStandard
-		}
-		dwords = append(dwords, dw)
-		if stage == GcnShaderStageFetch && dw == GcnShaderSetPcB64 {
-			foundEndProgram = true
-			break
-		}
-		if dw == GcnShaderEndProgramStandard {
-			foundEndProgram = true
-			break
-		}
+	// Decode complete instructions and retain branch targets past an early
+	// S_ENDPGM. Alpha-test shaders put their discard epilogue after the main exit.
+	instructions, foundEndProgram, err := readShaderInstructions(stage, func(offset uintptr) uint32 {
+		return *(*uint32)(unsafe.Pointer(address + offset*4))
+	})
+	if err != nil {
+		return shader, err
 	}
 	if !foundEndProgram {
 		logger.Printf("[%s] Hit cap on shader %s, skipping rest...",
@@ -80,30 +71,57 @@ func NewGcnShader(stage GcnShaderStage, address uintptr) (*GcnShader, error) {
 			color.Yellow.Sprintf("0x%X", address),
 		)
 	}
-	shader.DwordLength = uint64(len(dwords))
-
-	// Disassemble the instructions.
-	var instructions []spec.Instruction
-	i := 0
-	for i < len(dwords) {
-		enc, length := NewEncoding(dwords[i]), GetEncodingDwordLen(dwords[i])
-		if i+length > len(dwords) {
-			break
-		}
-		instr, err := NewInstruction(uintptr(i), enc, dwords[i:i+length])
-		if err != nil {
-			return shader, err
-		}
-
-		instructions = append(instructions, instr)
-		i += instr.DwordLen
+	if len(instructions) != 0 {
+		last := instructions[len(instructions)-1]
+		shader.DwordLength = uint64(last.DwordOffset) + uint64(last.DwordLen)
 	}
 
 	// Build a control flow graph.
-	var err error
 	if shader.Cfg, err = NewGcnShaderCfg(instructions); err != nil {
 		return shader, err
 	}
 
 	return shader, nil
+}
+
+func readShaderInstructions(stage GcnShaderStage, read func(uintptr) uint32) ([]spec.Instruction, bool, error) {
+	// Retain the existing 16 KiB shader scan limit.
+	const limit = uintptr(GcnShaderMaxDwords / 4)
+	var instructions []spec.Instruction
+	var furthestTarget uintptr
+	for offset := uintptr(0); offset < limit; {
+		word := read(offset)
+		if word == GcnShaderEndProgramRaw {
+			word = GcnShaderEndProgramStandard
+		}
+		length := GetEncodingDwordLen(word)
+		if offset+uintptr(length) > limit {
+			return instructions, false, fmt.Errorf("shader instruction exceeds scan limit at dword %#x", offset)
+		}
+		words := []uint32{word}
+		for i := 1; i < length; i++ {
+			words = append(words, read(offset+uintptr(i)))
+		}
+		instruction, err := NewInstruction(offset, NewEncoding(word), words)
+		if err != nil {
+			return instructions, false, err
+		}
+		instructions = append(instructions, instruction)
+		if instruction.IsBranchTerminator() && word != GcnShaderEndProgramStandard {
+			target := instruction.BranchTargetDwordOffset()
+			if target >= limit {
+				return instructions, false, fmt.Errorf("shader branch target %#x exceeds scan limit", target)
+			}
+			furthestTarget = max(furthestTarget, target)
+		}
+		if stage == GcnShaderStageFetch && word == GcnShaderSetPcB64 {
+			return instructions, true, nil
+		}
+		if word == GcnShaderEndProgramStandard && offset >= furthestTarget {
+			return instructions, true, nil
+		}
+		offset += uintptr(length)
+	}
+
+	return instructions, false, nil
 }

@@ -45,7 +45,6 @@ type PadData struct {
 	AngularVelocity     FVector3
 	TouchData           PadTouchData
 	Connected           bool
-	_                   [7]uint8
 	Timestamp           uint64
 	ExtensionUnitData   PadExtensionUnitData
 	ConnectedCount      uint8

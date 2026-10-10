@@ -70,7 +70,7 @@ func ExceptionHandlerGo() uintptr {
 
 	// Pass control to guest exception handlers.
 	orbisSignum := PlatformToOrbisSignal(int(code))
-	if handlerAddr, ok := kernel.ExceptionHandlers[orbisSignum]; ok {
+	if handlerAddr, ok := kernel.GetExceptionHandler(orbisSignum); ok {
 		if logger.LogExceptions {
 			logger.Printf(
 				"[%s] Jumping to guest exception handler for signal %s at %s (%s)...\n",
@@ -149,7 +149,6 @@ func SprintException(ctx *sys_struct.SIGNAL_CONTEXT) (result string) {
 
 // SetupSignalHandler registers the assembly trampoline for specified signals.
 func SetupSignalHandler() {
-	return
 	if C.setup_signal_stack() != 0 {
 		panic("failed to setup signal stack")
 	}

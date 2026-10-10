@@ -117,18 +117,15 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		b.EmitDecorate(typeSubgroupLocalInvocationId, spec.SpvDecorationFlat)
 	}
 
-	typeVertexIndex := b.EmitVariable(typePtrInputUint, spec.SpvStorageInput)
-	b.EmitName(typeVertexIndex, "vertex_index")
-	b.EmitDecorate(typeVertexIndex, spec.SpvDecorationBuiltIn, spec.SpvBuiltInVertexIndex)
-	if shader.Stage == GcnShaderStageFragment {
-		b.EmitDecorate(typeVertexIndex, spec.SpvDecorationFlat)
-	}
+	var typeVertexIndex, typeInstanceIndex SpirvId
+	if shader.Stage == GcnShaderStageVertex {
+		typeVertexIndex = b.EmitVariable(typePtrInputUint, spec.SpvStorageInput)
+		b.EmitName(typeVertexIndex, "vertex_index")
+		b.EmitDecorate(typeVertexIndex, spec.SpvDecorationBuiltIn, spec.SpvBuiltInVertexIndex)
 
-	typeInstanceIndex := b.EmitVariable(typePtrInputUint, spec.SpvStorageInput)
-	b.EmitName(typeInstanceIndex, "instance_index")
-	b.EmitDecorate(typeInstanceIndex, spec.SpvDecorationBuiltIn, spec.SpvBuiltInInstanceIndex)
-	if shader.Stage == GcnShaderStageFragment {
-		b.EmitDecorate(typeInstanceIndex, spec.SpvDecorationFlat)
+		typeInstanceIndex = b.EmitVariable(typePtrInputUint, spec.SpvStorageInput)
+		b.EmitName(typeInstanceIndex, "instance_index")
+		b.EmitDecorate(typeInstanceIndex, spec.SpvDecorationBuiltIn, spec.SpvBuiltInInstanceIndex)
 	}
 
 	// Push constant types.
@@ -284,7 +281,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	idPtrOutF := b.EmitTypePointer(spec.SpvStorageOutput, typeFloat)
 	idPtrOutV4 := b.EmitTypePointer(spec.SpvStorageOutput, typeV4Float)
 
-	interfaceIds := []SpirvId{typeSubgroupLocalInvocationId, typeVertexIndex, typeInstanceIndex}
+	interfaceIds := []SpirvId{typeSubgroupLocalInvocationId}
 	var typePosOut, typeFragDepthOut SpirvId
 	var idColorOuts [8]SpirvId
 	var idParamOuts [32]SpirvId
@@ -294,6 +291,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	switch shader.Stage {
 	case GcnShaderStageVertex:
 		ctxVs := ctx.(SpirvVertexShaderContext)
+		interfaceIds = append(interfaceIds, typeVertexIndex, typeInstanceIndex)
 		typePosOut = b.EmitVariable(idPtrOutV4, spec.SpvStorageOutput)
 		b.EmitName(typePosOut, "pos_out")
 		b.EmitDecorate(typePosOut, spec.SpvDecorationBuiltIn, spec.SpvBuiltInPosition)
@@ -340,24 +338,38 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		// Use PsInControl.NUM_INTERP to determine which parameters to declare.
 		// Bits 5:0 specify the number of parameters to interpolate (0-32).
 		numInterp := ctxFs.PsInControl & 0x3F
-		if numInterp == 0 {
-			numInterp = 32
-		}
-		var usedParamTypes []uint8
-		for i := uint32(0); i < numInterp; i++ {
-			control := ctxFs.PsInputControls[i]
-			if (control & 0x3F) != 0x20 { // 0x20 means no match
-				usedParamTypes = append(usedParamTypes, uint8(i))
+		numInterp = min(numInterp, uint32(len(idParamIns)))
+		var usedParams [32]bool
+		for _, blockId := range shader.Cfg.ReversePostOrder() {
+			for _, instr := range shader.Cfg.Blocks[blockId].Instructions {
+				if instr.Encoding == gcnSpec.EncVINTRP {
+					details := instr.Details.(*gcnSpec.VintrpDetails)
+					if details.Attr >= uint32(len(usedParams)) {
+						return nil, fmt.Errorf("fragment shader attribute %d exceeds the input parameter limit", details.Attr)
+					}
+					usedParams[details.Attr] = true
+				}
 			}
 		}
 
-		for _, paramIdx := range usedParamTypes {
+		// Guest attributes can refer to the same VS export. Share the input
+		// variable so a location appears only once in the entry-point interface.
+		var locationInputs [32]SpirvId
+		for paramIdx := uint32(0); paramIdx < numInterp; paramIdx++ {
+			if !usedParams[paramIdx] {
+				continue
+			}
 			control := ctxFs.PsInputControls[paramIdx]
 			offset := control & 0x3F
 			if match := offset&0x20 == 0; match {
 				// Vertex shader match found.
 				location := offset & 0x1F
+				if locationInputs[location] != 0 {
+					idParamIns[paramIdx] = locationInputs[location]
+					continue
+				}
 				idParamIns[paramIdx] = b.EmitVariable(b.EmitTypePointer(spec.SpvStorageInput, typeV4Float), spec.SpvStorageInput)
+				locationInputs[location] = idParamIns[paramIdx]
 				b.EmitName(idParamIns[paramIdx], fmt.Sprintf("param_in_%d", paramIdx))
 				b.EmitDecorate(idParamIns[paramIdx], spec.SpvDecorationLocation, location)
 				if flat := (control>>10)&1 == 1; flat {

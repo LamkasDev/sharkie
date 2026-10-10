@@ -10,7 +10,7 @@ import (
 func (t *GpuTranslator) DmaCopy(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 	t.EndRenderPass()
 
-	copySize := uintptr(dmaCopy.Count * 4)
+	copySize := uintptr(dmaCopy.Count)
 	err := t.DownloadRegionVkImages(dmaCopy.SrcAddress, copySize, t.commandBuffer)
 	if err != nil {
 		panic(err)

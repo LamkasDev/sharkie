@@ -21,16 +21,19 @@ const (
 	LogAlloc = false
 
 	// Logs filesystem operations.
-	LogFilesystem = true
+	LogFilesystem = false
 
 	// Logs graphics & video driver functions.
-	LogGraphics = true
+	LogGraphics = false
 
 	// Logs vulkan rendering.
 	LogRenderer = false
 
 	// Logs vulkan pseudo commands (waits, writes, etc).
 	LogRendererInternal = false
+
+	// Logs shader disassembly, writes dumps and runs external SPIR-V validation.
+	LogShaders = false
 
 	// Logs things that clutter log (value returns, etc).
 	LogMisc = false

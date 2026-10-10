@@ -8,7 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/LamkasDev/sharkie/cmd/config"
+	"github.com/LamkasDev/sharkie/cmd/asm"
 	"github.com/LamkasDev/sharkie/cmd/elf"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/module"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
@@ -28,6 +28,19 @@ func (m *ModuleManager) LoadModule(pathOrName string, force bool) (*elf.Elf, err
 	GlobalModuleManager.ModulesLock.Lock()
 	defer GlobalModuleManager.ModulesLock.Unlock()
 
+	// Guest-initiated loads may arrive while other threads are still native.
+	// Park them before enabling GC for file decoding, linking and patching.
+	var loadedModule *elf.Elf
+	err := asm.WithHostGC(func() error {
+		var loadErr error
+		loadedModule, loadErr = m.loadModuleLocked(pathOrName, force)
+		return loadErr
+	})
+
+	return loadedModule, err
+}
+
+func (m *ModuleManager) loadModuleLocked(pathOrName string, force bool) (*elf.Elf, error) {
 	// Only load the modules.
 	loadedModule, err := m._RecursiveLoadModule(pathOrName, force)
 	if err != nil {
@@ -96,20 +109,10 @@ func (m *ModuleManager) _RecursiveLoadModule(pathOrName string, force bool) (*el
 		return nil, err
 	}
 
-	// If it's in FSELF format, convert it to ELF.
-	if len(data) >= 4 && string(data[0:4]) == "\x4f\x15\x3d\x1d" {
-		logger.Printf("converting to .elf using ps4_unfself.py...\n")
-		err = config.RunTool("ps4_unfself.py", *modulePath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to convert FSELF: %v", err)
-		}
-
-		elfPath := strings.TrimSuffix(*modulePath, filepath.Ext(*modulePath)) + ".elf"
-		data, err = os.ReadFile(elfPath)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read generated ELF: %v", err)
-		}
-		*modulePath = elfPath
+	// Loads both ELF and SELF formats.
+	data, err = elf.DecodeExecutable(data)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode %s: %w", *modulePath, err)
 	}
 
 	// Parse ELF and append to module list.

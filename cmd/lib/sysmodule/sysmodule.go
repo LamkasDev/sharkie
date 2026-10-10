@@ -11,4 +11,7 @@ func RegisterSysmoduleStubs() {
 	elf.RegisterStub("libSceSysmodule", "sceSysmoduleLoadModuleInternal", libSceSysmodule_sceSysmoduleLoadModuleInternal)
 	elf.RegisterStub("libSceSysmodule", "sceSysmoduleLoadModuleInternalWithArg", libSceSysmodule_sceSysmoduleLoadModuleInternalWithArg)
 	elf.RegisterStub("libSceSysmodule", "sceSysmoduleUnloadModule", libSceSysmodule_sceSysmoduleUnloadModule)
+
+	// Info functions.
+	elf.RegisterStub("libSceSysmodule", "sceSysmoduleGetModuleInfoForUnwind", libSceSysmodule_sceSysmoduleGetModuleInfoForUnwind)
 }

@@ -72,12 +72,14 @@ func ProcessKeventWait(equeue *Equeue, eventlistPtr, nevents uintptr, timestamp 
 		timeout = time.Duration(timestamp.Seconds)*time.Second +
 			time.Duration(timestamp.Nanoseconds)*time.Nanosecond
 	}
-	logger.Printf("%-132s %s waiting on %s for %s.\n",
-		emu.GlobalModuleManager.GetCallSiteText(),
-		color.Magenta.Sprint("processKeventWait"),
-		color.Blue.Sprint(equeue.Name),
-		color.Yellow.Sprint(timeout.String()),
-	)
+	if logger.LogSyncing {
+		logger.Printf("%-132s %s waiting on %s for %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("processKeventWait"),
+			color.Blue.Sprint(equeue.Name),
+			color.Yellow.Sprint(timeout.String()),
+		)
+	}
 
 	eventSlice := unsafe.Slice((*KernelEvent)(unsafe.Pointer(eventlistPtr)), nevents)
 	switch {
@@ -86,17 +88,21 @@ func ProcessKeventWait(equeue *Equeue, eventlistPtr, nevents uintptr, timestamp 
 		select {
 		case event := <-equeue.Events:
 			eventSlice[0] = event
-			logger.Printf("%-132s %s returned event %s.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("processKeventWait"),
-				color.Yellow.Sprintf("0x%X", event.Id),
-			)
+			if logger.LogSyncing {
+				logger.Printf("%-132s %s returned event %s.\n",
+					emu.GlobalModuleManager.GetCallSiteText(),
+					color.Magenta.Sprint("processKeventWait"),
+					color.Yellow.Sprintf("0x%X", event.Id),
+				)
+			}
 			return 1
 		default:
-			logger.Printf("%-132s %s returned no event.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("processKeventWait"),
-			)
+			if logger.LogSyncing {
+				logger.Printf("%-132s %s returned no event.\n",
+					emu.GlobalModuleManager.GetCallSiteText(),
+					color.Magenta.Sprint("processKeventWait"),
+				)
+			}
 			return 0
 		}
 	case timeout > 0:
@@ -104,31 +110,37 @@ func ProcessKeventWait(equeue *Equeue, eventlistPtr, nevents uintptr, timestamp 
 		select {
 		case event := <-equeue.Events:
 			eventSlice[0] = event
-			logger.Printf("%-132s %s returned event %s for %s.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("processKeventWait"),
-				color.Yellow.Sprintf("0x%X", event.Id),
-				color.Blue.Sprint(equeue.Name),
-			)
+			if logger.LogSyncing {
+				logger.Printf("%-132s %s returned event %s for %s.\n",
+					emu.GlobalModuleManager.GetCallSiteText(),
+					color.Magenta.Sprint("processKeventWait"),
+					color.Yellow.Sprintf("0x%X", event.Id),
+					color.Blue.Sprint(equeue.Name),
+				)
+			}
 			return 1
 		case <-time.After(timeout):
-			logger.Printf("%-132s %s timed out on %s.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("processKeventWait"),
-				color.Blue.Sprint(equeue.Name),
-			)
+			if logger.LogSyncingFail {
+				logger.Printf("%-132s %s timed out on %s.\n",
+					emu.GlobalModuleManager.GetCallSiteText(),
+					color.Magenta.Sprint("processKeventWait"),
+					color.Blue.Sprint(equeue.Name),
+				)
+			}
 			return 0
 		}
 	default:
 		// Infinite wait.
 		event := <-equeue.Events
 		eventSlice[0] = event
-		logger.Printf("%-132s %s returned event %s for %s.\n",
-			emu.GlobalModuleManager.GetCallSiteText(),
-			color.Magenta.Sprint("processKeventWait"),
-			color.Yellow.Sprintf("0x%X", event.Id),
-			color.Blue.Sprint(equeue.Name),
-		)
+		if logger.LogSyncing {
+			logger.Printf("%-132s %s returned event %s for %s.\n",
+				emu.GlobalModuleManager.GetCallSiteText(),
+				color.Magenta.Sprint("processKeventWait"),
+				color.Yellow.Sprintf("0x%X", event.Id),
+				color.Blue.Sprint(equeue.Name),
+			)
+		}
 		return 1
 	}
 }

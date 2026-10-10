@@ -5,6 +5,7 @@ import (
 	"time"
 	"unsafe"
 
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/reg"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
@@ -20,6 +21,13 @@ func init() {
 }
 
 func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
+	// These packets operate on compression metadata, not shader exports.
+	// Vulkan render targets already hold the expanded color data.
+	if t.activeCbMode == reg.CbModeEliminateFastClear || t.activeCbMode == reg.CbModeFmaskDecompress {
+		t.LogDebug("--- METADATA PASS: color mode %d, shader draw skipped ---", t.activeCbMode)
+		return
+	}
+
 	// Get buffer addresses.
 	t.userDataBuffersMutex.Lock()
 	userDataOffset := t.userDataOffsets[draw.UserDataHash]

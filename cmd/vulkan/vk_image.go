@@ -1,6 +1,7 @@
 package vulkan
 
 import (
+	"fmt"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -360,7 +361,28 @@ func (image *VulkanImage) BarrierGeneralShaderAccess(commandBuffer *VulkanComman
 	)
 }
 
+func (image *VulkanImage) CanCopyToImage(dst *VulkanImage) bool {
+	if GetFormatAspectFlags(image.ImageFormat) != GetFormatAspectFlags(dst.ImageFormat) {
+		return false
+	}
+	if IsDepthFormat(image.ImageFormat) || IsDepthFormat(dst.ImageFormat) {
+		return image.ImageFormat == dst.ImageFormat
+	}
+	srcDimensions := image.GetLinearDimensions()
+	dstDimensions := dst.GetLinearDimensions()
+
+	// Mixed compressed/uncompressed copies need different extent handling.
+	return srcDimensions.Bpp == dstDimensions.Bpp && srcDimensions.IsBlock == dstDimensions.IsBlock
+}
+
 func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, dst *VulkanImage, frame uint64) error {
+	if !image.CanCopyToImage(dst) {
+		return fmt.Errorf("incompatible image copy formats: %d to %d", image.ImageFormat, dst.ImageFormat)
+	}
+	copies := image.copyRegions(dst)
+	if len(copies) == 0 {
+		return fmt.Errorf("image copy has no block-aligned overlap")
+	}
 	image.SyncLock.Lock()
 	dst.SyncLock.Lock()
 	defer image.SyncLock.Unlock()
@@ -368,54 +390,6 @@ func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *Vul
 
 	image.BarrierTransferSrc(commandBuffer)
 	dst.BarrierTransferWrite(commandBuffer)
-
-	var copies []vk.ImageCopy
-	mipCount := min(uint32(len(image.Layouts)), uint32(len(dst.Layouts)))
-	for mip := uint32(0); mip < mipCount; mip++ {
-		srcWidth := max(uint32(image.FirstDescriptor.Width)>>mip, 1)
-		srcHeight := max(uint32(image.FirstDescriptor.Height)>>mip, 1)
-		dstWidth := max(uint32(dst.FirstDescriptor.Width)>>mip, 1)
-		dstHeight := max(uint32(dst.FirstDescriptor.Height)>>mip, 1)
-
-		srcBlockExtent := uint32(1)
-		if image.GetLinearDimensions().IsBlock {
-			srcBlockExtent = 4
-		}
-		dstBlockExtent := uint32(1)
-		if dst.GetLinearDimensions().IsBlock {
-			dstBlockExtent = 4
-		}
-
-		srcBlocksWidth := max(srcWidth/srcBlockExtent, 1)
-		srcBlocksHeight := max(srcHeight/srcBlockExtent, 1)
-		dstBlocksWidth := max(dstWidth/dstBlockExtent, 1)
-		dstBlocksHeight := max(dstHeight/dstBlockExtent, 1)
-
-		blocksToCopyWidth := min(srcBlocksWidth, dstBlocksWidth)
-		blocksToCopyHeight := min(srcBlocksHeight, dstBlocksHeight)
-
-		extentWidth := blocksToCopyWidth * srcBlockExtent
-		extentHeight := blocksToCopyHeight * srcBlockExtent
-		extentDepth := min(max(uint32(image.FirstDescriptor.Depth), 1), max(uint32(dst.FirstDescriptor.Depth), 1))
-
-		copies = append(copies, vk.ImageCopy{
-			SrcSubresource: vk.ImageSubresourceLayers{
-				AspectMask: GetFormatAspectFlags(image.ImageFormat),
-				MipLevel:   mip,
-				LayerCount: 1,
-			},
-			DstSubresource: vk.ImageSubresourceLayers{
-				AspectMask: GetFormatAspectFlags(dst.ImageFormat),
-				MipLevel:   mip,
-				LayerCount: 1,
-			},
-			Extent: vk.Extent3D{
-				Width:  extentWidth,
-				Height: extentHeight,
-				Depth:  extentDepth,
-			},
-		})
-	}
 
 	vk.CmdCopyImage(commandBuffer.CommandBuffer,
 		image.Image, vk.ImageLayoutTransferSrcOptimal,
@@ -446,6 +420,58 @@ func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *Vul
 	}
 
 	return nil
+}
+
+// copyDimension allows a partial compressed block only at both image edges.
+// Unequal dimensions smaller than one block have no legal overlap at offset 0.
+func copyDimension(src, dst, block uint32) uint32 {
+	if src == dst {
+		return src
+	}
+
+	return min(src, dst) / block * block
+}
+
+func (image *VulkanImage) copyRegions(dst *VulkanImage) []vk.ImageCopy {
+	var copies []vk.ImageCopy
+	blockExtent := uint32(1)
+	if image.GetLinearDimensions().IsBlock {
+		blockExtent = 4
+	}
+	mipCount := min(uint32(len(image.Layouts)), uint32(len(dst.Layouts)))
+	for mip := range mipCount {
+		srcWidth := max(uint32(image.FirstDescriptor.Width)>>mip, 1)
+		srcHeight := max(uint32(image.FirstDescriptor.Height)>>mip, 1)
+		dstWidth := max(uint32(dst.FirstDescriptor.Width)>>mip, 1)
+		dstHeight := max(uint32(dst.FirstDescriptor.Height)>>mip, 1)
+
+		extentWidth := copyDimension(srcWidth, dstWidth, blockExtent)
+		extentHeight := copyDimension(srcHeight, dstHeight, blockExtent)
+		if extentWidth == 0 || extentHeight == 0 {
+			continue
+		}
+		extentDepth := min(max(uint32(image.FirstDescriptor.Depth), 1), max(uint32(dst.FirstDescriptor.Depth), 1))
+
+		copies = append(copies, vk.ImageCopy{
+			SrcSubresource: vk.ImageSubresourceLayers{
+				AspectMask: GetFormatAspectFlags(image.ImageFormat),
+				MipLevel:   mip,
+				LayerCount: 1,
+			},
+			DstSubresource: vk.ImageSubresourceLayers{
+				AspectMask: GetFormatAspectFlags(dst.ImageFormat),
+				MipLevel:   mip,
+				LayerCount: 1,
+			},
+			Extent: vk.Extent3D{
+				Width:  extentWidth,
+				Height: extentHeight,
+				Depth:  extentDepth,
+			},
+		})
+	}
+
+	return copies
 }
 
 func (image *VulkanImage) GetStagingBufferSize() vk.DeviceSize {

@@ -25,6 +25,10 @@ typedef struct {
 static TrackedPage tracked_pages[HASH_MAP_CAPACITY];
 static int num_tracked_pages = 0;
 
+// A fault owns the single request slot until its page protection is restored.
+// sync_mutex alone cannot provide that ownership: cond_wait releases it while
+// the worker runs, allowing a concurrent fault to overwrite the pending request.
+static pthread_mutex_t request_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t sync_mutex = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t sync_cond = PTHREAD_COND_INITIALIZER;
 static pthread_cond_t worker_cond = PTHREAD_COND_INITIALIZER;
@@ -45,6 +49,9 @@ static inline int hash_addr(uintptr_t addr) {
 }
 
 static int find_tracked_page(uintptr_t aligned_addr) {
+    if (aligned_addr == EMPTY_SLOT || aligned_addr == TOMBSTONE_SLOT) {
+        return -1;
+    }
     int idx = hash_addr(aligned_addr);
     for (int i = 0; i < HASH_MAP_CAPACITY; i++) {
         uintptr_t slot_addr = tracked_pages[idx].addr;
@@ -79,6 +86,7 @@ static void segv_handler(int sig, siginfo_t* info, void* ctx) {
 		is_write = 1;
 	}
 
+    pthread_mutex_lock(&request_mutex);
     pthread_mutex_lock(&sync_mutex);
     pending_sync_addr = aligned_addr;
     pending_sync_is_write = is_write;
@@ -101,6 +109,7 @@ static void segv_handler(int sig, siginfo_t* info, void* ctx) {
         mprotect((void*)aligned_addr, 4096, PROT_READ);
         tracked_pages[page_idx].prot_state = 1;
     }
+    pthread_mutex_unlock(&request_mutex);
 }
 
 static void install_segv_handler() {

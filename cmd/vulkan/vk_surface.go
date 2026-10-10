@@ -8,12 +8,14 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
-// VulkanSurface is a guest-address-identified render target and its Vulkan resources.
+// VulkanSurface owns the views and sampler for a render target. Its image is
+// borrowed from a VulkanImageGroup and may be reused by another surface/view.
 type VulkanSurface struct {
-	Address   uintptr
-	ImageView *VulkanImageView
-	Sampler   vk.Sampler
-	TextureId imgui.TextureRef
+	Address          uintptr
+	ImageView        *VulkanImageView
+	Sampler          vk.Sampler
+	TextureId        imgui.TextureRef
+	PresentationView vk.ImageView
 
 	// FirstUse tracks whether the image has been transitioned from UNDEFINED.
 	FirstUse bool
@@ -64,8 +66,9 @@ func CreateSurface(handles *VulkanHandles, req VulkanSurfaceRequest) (*VulkanSur
 }
 
 func (s *VulkanSurface) Destroy(device vk.Device) {
-	if s.ImageView != nil && s.ImageView.Image != nil {
-		s.ImageView.Image.Destroy(device)
+	if s.PresentationView != vk.NullImageView {
+		vk.DestroyImageView(device, s.PresentationView, nil)
+		s.PresentationView = vk.NullImageView
 	}
 	if s.ImageView != nil {
 		s.ImageView.Destroy(device)

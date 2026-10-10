@@ -5,12 +5,12 @@ import (
 	"unsafe"
 )
 
-// https://docs.particle.io/reference/device-os/api/debugging/posix-errors
+// Guest errno values use the PS4/FreeBSD ABI, independent of the host OS.
 const (
 	EPERM        = 1
 	ENOENT       = 2
 	EBADF        = 9
-	EAGAIN       = 11
+	EDEADLK      = 11
 	ENOMEM       = 12
 	EACCES       = 13
 	EFAULT       = 14
@@ -20,10 +20,11 @@ const (
 	EISDIR       = 21
 	EINVAL       = 22
 	ESPIPE       = 29
-	EDEADLK      = 45
+	EAGAIN       = 35
 	ETIMEDOUT    = 60
 	ENAMETOOLONG = 63
 	ENOTEMPTY    = 66
+	EOVERFLOW    = 84
 )
 
 const ERR_PTR = ^uintptr(0)

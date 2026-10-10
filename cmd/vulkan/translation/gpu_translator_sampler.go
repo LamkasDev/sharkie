@@ -7,16 +7,32 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
-func (t *GpuTranslator) GetSampler(descriptor spirvStructs.SamplerDescriptor) (vk.Sampler, error) {
-	hash := descriptor.Hash()
+type samplerKey struct {
+	descriptor uint64
+	comparison bool
+}
+
+func (t *GpuTranslator) GetSampler(descriptor spirvStructs.SamplerDescriptor, comparison bool) (vk.Sampler, error) {
+	key := samplerKey{descriptor: descriptor.Hash(), comparison: comparison}
 
 	// Get already created sampler.
 	t.samplersMutex.Lock()
 	defer t.samplersMutex.Unlock()
-	if sampler, ok := t.samplers[hash]; ok {
+	if sampler, ok := t.samplers[key]; ok {
 		return sampler, nil
 	}
+	info := samplerCreateInfo(descriptor, comparison)
+	var sampler vk.Sampler
+	result := vk.CreateSampler(t.handles.Device, &info, nil, &sampler)
+	if err := vulkan.NewError(result); err != nil {
+		return vk.NullSampler, err
+	}
+	t.samplers[key] = sampler
 
+	return sampler, nil
+}
+
+func samplerCreateInfo(descriptor spirvStructs.SamplerDescriptor, comparison bool) vk.SamplerCreateInfo {
 	// Prepare parameters for sampler.
 	anisotropyEnable := vk.Bool32(vk.False)
 	if descriptor.MaxAnisoRatio > 0 {
@@ -24,13 +40,11 @@ func (t *GpuTranslator) GetSampler(descriptor spirvStructs.SamplerDescriptor) (v
 	}
 
 	compareEnable := vk.Bool32(vk.False)
-	if descriptor.DepthCompareFunc != 0 {
+	if comparison {
 		compareEnable = vk.True
 	}
 
-	// Create the sampler.
-	var sampler vk.Sampler
-	result := vk.CreateSampler(t.handles.Device, &vk.SamplerCreateInfo{
+	return vk.SamplerCreateInfo{
 		SType:            vk.StructureTypeSamplerCreateInfo,
 		MagFilter:        vkGcn.TranslateFilter(descriptor.XyMagFilter),
 		MinFilter:        vkGcn.TranslateFilter(descriptor.XyMinFilter),
@@ -46,11 +60,5 @@ func (t *GpuTranslator) GetSampler(descriptor spirvStructs.SamplerDescriptor) (v
 		MinLod:           descriptor.MinLod,
 		MaxLod:           descriptor.MaxLod,
 		BorderColor:      vkGcn.TranslateBorderColorType(descriptor.BorderColorType),
-	}, nil, &sampler)
-	if err := vulkan.NewError(result); err != nil {
-		return vk.NullSampler, err
 	}
-	t.samplers[hash] = sampler
-
-	return sampler, nil
 }

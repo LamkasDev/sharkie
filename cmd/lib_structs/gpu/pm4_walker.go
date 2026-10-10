@@ -44,30 +44,34 @@ func (l *Liverpool) SetupPM4Handlers() {
 
 // Walk drains both the graphics and compute rings, decoding every PM4 packet and updating GPU register state.
 func (l *Liverpool) Walk(ringWork *RingWork) []*LiverpoolCommandStream {
+	resetUserDataSnapshots()
 	asm.GCFence.Store(true)
 
 	graphicsStream := NewLiverpoolCommandStream("GFX")
 	for i, buffer := range ringWork.GraphicsRing.Pending {
-		logger.Printf("[%s] walking GFX pm4 buffer %s (length=%s).\n",
-			color.Green.Sprint("PM4"),
-			color.Green.Sprintf("%d", i),
-			color.Green.Sprintf("%d", buffer.SizeDW),
-		)
+		if logger.LogRendererInternal {
+			logger.Printf("[%s] walking GFX pm4 buffer %s (length=%s).\n",
+				color.Green.Sprint("PM4"),
+				color.Green.Sprintf("%d", i),
+				color.Green.Sprintf("%d", buffer.SizeDW),
+			)
+		}
 		l.walkIndirectBuffer(graphicsStream, buffer)
 	}
 	computeStream := NewLiverpoolCommandStream("COM")
 	for i, buffer := range ringWork.ComputeRing.Pending {
-		logger.Printf("[%s] walking COM pm4 buffer %s (length=%s).\n",
-			color.Green.Sprint("PM4"),
-			color.Green.Sprintf("%d", i),
-			color.Green.Sprintf("%d", buffer.SizeDW),
-		)
+		if logger.LogRendererInternal {
+			logger.Printf("[%s] walking COM pm4 buffer %s (length=%s).\n",
+				color.Green.Sprint("PM4"),
+				color.Green.Sprintf("%d", i),
+				color.Green.Sprintf("%d", buffer.SizeDW),
+			)
+		}
 		l.walkIndirectBuffer(computeStream, buffer)
 	}
-	logger.Printf(
-		"[%s] finished walking pm4 buffers.\n",
-		color.Green.Sprint("PM4"),
-	)
+	if logger.LogRendererInternal {
+		logger.Printf("[%s] finished walking pm4 buffers.\n", color.Green.Sprint("PM4"))
+	}
 
 	asm.GCFence.Store(false)
 
@@ -269,7 +273,18 @@ func (l *Liverpool) handleEventWriteEop(stream *LiverpoolCommandStream, payload 
 	if len(payload) >= 5 {
 		dataHigh = payload[4]
 	}
-	l.handleEventWriteEopEos(stream, "eop", payload[1], payload[2], payload[3], dataHigh)
+	var data []uint32
+	switch (payload[2] >> 29) & 0x7 {
+	case 0: // No write.
+		return
+	case 1: // 32-bit value.
+		data = []uint32{payload[3]}
+	case 2: // 64-bit value.
+		data = []uint32{payload[3], dataHigh}
+	case 3: // GPU timestamp.
+		data = []uint32{0, 0}
+	}
+	l.handleEventWriteEopEos(stream, "eop", payload[1], payload[2], data)
 }
 
 func (l *Liverpool) handleEventWriteEos(stream *LiverpoolCommandStream, payload []uint32) {
@@ -279,10 +294,16 @@ func (l *Liverpool) handleEventWriteEos(stream *LiverpoolCommandStream, payload 
 		)
 		return
 	}
-	l.handleEventWriteEopEos(stream, "eos", payload[1], payload[2], payload[3], 0)
+	command := (payload[2] >> 29) & 0x7
+	switch command {
+	case 2:
+		l.handleEventWriteEopEos(stream, "eos", payload[1], payload[2], []uint32{payload[3]})
+	default:
+		logger.Printf("[PM4-%s] unsupported event write eos command %d.\n", stream.Name, command)
+	}
 }
 
-func (l *Liverpool) handleEventWriteEopEos(stream *LiverpoolCommandStream, kind string, addrLow, addrHighAndSel, dataLow, dataHigh uint32) {
+func (l *Liverpool) handleEventWriteEopEos(stream *LiverpoolCommandStream, kind string, addrLow, addrHighAndSel uint32, data []uint32) {
 	// Get address of destination.
 	addressLow := uint64(addrLow)
 	addressHigh := uint64(addrHighAndSel & 0xFFFF)
@@ -293,20 +314,6 @@ func (l *Liverpool) handleEventWriteEopEos(stream *LiverpoolCommandStream, kind 
 			color.Blue.Sprint(kind),
 		)
 		return
-	}
-
-	// Write data.
-	dataSelection := (addrHighAndSel >> 29) & 0x7
-	var data []uint32
-	switch dataSelection {
-	case 0: // No write.
-		return
-	case 1: // 32-bit value.
-		data = []uint32{dataLow}
-	case 2: // 64-bit value.
-		data = []uint32{dataLow, dataHigh}
-	case 3: // GPU timestamp.
-		data = []uint32{0, 0}
 	}
 
 	// Construct write data.

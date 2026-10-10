@@ -17,6 +17,10 @@ func RegisterSaveDataStubs() {
 	elf.RegisterStub("libSceSaveData", "sceSaveDataMount", libSceSaveData_sceSaveDataMount)
 	elf.RegisterStub("libSceSaveData", "sceSaveDataMount2", libSceSaveData_sceSaveDataMount2)
 	elf.RegisterStub("libSceSaveData", "sceSaveDataUmount", libSceSaveData_sceSaveDataUmount)
+	elf.RegisterStub("libSceSaveData", "sceSaveDataUmountWithBackup", libSceSaveData_sceSaveDataUmountWithBackup)
+
+	// Event functions.
+	elf.RegisterStub("libSceSaveData", "sceSaveDataGetEventResult", libSceSaveData_sceSaveDataGetEventResult)
 
 	// Memory functions.
 	elf.RegisterStub("libSceSaveData", "sceSaveDataSetupSaveDataMemory", libSceSaveData_sceSaveDataSetupSaveDataMemory)

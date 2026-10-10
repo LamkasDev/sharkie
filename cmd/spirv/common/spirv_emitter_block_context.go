@@ -308,15 +308,18 @@ func (ctx *SpirvBlockContext) LoadPsInputParameter(b *SpvBuilder, i uint32) Spir
 	control := ctx.Context.(SpirvFragmentShaderContext).PsInputControls[i]
 	offset := control & 0x3F
 	if match := offset&0x20 == 0; match {
-		ptr := ctx.GetId(BlockContextIdParamIn0 + SpirvId(i))
-		if ptr != 0 {
-			return b.EmitLoad(typeV4Float, ptr)
+		key := BlockContextIdParamIn0 + SpirvId(i)
+		if ctx.Ids[key].Id != 0 {
+			return b.EmitLoad(typeV4Float, ctx.GetId(key))
 		}
 	}
 
 	// No vertex shader match, use default value.
-	idZeroF := ctx.GetConstId(ConstIdFloat0)
-	idOneF := ctx.GetConstId(ConstIdFloat1)
+	// Composite constants must follow their scalar constituents in the module;
+	// context constants are deferred until after the regular types/constants.
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+	idZeroF := b.EmitConstantFloat(typeFloat, 0)
+	idOneF := b.EmitConstantFloat(typeFloat, 1)
 	defaultValue := (control >> 8) & 3
 	switch defaultValue {
 	case 0: // 0.0, 0.0, 0.0, 0.0

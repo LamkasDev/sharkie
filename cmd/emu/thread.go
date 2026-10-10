@@ -23,16 +23,19 @@ import (
 
 func init() {
 	asm.GuestEnterCallback = func() {
-		if t := GetCurrentThread(); t != nil {
-			if t.OsThreadId == GetOsThreadId() {
-				t.CheckSuspend()
+		ctx := asm.GetCurrentThreadContext()
+		if ctx != nil && !ctx.IsException {
+			if t := GetCurrentThread(); t != nil {
+				t.enterGuest()
 			}
-			t.InGuest.Store(true)
 		}
 	}
 	asm.GuestLeaveCallback = func() {
-		if t := GetCurrentThread(); t != nil {
-			t.InGuest.Store(false)
+		ctx := asm.GetCurrentThreadContext()
+		if ctx != nil && !ctx.IsException {
+			if t := GetCurrentThread(); t != nil {
+				t.InGuest.Store(false)
+			}
 		}
 	}
 }
@@ -69,9 +72,11 @@ type Thread struct {
 	SuspendedByGC bool
 	SuspendCond   *sync.Cond
 	InGuest       atomic.Bool
+	ExceptionLock sync.Mutex
 
 	CancelEnable  bool
 	CancelPending bool
+	Errno         uint32
 }
 
 func NewThread(name string, stackSize uint64) *Thread {
@@ -123,10 +128,15 @@ func CreateThread(name string, stackSize uint64) *Thread {
 
 func GetCurrentThread() *Thread {
 	threadContext := asm.GetCurrentThreadContext()
+	if threadContext == nil {
+		return nil
+	}
 	return (*Thread)(unsafe.Pointer(threadContext.ThreadPtr))
 }
 
 func GetThreadForPtr(threadPtr uintptr) *Thread {
+	ThreadLock.RLock()
+	defer ThreadLock.RUnlock()
 	for _, thread := range ThreadRepo {
 		if thread.Tcb.Thread.Self == threadPtr {
 			return thread
@@ -136,11 +146,14 @@ func GetThreadForPtr(threadPtr uintptr) *Thread {
 	return nil
 }
 
-func (t *Thread) CheckSuspend() {
+func (t *Thread) enterGuest() {
 	t.Lock.Lock()
 	for t.SuspendedByGC {
 		t.SuspendCond.Wait()
 	}
+	// Publish entry while holding the same lock as suspension requests. A
+	// request must either see InGuest or prevent this transition altogether.
+	t.InGuest.Store(true)
 	t.Lock.Unlock()
 }
 
@@ -150,7 +163,9 @@ func (t *Thread) Setup() {
 }
 
 func (t *Thread) SetupFake() {
-	asm.SetThreadContext(asm.NewThreadContext(uintptr(unsafe.Pointer(t)), t.Stack.CurrentPointer, false))
+	ctx := asm.NewThreadContext(uintptr(unsafe.Pointer(t)), t.Stack.CurrentPointer, false)
+	ctx.IsException = true
+	asm.SetThreadContext(ctx)
 	sys_struct.SetTlsSlot(asm.PlaystationTlsSlot, uintptr(unsafe.Pointer(t.Tcb)))
 }
 
@@ -201,7 +216,20 @@ func (t *Thread) CallAndWaitFromStub(funcAddr uintptr, args ...uintptr) uintptr 
 		t.OsThreadId = GetOsThreadId()
 		defer func() { t.OsThreadId = oldOsThreadId }()
 
+		// The callback temporarily owns execution of this guest thread. Restore
+		// the parked caller's context when it returns, including for nested calls.
+		threadPtr := uintptr(unsafe.Pointer(t))
+		previous := asm.GetThreadContext(threadPtr)
 		t.Setup()
+		defer func() {
+			asm.ThreadContextLock.Lock()
+			if previous == nil {
+				delete(asm.ThreadContextRepo, threadPtr)
+			} else {
+				asm.ThreadContextRepo[threadPtr] = previous
+			}
+			asm.ThreadContextLock.Unlock()
+		}()
 		asm.GuestEnter()
 		ret = asm.Call(funcAddr, stackPtr, arg1, arg2, arg3)
 		asm.GuestLeave()
@@ -214,12 +242,9 @@ func (t *Thread) CallAndWaitFromStub(funcAddr uintptr, args ...uintptr) uintptr 
 // CallException creates a new goroutine, calls a function at specified address and waits until it finishes.
 // The stack it returns on is guaranteed to be safe even after guest execution.
 // It's tailored for exception handling only.
-func (t *Thread) CallException(funcAddr uintptr, args ...uintptr) uintptr {
-	threadContext := asm.GetCurrentThreadContext()
-	stackPtr := t.Stack.CurrentPointer
-	if threadContext != nil && threadContext.GlobalStubContext != 0 {
-		stackPtr = threadContext.GlobalStubContext - 128
-	}
+func (t *Thread) CallException(funcAddr, stackPtr uintptr, args ...uintptr) uintptr {
+	// The sender supplies a stack below the target's parked register frame.
+	// This goroutine's native TLS belongs to an unrelated host thread.
 	stackPtr &^= 15
 	var arg1, arg2, arg3 uintptr
 	if len(args) > 0 {
@@ -239,8 +264,9 @@ func (t *Thread) CallException(funcAddr uintptr, args ...uintptr) uintptr {
 		defer runtime.UnlockOSThread()
 
 		t.SetupFake()
+		asm.GuestEnter()
 		ret = asm.Call(funcAddr, stackPtr, arg1, arg2, arg3)
-		t.InGuest.Store(false)
+		asm.GuestLeave()
 	})
 	wg.Wait()
 

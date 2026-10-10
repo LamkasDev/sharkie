@@ -1,6 +1,7 @@
 package save_data
 
 import (
+	"bytes"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/emu"
@@ -156,6 +157,42 @@ func libSceSaveData_sceSaveDataUmount(mountPointPtr uintptr) uintptr {
 	logger.Printf("%-132s %s unmounted save from %s.\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
 		color.Magenta.Sprint("sceSaveDataUmount"),
+		color.Green.Sprint(mountPoint),
+	)
+	return 0
+}
+
+// 0x00000000000281F0
+// __int64 __fastcall sceSaveDataUmountWithBackup(int a1)
+func libSceSaveData_sceSaveDataUmountWithBackup(mountPoint *SaveDataMountPoint) uintptr {
+	if mountPoint == nil {
+		logger.Printf("%-132s %s failed due to invalid mount point pointer.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceSaveDataUmountWithBackup"),
+		)
+		return SaveDataErrorParameter
+	}
+	end := bytes.IndexByte(mountPoint[:], 0)
+	if end <= 0 {
+		logger.Printf("%-132s %s failed due to invalid mount point pointer.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceSaveDataUmountWithBackup"),
+		)
+		return SaveDataErrorParameter
+	}
+	name := string(mountPoint[:end])
+	if err := GlobalSaveDataManager.UnmountWithBackup(name); err != nil {
+		logger.Printf("%-132s %s failed due to unmount error (%s).\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceSaveDataUmountWithBackup"),
+			err.Error(),
+		)
+		return SaveDataErrorNotFound
+	}
+
+	logger.Printf("%-132s %s unmounted save from %s.\n",
+		emu.GlobalModuleManager.GetCallSiteText(),
+		color.Magenta.Sprint("sceSaveDataUmountWithBackup"),
 		color.Green.Sprint(mountPoint),
 	)
 	return 0

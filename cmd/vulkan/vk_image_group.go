@@ -5,7 +5,6 @@ import (
 
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
-	"github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
 )
 
@@ -80,11 +79,9 @@ func (g *VulkanImageGroup) syncImageFromLeading(handles *VulkanHandles, image *V
 		return
 	}
 
-	// Vulkan cmd copy rules (same block size, same extent, compatible features, etc.).
-	_, srcBpp := gcn.TranslateGcnFormat(g.LeadingImage.FirstDescriptor.DataFormat, g.LeadingImage.FirstDescriptor.NumFormat, 0)
-	_, dstBpp := gcn.TranslateGcnFormat(image.FirstDescriptor.DataFormat, image.FirstDescriptor.NumFormat, 0)
-	isCompatible := srcBpp == dstBpp
-	if isCompatible {
+	// Equal guest byte sizes do not make color and depth/stencil images
+	// compatible. Resolve incompatible aliases through the guest backing path.
+	if g.LeadingImage.CanCopyToImage(image) {
 		// Bring lead image in sync (could be made better).
 		if g.LeadingImage.ShouldUploadToVkImage(frame) {
 			if err := g.LeadingImage.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {

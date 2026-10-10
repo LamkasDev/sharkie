@@ -55,6 +55,10 @@ type ThreadContext struct {
 	CallSavedR13 uintptr
 	CallSavedR14 uintptr
 	CallSavedR15 uintptr
+
+	// Exception helpers share guest TLS, but do not own the suspended thread's
+	// execution state. Keep this after the fields addressed by assembly.
+	IsException bool
 }
 
 // NewThreadContext creates a new ThreadContext for given thread ID and stack pointer.
@@ -63,14 +67,20 @@ func NewThreadContext(threadPtr, stackPtr uintptr, register bool) *ThreadContext
 		ThreadPtr:     threadPtr,
 		PlaystationSP: stackPtr,
 	}
+	ThreadContextLock.Lock()
+	defer ThreadContextLock.Unlock()
 	if register {
-		ThreadContextLock.Lock()
 		ThreadContextRepo[threadPtr] = threadContext
-		ThreadContextLock.Unlock()
 	}
 	ThreadContextPinner.Pin(threadContext)
 
 	return threadContext
+}
+
+func GetThreadContext(threadPtr uintptr) *ThreadContext {
+	ThreadContextLock.RLock()
+	defer ThreadContextLock.RUnlock()
+	return ThreadContextRepo[threadPtr]
 }
 
 // GetCurrentThreadContext returns ThreadContext for the current thread.

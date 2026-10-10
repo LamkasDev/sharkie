@@ -1,6 +1,7 @@
 package translation
 
 import (
+	"math"
 	"unsafe"
 
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -62,6 +63,13 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 		} else {
 			registers[dst+i] = 0
 		}
+	}
+	if t.IsDebugDumpEnabled() {
+		values := make([]float32, len(dwords))
+		for i, word := range dwords {
+			values[i] = math.Float32frombits(word)
+		}
+		t.LogDebug("  Scalar load: Addr=0x%X+0x%X, Dest=s%d, Words=%08X, Floats=%v", address, offset, dst, dwords, values)
 	}
 
 	return ResolvedMemoryAccess{Instruction: instr, BaseAddress: address}

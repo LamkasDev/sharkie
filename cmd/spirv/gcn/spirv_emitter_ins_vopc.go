@@ -117,9 +117,29 @@ func EmitVOPC(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
 		cond = b.EmitINotEqual(typeBool, val0, val1)
 	// Signed versions.
+	case gcnSpec.VopcOpCmpEqI32, gcnSpec.VopcOpCmpxEqI32:
+		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+		cond = b.EmitIEqual(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpLtI32, gcnSpec.VopcOpCmpxLtI32:
+		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+		cond = b.EmitSLessThan(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpLeI32, gcnSpec.VopcOpCmpxLeI32:
+		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+		cond = b.EmitSLessThanEqual(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpGtI32, gcnSpec.VopcOpCmpxGtI32:
+		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+		cond = b.EmitSLessThan(typeBool, val1, val0)
+	case gcnSpec.VopcOpCmpGeI32, gcnSpec.VopcOpCmpxGeI32:
+		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+		cond = b.EmitSLessThanEqual(typeBool, val1, val0)
 	case gcnSpec.VopcOpCmpLgI32, gcnSpec.VopcOpCmpxLgI32:
 		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
-		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
 		cond = b.EmitINotEqual(typeBool, val0, val1)
 	default:
 		panic(fmt.Sprintf("unknown vopc op %s", gcnSpec.Mnemotics[gcnSpec.EncVOPC][details.Op]))

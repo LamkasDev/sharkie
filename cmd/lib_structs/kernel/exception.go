@@ -1,8 +1,18 @@
 package kernel
 
+import "sync"
+
 var (
-	ExceptionHandlers = make(map[int]uintptr)
+	ExceptionHandlers    = make(map[int]uintptr)
+	ExceptionHandlerLock sync.RWMutex
 )
+
+func GetExceptionHandler(signum int) (uintptr, bool) {
+	ExceptionHandlerLock.RLock()
+	defer ExceptionHandlerLock.RUnlock()
+	handler, ok := ExceptionHandlers[signum]
+	return handler, ok
+}
 
 type Mcontext struct {
 	OnStack  uint64

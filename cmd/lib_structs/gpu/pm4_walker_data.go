@@ -83,7 +83,10 @@ func (l *Liverpool) handleDmaData(stream *LiverpoolCommandStream, payload []uint
 	dstAddr := uintptr(dstAddrLow | (dstAddrHigh << 32))
 
 	// Validate.
-	count := payload[5] & 0x3FFFFF
+	count := payload[5] & 0x1FFFFF
+	if count == 0 {
+		return
+	}
 	if dstAddrLow == 0x3022C { // Not sure what this is, shadps4 skips it too.
 		return
 	}
@@ -110,7 +113,7 @@ func (l *Liverpool) handleDmaData(stream *LiverpoolCommandStream, payload []uint
 	if LogPM4Packets {
 		logger.Printf("[%s] copied %s bytes from %s to %s\n",
 			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)),
-			color.Green.Sprintf("%d", count*4),
+			color.Green.Sprintf("%d", count),
 			color.Yellow.Sprintf("0x%X", srcAddr),
 			color.Yellow.Sprintf("0x%X", dstAddr),
 		)

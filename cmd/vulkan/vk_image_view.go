@@ -18,9 +18,10 @@ type VulkanImageView struct {
 }
 
 type VulkanImageViewRequest struct {
-	Image      *VulkanImage
-	Descriptor spirvStructs.ImageDescriptor
-	IsSurface  bool
+	Image           *VulkanImage
+	Descriptor      spirvStructs.ImageDescriptor
+	IsSurface       bool
+	ForPresentation bool
 }
 
 func CreateImageView(handles *VulkanHandles, request VulkanImageViewRequest) (*VulkanImageView, error) {
@@ -49,19 +50,7 @@ func CreateImageView(handles *VulkanHandles, request VulkanImageViewRequest) (*V
 }
 
 func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, storageLayout bool) (vk.ImageView, error) {
-	components := gcn.TranslateComponentMapping(
-		request.Descriptor.DataFormat, request.Descriptor.NumFormat,
-		request.Descriptor.DstSelX, request.Descriptor.DstSelY, request.Descriptor.DstSelZ, request.Descriptor.DstSelW,
-	)
-	if request.IsSurface || storageLayout {
-		components = vk.ComponentMapping{
-			R: vk.ComponentSwizzleIdentity,
-			G: vk.ComponentSwizzleIdentity,
-			B: vk.ComponentSwizzleIdentity,
-			A: vk.ComponentSwizzleIdentity,
-		}
-	}
-
+	components := imageViewComponentMapping(request, storageLayout)
 	viewType := vk.ImageViewType2d
 	baseArray := uint32(request.Descriptor.BaseArray)
 	layerCount := uint32(1)
@@ -89,6 +78,9 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, request.Image.ImageFormat, &formatProps)
 	formatProps.Deref()
 	imageUsage := request.Image.ImageUsage
+	if request.ForPresentation {
+		imageUsage = vk.ImageUsageFlags(vk.ImageUsageSampledBit)
+	}
 	if (formatProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit)) == 0 {
 		if imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
 			logger.Printf("Failed assigning storage bit to format %d.\n", request.Image.ImageFormat)
@@ -133,4 +125,56 @@ func (view *VulkanImageView) Destroy(device vk.Device) {
 		vk.DestroyImageView(device, view.StorageImageView, nil)
 		view.StorageImageView = vk.NullImageView
 	}
+}
+
+func imageViewComponentMapping(request VulkanImageViewRequest, storageLayout bool) vk.ComponentMapping {
+	components := gcn.TranslateComponentMapping(
+		request.Descriptor.DataFormat, request.Descriptor.NumFormat,
+		request.Descriptor.DstSelX, request.Descriptor.DstSelY, request.Descriptor.DstSelZ, request.Descriptor.DstSelW,
+	)
+
+	// Texture selectors address the guest format's memory components. A BGRA
+	// render target already exchanges physical X/Z when Vulkan decodes it, so
+	// compose the selectors with that exchange rather than applying it twice.
+	if request.Descriptor.DataFormat == gcn2.GcnDataFormat8_8_8_8 {
+		switch request.Image.ImageFormat {
+		case vk.FormatB8g8r8a8Unorm, vk.FormatB8g8r8a8Snorm,
+			vk.FormatB8g8r8a8Uscaled, vk.FormatB8g8r8a8Sscaled,
+			vk.FormatB8g8r8a8Uint, vk.FormatB8g8r8a8Sint, vk.FormatB8g8r8a8Srgb:
+			remap := func(component vk.ComponentSwizzle) vk.ComponentSwizzle {
+				switch component {
+				case vk.ComponentSwizzleR:
+					return vk.ComponentSwizzleB
+				case vk.ComponentSwizzleB:
+					return vk.ComponentSwizzleR
+				default:
+					return component
+				}
+			}
+			components.R = remap(components.R)
+			components.G = remap(components.G)
+			components.B = remap(components.B)
+			components.A = remap(components.A)
+		}
+	}
+	if request.IsSurface || storageLayout {
+		components = vk.ComponentMapping{
+			R: vk.ComponentSwizzleIdentity,
+			G: vk.ComponentSwizzleIdentity,
+			B: vk.ComponentSwizzleIdentity,
+			A: vk.ComponentSwizzleIdentity,
+		}
+	}
+	if request.ForPresentation {
+		// Video-out buffers are opaque. Their alpha remains available to guest
+		// shaders, but must not blend the completed frame against the host UI.
+		components = vk.ComponentMapping{
+			R: vk.ComponentSwizzleIdentity,
+			G: vk.ComponentSwizzleIdentity,
+			B: vk.ComponentSwizzleIdentity,
+			A: vk.ComponentSwizzleOne,
+		}
+	}
+
+	return components
 }

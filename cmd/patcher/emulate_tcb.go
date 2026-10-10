@@ -8,7 +8,7 @@ import (
 // DecodeTcbAccess disassembles the instruction at RIP and returns the destination register, displacement, and length.
 func DecodeTcbAccess(rip uint64) (dstReg uint, displacement int32, instructionLen uint64, err error) {
 	instructionData := unsafe.Slice((*byte)(unsafe.Pointer(uintptr(rip))), 15)
-	instructions, disasmErr := GlobalPatcher.DetailedDisassembler.Disasm(instructionData, rip, 1)
+	instructions, disasmErr := GlobalPatcher.disassembleDetailed(instructionData, rip)
 	if disasmErr != nil || len(instructions) == 0 {
 		return 0, 0, 0, fmt.Errorf("failed to disassemble instruction at 0x%X", rip)
 	}

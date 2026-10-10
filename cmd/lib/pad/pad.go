@@ -17,8 +17,8 @@ func RegisterPadStubs() {
 	elf.RegisterStub("libScePad", "scePadGetControllerInformation", libScePad_scePadGetControllerInformation)
 
 	// Read functions.
-	elf.RegisterStub("libScePad", "scePadRead", libScePad_scePadRead)
 	elf.RegisterStub("libScePad", "scePadReadState", libScePad_scePadReadState)
+	elf.RegisterStub("libScePad", "scePadRead", libScePad_scePadRead)
 
 	// State functions.
 	elf.RegisterStub("libScePad", "scePadResetLightBar", libScePad_stub)

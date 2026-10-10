@@ -9,6 +9,7 @@ import (
 
 	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/LamkasDev/sharkie/cmd/spirv"
 	"github.com/LamkasDev/sharkie/cmd/spirv/common"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
@@ -95,6 +96,9 @@ func (t *GpuTranslator) GetShaderModule(key common.SpirvShaderKey, spirvShader *
 
 // DumpShaderOnce prints shader byte-code to a file.
 func (t *GpuTranslator) DumpShaderOnce(spirvShader *spirv.SpirvShader, context common.SpirvShaderContext) error {
+	if !logger.LogShaders {
+		return nil
+	}
 	// Check if tools available, otherwise skip.
 	spirvValCheckCmd := exec.Command("spirv-val", "--help")
 	if err := spirvValCheckCmd.Run(); err != nil {
@@ -120,10 +124,10 @@ func (t *GpuTranslator) DumpShaderOnce(spirvShader *spirv.SpirvShader, context c
 	}
 
 	// Validate it.
-	spirvValCmd := exec.Command("spirv-val", textFilename)
+	spirvValCmd := exec.Command("spirv-val", textFilename, "--relax-block-layout", "--scalar-block-layout", "--target-env", "vulkan1.2")
 	spirvValCmd.Stderr = os.Stderr
 	if err := spirvValCmd.Run(); err != nil {
-		return err
+		return fmt.Errorf("SPIR-V validation failed for %s shader 0x%X (dump: %s): %w", spirvShader.GcnShader.Stage, spirvShader.GcnShader.Address, textFilename, err)
 	}
 
 	// TODO: run spirv-opt.

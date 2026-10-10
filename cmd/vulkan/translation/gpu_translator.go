@@ -7,7 +7,6 @@ import (
 	"runtime/pprof"
 	"strings"
 	"sync"
-	"unsafe"
 
 	"github.com/LamkasDev/cimgui-go-vulkan/backend"
 	glfwvulkanbackend "github.com/LamkasDev/cimgui-go-vulkan/backend/glfwvulkan-backend"
@@ -26,8 +25,12 @@ import (
 
 // GpuTranslator converts decoded DrawCalls into Vulkan commands.
 type GpuTranslator struct {
-	handles *vulkan.VulkanHandles
-	backend backend.Backend[glfwvulkanbackend.GLFWWindowFlags]
+	// WorkMutex excludes presentation copies from command recording, image
+	// state changes and deferred surface destruction. Dependency polling must
+	// release it so a pending flip can make its guest buffer available.
+	WorkMutex sync.Mutex
+	handles   *vulkan.VulkanHandles
+	backend   backend.Backend[glfwvulkanbackend.GLFWWindowFlags]
 
 	// Vulkan surfaces mirroring guest framebuffers.
 	surfacesMutex sync.Mutex
@@ -71,7 +74,7 @@ type GpuTranslator struct {
 	imageViews      map[uint64]*vulkan.VulkanImageView
 
 	samplersMutex  sync.Mutex
-	samplers       map[uint64]vk.Sampler
+	samplers       map[samplerKey]vk.Sampler
 	defaultSampler vk.Sampler
 
 	// Physical buffers for User Data snapshots.
@@ -83,15 +86,14 @@ type GpuTranslator struct {
 	userDataOffsets       map[uint32]uint32
 
 	// Command pool/buffer for this frame's GPU work.
-	pool                       vk.CommandPool
-	commandBuffer              *vulkan.VulkanCommandBuffer
-	pendingCommandBuffers      []*vulkan.VulkanCommandBuffer
-	pendingCommandBufferFences []vk.Fence
+	pool                  vk.CommandPool
+	commandBuffer         *vulkan.VulkanCommandBuffer
+	pendingCommandBuffers []*vulkan.VulkanCommandBuffer
 
 	// Fence for signaling kernel.
-	fenceChan          chan struct{}
-	fenceMutex         sync.Mutex
-	OnFinishedRingWork func()
+	fenceChan    chan struct{}
+	fenceMutex   sync.Mutex
+	fencePending uint64
 
 	// Active state for chronological stream processing.
 	lastColorRtAddress              uintptr
@@ -167,7 +169,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		imageViews:       map[uint64]*vulkan.VulkanImageView{},
 
 		samplersMutex: sync.Mutex{},
-		samplers:      map[uint64]vk.Sampler{},
+		samplers:      map[samplerKey]vk.Sampler{},
 
 		userDataBuffersMutex: sync.Mutex{},
 		userDataOffsets:      map[uint32]uint32{},
@@ -175,8 +177,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		directAllocationsMutex: sync.Mutex{},
 		directAllocations:      map[uintptr]DirectAllocation{},
 
-		pendingCommandBuffers:      []*vulkan.VulkanCommandBuffer{},
-		pendingCommandBufferFences: []vk.Fence{},
+		pendingCommandBuffers: []*vulkan.VulkanCommandBuffer{},
 
 		fenceChan:  make(chan struct{}),
 		fenceMutex: sync.Mutex{},
@@ -381,6 +382,18 @@ func (t *GpuTranslator) Destroy() {
 		s.Destroy(t.handles.Device)
 	}
 	t.surfacesMutex.Unlock()
+	t.imageViewsMutex.Lock()
+	for _, view := range t.imageViews {
+		view.Destroy(t.handles.Device)
+	}
+	t.imageViewsMutex.Unlock()
+	t.imageGroupsMutex.Lock()
+	for _, group := range t.imageGroups {
+		for _, image := range group.Images {
+			image.Destroy(t.handles.Device)
+		}
+	}
+	t.imageGroupsMutex.Unlock()
 	t.pipelinesMutex.Lock()
 	for _, p := range t.pipelines {
 		vk.DestroyPipeline(t.handles.Device, p, nil)
@@ -499,7 +512,9 @@ func (t *GpuTranslator) Translate(frame uint64, stream *gpu.LiverpoolCommandStre
 		case gpu.LiverpoolCommandTypeWaitRegMemory:
 			t.WaitRegMemory(&stream.WaitRegMems[command.Index])
 		case gpu.LiverpoolCommandTypeFlip:
-			irq.GlobalInterruptHandler.Signal(irq.InterruptIdGraphicsFlip)
+			t.commandBuffer.OnComplete = append(t.commandBuffer.OnComplete, func() {
+				irq.GlobalInterruptHandler.Signal(irq.InterruptIdGraphicsFlip)
+			})
 		}
 		stream.CommandIndex++
 	}
@@ -546,6 +561,8 @@ func (t *GpuTranslator) EndCommandBuffer() {
 }
 
 func (t *GpuTranslator) FlushCommandBuffers() bool {
+	t.WorkMutex.Lock()
+	defer t.WorkMutex.Unlock()
 	for _, commandBuffer := range t.pendingCommandBuffers {
 		if commandBuffer.Submitted {
 			continue
@@ -553,38 +570,10 @@ func (t *GpuTranslator) FlushCommandBuffers() bool {
 		if !commandBuffer.CanSubmit(t.currentGuestFrame) {
 			return false
 		}
-		for _, write := range commandBuffer.Writes {
-			dstSlice := unsafe.Slice((*uint32)(unsafe.Pointer(write.Address)), len(write.Data))
-			copy(dstSlice, write.Data)
-			if logger.LogRendererInternal {
-				logger.Printf("[%s] wrote %s bytes to %s.\n",
-					color.Blue.Sprintf("Frame %d", t.currentGuestFrame),
-					color.Green.Sprintf("%+v", write.Data),
-					color.Yellow.Sprintf("0x%X", write.Address),
-				)
-			}
-			if write.Eop {
-				irq.GlobalInterruptHandler.Signal(irq.InterruptIdGraphicsEop)
-			}
-		}
-		fence, err := t.handles.FencePool.Get(t.handles, t.currentGuestFrame)
-		if err != nil {
+		if err := commandBuffer.SubmitAndWait(t.handles.GraphicsQueue, t.handles, t.currentGuestFrame); err != nil {
 			panic(err)
 		}
-		err = vulkan.NewError(t.handles.GraphicsQueue.Submit([]vk.SubmitInfo{{
-			SType:              vk.StructureTypeSubmitInfo,
-			CommandBufferCount: 1,
-			PCommandBuffers:    []vk.CommandBuffer{commandBuffer.CommandBuffer},
-		}}, fence))
-		if err != nil {
-			panic(err)
-		}
-		t.pendingCommandBufferFences = append(t.pendingCommandBufferFences, fence)
 		commandBuffer.Submitted = true
-	}
-	for _, fence := range t.pendingCommandBufferFences {
-		vk.WaitForFences(t.handles.Device, 1, []vk.Fence{fence}, vk.True, vk.MaxUint64)
-		t.handles.FencePool.Put(t.handles, fence, t.currentGuestFrame)
 	}
 	for _, commandBuffer := range t.pendingCommandBuffers {
 		commandBuffer.Destroy(t.handles)
@@ -598,7 +587,6 @@ func (t *GpuTranslator) SubmitCommandBuffers() {
 		runtime.Gosched()
 	}
 	t.pendingCommandBuffers = []*vulkan.VulkanCommandBuffer{}
-	t.pendingCommandBufferFences = []vk.Fence{}
 }
 
 func (t *GpuTranslator) WaitOnFence() {
@@ -611,6 +599,12 @@ func (t *GpuTranslator) WaitOnFence() {
 func (t *GpuTranslator) SignalFence() {
 	t.fenceMutex.Lock()
 	defer t.fenceMutex.Unlock()
+	if t.fencePending > 0 {
+		t.fencePending--
+	}
+	if t.fencePending != 0 {
+		return
+	}
 	select {
 	case <-t.fenceChan:
 	default:
@@ -621,6 +615,7 @@ func (t *GpuTranslator) SignalFence() {
 func (t *GpuTranslator) ResetFence() {
 	t.fenceMutex.Lock()
 	defer t.fenceMutex.Unlock()
+	t.fencePending++
 	select {
 	case <-t.fenceChan:
 		t.fenceChan = make(chan struct{})

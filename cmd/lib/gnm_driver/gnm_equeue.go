@@ -33,7 +33,9 @@ func libSceGnmDriver_sceGnmAddEqEvent(equeueHandle uintptr, id InterruptId, user
 		select {
 		case equeue.Events <- event:
 		default:
-			logger.Printf("equeue event channel full.\n")
+			if logger.LogSyncingFail {
+				logger.Printf("equeue event channel full.\n")
+			}
 		}
 	})
 

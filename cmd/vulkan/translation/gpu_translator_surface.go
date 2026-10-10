@@ -66,12 +66,23 @@ func (t *GpuTranslator) GetSurface(descriptor spirvStructs.ImageDescriptor, comp
 	return surface, nil
 }
 
-func (t *GpuTranslator) GetSurfaceTexture(surface *vulkan.VulkanSurface) imgui.TextureRef {
+func (t *GpuTranslator) GetSurfaceTexture(surface *vulkan.VulkanSurface) (imgui.TextureRef, error) {
 	t.surfacesMutex.Lock()
 	defer t.surfacesMutex.Unlock()
 	if surface.TextureId.CData == nil {
-		surface.TextureId = t.backend.CreateVulkanTexture(surface.Sampler, surface.ImageView.ImageView, vk.ImageLayoutGeneral)
+		if surface.PresentationView == vk.NullImageView {
+			view, err := vulkan.CreateVkImageView(t.handles, vulkan.VulkanImageViewRequest{
+				Image:           surface.ImageView.Image,
+				Descriptor:      surface.ImageView.Descriptor,
+				ForPresentation: true,
+			}, false)
+			if err != nil {
+				return imgui.TextureRef{}, err
+			}
+			surface.PresentationView = view
+		}
+		surface.TextureId = t.backend.CreateVulkanTexture(surface.Sampler, surface.PresentationView, vk.ImageLayoutGeneral)
 	}
 
-	return surface.TextureId
+	return surface.TextureId, nil
 }

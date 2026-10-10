@@ -18,8 +18,8 @@ func Sem_init(semaphore *PSemaphore, pShared, value uintptr) uintptr {
 }
 
 func libScePosix_sem_init(semaphore *PSemaphore, pShared, value uintptr) uintptr {
-	if semaphore == nil {
-		logger.Printf("%-132s %s failed due to invalid sem pointer.\n",
+	if semaphore == nil || value > PSemaphoreValueMax {
+		logger.Printf("%-132s %s failed due to invalid sem pointer or initial value.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sem_init"),
 		)
@@ -37,12 +37,14 @@ func libScePosix_sem_init(semaphore *PSemaphore, pShared, value uintptr) uintptr
 		semaphore.Pshared = 1
 	}
 
-	logger.Printf("%-132s %s created semaphore at %s (value=%s).\n",
-		emu.GlobalModuleManager.GetCallSiteText(),
-		color.Magenta.Sprint("sem_init"),
-		color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
-		color.Yellow.Sprintf("0x%X", value),
-	)
+	if logger.LogSyncing {
+		logger.Printf("%-132s %s created semaphore at %s (value=%s).\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sem_init"),
+			color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
+			color.Yellow.Sprintf("0x%X", value),
+		)
+	}
 	return 0
 }
 
@@ -93,11 +95,13 @@ func libScePosix_sem_destroy(semaphore *PSemaphore) uintptr {
 	// Invalidate the magic.
 	semaphore.Magic = 0
 
-	logger.Printf("%-132s %s destroyed semaphore %s.\n",
-		emu.GlobalModuleManager.GetCallSiteText(),
-		color.Magenta.Sprint("sem_destroy"),
-		color.Yellow.Sprintf("0x%X", semAddress),
-	)
+	if logger.LogSyncing {
+		logger.Printf("%-132s %s destroyed semaphore %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sem_destroy"),
+			color.Yellow.Sprintf("0x%X", semAddress),
+		)
+	}
 	return 0
 }
 
@@ -124,31 +128,26 @@ func libScePosix_sem_trywait(semaphore *PSemaphore) uintptr {
 		return ERR_PTR
 	}
 
-	// Try decrement semaphore, otherwise return.
-	for {
-		value := atomic.LoadInt32(&semaphore.Value)
-		if value <= 0 {
-			if logger.LogSyncingFail {
-				logger.Printf("%-132s %s tried waiting on semaphore %s.\n",
-					emu.GlobalModuleManager.GetCallSiteText(),
-					color.Magenta.Sprint("sem_timedwait"),
-					color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
-				)
-			}
-			emu.SetErrno(EAGAIN)
-			return ERR_PTR
+	if !semaphore.TryAcquire() {
+		if logger.LogSyncingFail {
+			logger.Printf("%-132s %s tried waiting on semaphore %s.\n",
+				emu.GlobalModuleManager.GetCallSiteText(),
+				color.Magenta.Sprint("sem_trywait"),
+				color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
+			)
 		}
-		if atomic.CompareAndSwapInt32(&semaphore.Value, value, value-1) {
-			if logger.LogSyncing {
-				logger.Printf("%-132s %s waited on semaphore %s.\n",
-					emu.GlobalModuleManager.GetCallSiteText(),
-					color.Magenta.Sprint("sem_timedwait"),
-					color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
-				)
-			}
-			return 0
-		}
+		emu.SetErrno(EAGAIN)
+		return ERR_PTR
 	}
+	if logger.LogSyncing {
+		logger.Printf("%-132s %s waited on semaphore %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sem_trywait"),
+			color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
+		)
+	}
+
+	return 0
 }
 
 func Sem_wait(semaphore *PSemaphore) uintptr {
@@ -203,6 +202,10 @@ func libScePosix_sem_timedwait(semaphore *PSemaphore, timestamp *Timestamp) uint
 	// Calculate actual timeout from absolute time.
 	timeout := time.Duration(-1)
 	if timestamp != nil {
+		if timestamp.Nanoseconds < 0 || timestamp.Nanoseconds >= int64(time.Second) {
+			emu.SetErrno(EINVAL)
+			return ERR_PTR
+		}
 		targetTime := time.Unix(int64(timestamp.Seconds), int64(timestamp.Nanoseconds))
 		timeout = time.Until(targetTime)
 		if timeout <= 0 {
@@ -225,8 +228,7 @@ func libScePosix_sem_timedwait(semaphore *PSemaphore, timestamp *Timestamp) uint
 	for {
 		// Check value again (holding lock this time).
 		hostSemaphore.Mutex.Lock()
-		if semaphore.Value > 0 {
-			semaphore.Value--
+		if semaphore.TryAcquire() {
 			if logger.LogSyncing {
 				logger.Printf("%-132s %s waited on semaphore %s.\n",
 					emu.GlobalModuleManager.GetCallSiteText(),
@@ -340,8 +342,7 @@ func libScePosix_sem_reltimedwait_np(semaphore *PSemaphore, micros uint32) uintp
 	for {
 		// Check value again (holding lock this time).
 		hostSemaphore.Mutex.Lock()
-		if semaphore.Value > 0 {
-			semaphore.Value--
+		if semaphore.TryAcquire() {
 			if logger.LogSyncing {
 				logger.Printf("%-132s %s waited on semaphore %s.\n",
 					emu.GlobalModuleManager.GetCallSiteText(),
@@ -428,7 +429,10 @@ func libScePosix_sem_post(semaphore *PSemaphore) uintptr {
 	}
 
 	// Increment semaphore for fast-path.
-	atomic.AddInt32(&semaphore.Value, 1)
+	if !semaphore.TryPost() {
+		emu.SetErrno(EOVERFLOW)
+		return ERR_PTR
+	}
 
 	// Signal slow-path.
 	hostSemaphore := GetPSemaphore(uintptr(unsafe.Pointer(semaphore)))
@@ -438,7 +442,7 @@ func libScePosix_sem_post(semaphore *PSemaphore) uintptr {
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sem_post"),
 			color.Yellow.Sprintf("0x%X", uintptr(unsafe.Pointer(semaphore))),
-			semaphore.Value,
+			atomic.LoadInt32(&semaphore.Value),
 		)
 	}
 

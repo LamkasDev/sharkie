@@ -51,12 +51,12 @@ func stripExtension(name string) string {
 func (m *ModuleManager) GetModulePath(name string) *string {
 	var possibleNames []string
 	if strings.HasSuffix(name, ".prx") {
-		possibleNames = append(possibleNames, strings.Replace(name, ".prx", ".elf", 1))
 		possibleNames = append(possibleNames, name)
+		possibleNames = append(possibleNames, strings.Replace(name, ".prx", ".elf", 1))
 		possibleNames = append(possibleNames, strings.Replace(name, ".prx", ".sprx", 1))
 	} else if strings.HasSuffix(name, ".sprx") {
-		possibleNames = append(possibleNames, strings.Replace(name, ".sprx", ".elf", 1))
 		possibleNames = append(possibleNames, name)
+		possibleNames = append(possibleNames, strings.Replace(name, ".sprx", ".elf", 1))
 		possibleNames = append(possibleNames, strings.Replace(name, ".sprx", ".prx", 1))
 	} else {
 		possibleNames = []string{name}

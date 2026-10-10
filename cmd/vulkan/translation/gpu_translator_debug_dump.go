@@ -125,6 +125,11 @@ func (t *GpuTranslator) RecordBindPipelineDebug(bind *gpu.LiverpoolBindPipeline)
 	t.LogDebug("  Topology/PrimType: %d (%s)", bind.PrimType, PrimTypeName(bind.PrimType))
 	t.LogDebug("  Blend Control: Enable=%t, ROP3Disable=%t, ColorMask=0x%X",
 		bind.RtBlendControl.Enable(), bind.RtBlendControl.DisableRop3(), bind.RtTargetMask)
+	t.LogDebug("  Color Control: Mode=%d, ROP3=0x%02X, ClearWords=0x%08X/0x%08X, FastClear=%t",
+		bind.RtColorControl.Mode(), bind.RtColorControl.Rop3(), bind.RtClearWord0, bind.RtClearWord1,
+		bind.CbColorInfo0.FastClear())
+	t.LogDebug("  Raster Control: 0x%08X, Depth Control: 0x%08X, Stencil Control: 0x%08X",
+		uint32(bind.PaSuScModeCntl), uint32(bind.DbDepthControl), uint32(bind.DbStencilControl))
 }
 
 func (t *GpuTranslator) RecordDynamicStateDebug(dyn *gpu.LiverpoolSetDynamicState) {

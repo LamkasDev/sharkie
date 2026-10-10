@@ -2,11 +2,13 @@ package patcher
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/elf"
@@ -22,8 +24,9 @@ type Patcher struct {
 	FastDisassembler           gapstone.Engine
 	DetailedDisassembler       gapstone.Engine
 	NeededTcbAccessTrampolines []gapstone.Instruction
+	ForceGenerate              bool
 
-	ForceGenerate bool
+	detailedMutex sync.Mutex
 }
 
 // NewPatcher creates a new instance of Patcher.
@@ -47,7 +50,8 @@ func NewPatcher() *Patcher {
 
 // Patch patches the ELF file.
 func (p *Patcher) Patch(e *elf.Elf) error {
-	p.NeededTcbAccessTrampolines = []gapstone.Instruction{}
+	p.NeededTcbAccessTrampolines = nil
+	defer func() { p.NeededTcbAccessTrampolines = nil }()
 
 	var patchDir string
 	if strings.HasPrefix(e.Path, config.GetLibDir()) {
@@ -121,7 +125,7 @@ func (p *Patcher) PatchFast(e *elf.Elf, patchPath string, failedPatchPath string
 				}
 				offset, err := strconv.ParseUint(offsetStr, 10, 64)
 				if err == nil {
-					GlobalPatcherRuntime.FailedPatchAddresses[uint64(e.BaseAddress)+offset] = true
+					GlobalPatcherRuntime.recordTcbAccess(uint64(e.BaseAddress) + offset)
 				}
 			}
 		}
@@ -159,17 +163,17 @@ func (p *Patcher) PatchSlow(e *elf.Elf, patchPath string, failedPatchPath string
 		}
 
 		sectionStart := s.PVaddr
-		sectionEnd := s.PVaddr + s.PFilesz
-		if sectionEnd > uint64(len(e.Memory)) {
-			sectionEnd = uint64(len(e.Memory))
+		if sectionStart >= uint64(len(e.Memory)) {
+			continue
 		}
+		sectionEnd := sectionStart + min(s.PFilesz, uint64(len(e.Memory))-sectionStart)
 		sectionOffset := uint64(0)
 		sectionSize := sectionEnd - sectionStart
 
 		for sectionOffset < sectionSize {
 			// We try only 512 at a time, so if we error out we can advance over the bad bytes (probably headers).
 			offset := sectionStart + sectionOffset
-			instructionData := e.Memory[offset:]
+			instructionData := e.Memory[offset:min(sectionEnd, offset+512*15)]
 			instructions, err := p.FastDisassembler.Disasm(instructionData, offset, 512)
 			if err != nil || len(instructions) == 0 {
 				sectionOffset++
@@ -177,7 +181,8 @@ func (p *Patcher) PatchSlow(e *elf.Elf, patchPath string, failedPatchPath string
 			}
 			for _, instruction := range instructions {
 				sectionOffset += uint64(len(instruction.Bytes))
-				if instruction.Mnemonic != "mov" {
+				// FS accesses must contain the 0x64 prefix.
+				if instruction.Mnemonic != "mov" || bytes.IndexByte(instruction.Bytes, 0x64) < 0 {
 					continue
 				}
 				action, err := p.ProcessSingleInstruction(e, uint64(instruction.Address))
@@ -248,8 +253,11 @@ func (p *Patcher) PatchSlow(e *elf.Elf, patchPath string, failedPatchPath string
 // ProcessSingleInstruction disassembles and attempts to patch a specific instruction.
 func (p *Patcher) ProcessSingleInstruction(e *elf.Elf, offset uint64) (int, error) {
 	// Disassemble with details.
-	instructionData := e.Memory[offset:]
-	detailedInstructions, err := p.DetailedDisassembler.Disasm(instructionData, offset, 1)
+	if offset >= uint64(len(e.Memory)) {
+		return TcbAccessNoPatch, fmt.Errorf("patch offset 0x%X is outside module %s", offset, e.Name)
+	}
+	instructionData := e.Memory[offset:min(uint64(len(e.Memory)), offset+15)]
+	detailedInstructions, err := p.disassembleDetailed(instructionData, offset)
 	if err != nil || len(detailedInstructions) == 0 {
 		return TcbAccessNoPatch, err
 	}
@@ -265,9 +273,15 @@ func (p *Patcher) ProcessSingleInstruction(e *elf.Elf, offset uint64) (int, erro
 		p.NeededTcbAccessTrampolines = append(p.NeededTcbAccessTrampolines, instruction)
 		return TcbAccessTrampoline, nil
 	case TcbAccessEmulate:
-		GlobalPatcherRuntime.FailedPatchAddresses[uint64(e.BaseAddress)+offset] = true
+		GlobalPatcherRuntime.recordTcbAccess(uint64(e.BaseAddress) + offset)
 		return TcbAccessEmulate, nil
 	}
 
 	return TcbAccessNoPatch, nil
+}
+
+func (p *Patcher) disassembleDetailed(data []byte, address uint64) ([]gapstone.Instruction, error) {
+	p.detailedMutex.Lock()
+	defer p.detailedMutex.Unlock()
+	return p.DetailedDisassembler.Disasm(data, address, 1)
 }

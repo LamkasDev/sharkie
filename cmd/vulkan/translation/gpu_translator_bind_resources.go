@@ -215,7 +215,10 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 		}
 		sampler := t.defaultSampler
 		if access.Kind == spirvCommon.ImageAccessSample {
-			sampler, err = t.GetSampler(*access.Sampler)
+			// The compare function is always present in a GCN sampler.
+			// Only image_sample_c emits a SPIR-V depth-reference operation.
+			comparison := instr.Details.(*gcnSpec.MimgDetails).Op == gcnSpec.MimgOpSampleC
+			sampler, err = t.GetSampler(*access.Sampler, comparison)
 			if err != nil {
 				return nil, nil, vk.NullDescriptorSet, vk.NullDescriptorSet, err
 			}
@@ -235,6 +238,12 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 				binding.Kind, binding.BindingIndex, access.Descriptor.BaseAddress, access.Descriptor.Width, access.Descriptor.Height,
 				access.Descriptor.DataFormat, access.Descriptor.NumFormat,
 				access.Descriptor.DstSelX, access.Descriptor.DstSelY, access.Descriptor.DstSelZ, access.Descriptor.DstSelW)
+		}
+		if t.IsDebugDumpEnabled() {
+			t.LogDebug("  Image binding: Slot=%d, Kind=%v, Descriptor=%+v, VulkanFormat=%d", binding.BindingIndex, binding.Kind, access.Descriptor, view.Image.ImageFormat)
+			if access.Sampler != nil {
+				t.LogDebug("  Sampler binding: Slot=%d, Descriptor=%+v", binding.BindingIndex, *access.Sampler)
+			}
 		}
 	}
 	if len(allLayouts) > 0 && logger.LogRenderer {

@@ -14,6 +14,9 @@ import (
 
 // DumpShaderOnce prints shader byte-code to the log and a file.
 func (l *Liverpool) DumpShaderOnce(shader *GcnShader) error {
+	if !logger.LogShaders {
+		return nil
+	}
 	// Print the disassembly.
 	var sb strings.Builder
 	for _, block := range shader.Cfg.Blocks {

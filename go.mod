@@ -31,3 +31,5 @@ require (
 replace github.com/langhuihui/gomem => ./temp/gomem
 
 replace github.com/LamkasDev/cimgui-go-vulkan => ./temp/cimgui-go-vulkan
+
+replace github.com/goki/vulkan => ./temp/vulkan

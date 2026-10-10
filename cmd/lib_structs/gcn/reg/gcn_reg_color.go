@@ -20,6 +20,14 @@ func (r CbColorInfo) FmaskCompressionDis() bool    { return Reg(r).ExtractBool(2
 
 type CbColorControl Reg
 
+const (
+	CbModeDisable            = uint32(0)
+	CbModeNormal             = uint32(1)
+	CbModeEliminateFastClear = uint32(2)
+	CbModeResolve            = uint32(3)
+	CbModeFmaskDecompress    = uint32(5)
+)
+
 func (r CbColorControl) DegammaEnable() bool { return Reg(r).ExtractBool(3) } // TODO: Unused in pipeline
 func (r CbColorControl) Mode() uint32        { return Reg(r).Extract(4, 0x7) }
 func (r CbColorControl) Rop3() uint32        { return Reg(r).Extract(16, 0xFF) }

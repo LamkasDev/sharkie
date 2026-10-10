@@ -170,6 +170,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn((*SaveDataMount2)(unsafe.Pointer(ctx.DI)), (*SaveDataMountResult)(unsafe.Pointer(ctx.SI))))
 		}
+	case func(*SaveDataMountPoint) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn((*SaveDataMountPoint)(unsafe.Pointer(ctx.DI))))
+		}
 	case func(*SwVersion) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn((*SwVersion)(unsafe.Pointer(ctx.DI))))
@@ -527,9 +531,9 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(int64(ctx.DI), int32(ctx.SI), int32(ctx.DX), int64(ctx.CX)))
 		}
-	case func(int64, int64, *int64, *Timezone, *int32) uintptr:
+	case func(int64, int64, *int64, *Timesec, *int32) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
-			return uintptr(fn(int64(ctx.DI), int64(ctx.SI), (*int64)(unsafe.Pointer(ctx.DX)), (*Timezone)(unsafe.Pointer(ctx.CX)), (*int32)(unsafe.Pointer(ctx.R8))))
+			return uintptr(fn(int64(ctx.DI), int64(ctx.SI), (*int64)(unsafe.Pointer(ctx.DX)), (*Timesec)(unsafe.Pointer(ctx.CX)), (*int32)(unsafe.Pointer(ctx.R8))))
 		}
 	case func(uint32) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
@@ -685,6 +689,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 	case func(uintptr, *LibcFile) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(ctx.DI, (*LibcFile)(unsafe.Pointer(ctx.SI))))
+		}
+	case func(uintptr, *SaveDataEvent) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(ctx.DI, (*SaveDataEvent)(unsafe.Pointer(ctx.SI))))
 		}
 	case func(uintptr, *ThreadAffinityMask) uintptr:
 		return func(ctx *asm.RegContext) uintptr {

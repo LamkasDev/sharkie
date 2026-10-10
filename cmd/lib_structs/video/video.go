@@ -1,6 +1,8 @@
 package video
 
 import (
+	"unsafe"
+
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/libc"
 )
@@ -47,9 +49,11 @@ type VideoOutHandle struct {
 }
 
 func NewVideoOutHandle(id uint32) *VideoOutHandle {
+	labelBuffer := GlobalGoAllocator.Malloc(uintptr(VideoOutMaxBuffers) * 8)
+	clear(unsafe.Slice((*uint64)(unsafe.Pointer(labelBuffer)), VideoOutMaxBuffers))
 	return &VideoOutHandle{
 		Id:                 id,
-		LabelBufferAddress: GlobalGoAllocator.Malloc(uintptr(VideoOutMaxBuffers) * 8),
+		LabelBufferAddress: labelBuffer,
 		Resolution: VideoOutResolutionStatus{
 			FullWidth:          1920,
 			FullHeight:         1080,

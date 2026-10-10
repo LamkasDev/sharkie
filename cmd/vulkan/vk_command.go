@@ -11,7 +11,7 @@ type VulkanCommandBuffer struct {
 	CommandBuffer vk.CommandBuffer
 	Pool          vk.CommandPool
 	Dependencies  []*gpu.LiverpoolWaitRegMemory
-	Writes        []*gpu.LiverpoolWriteData
+	OnComplete    []func()
 	Submitted     bool
 }
 
@@ -20,19 +20,21 @@ func CreateCommandBuffer(handles *VulkanHandles) (*VulkanCommandBuffer, error) {
 }
 
 func CreateCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*VulkanCommandBuffer, error) {
-	buffers := make([]vk.CommandBuffer, 1)
 	if pool == handles.UploadPool {
 		handles.UploadPoolMutex.Lock()
+		defer handles.UploadPoolMutex.Unlock()
 	}
+	return createCommandBufferFromPool(handles, pool)
+}
+
+func createCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*VulkanCommandBuffer, error) {
+	buffers := make([]vk.CommandBuffer, 1)
 	result := vk.AllocateCommandBuffers(handles.Device, &vk.CommandBufferAllocateInfo{
 		SType:              vk.StructureTypeCommandBufferAllocateInfo,
 		CommandPool:        pool,
 		Level:              vk.CommandBufferLevelPrimary,
 		CommandBufferCount: 1,
 	}, buffers)
-	if pool == handles.UploadPool {
-		handles.UploadPoolMutex.Unlock()
-	}
 	if err := NewError(result); err != nil {
 		return nil, err
 	}
@@ -41,7 +43,6 @@ func CreateCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*
 		CommandBuffer: buffers[0],
 		Pool:          pool,
 		Dependencies:  []*gpu.LiverpoolWaitRegMemory{},
-		Writes:        []*gpu.LiverpoolWriteData{},
 	}, nil
 }
 
@@ -94,18 +95,22 @@ func (commandBuffer *VulkanCommandBuffer) CanSubmit(frame uint64) bool {
 
 // RunWithCommandBuffer records GPU work into a one-off command buffer and waits (image creation / readback).
 func RunWithCommandBuffer(queue *VulkanQueue, handles *VulkanHandles, fn func(buffer *VulkanCommandBuffer), frame uint64) error {
-	commandBuffer, err := CreateCommandBuffer(handles)
+	commandBuffer, err := recordUploadCommands(handles, fn)
 	if err != nil {
 		return err
 	}
-	vk.BeginCommandBuffer(commandBuffer.CommandBuffer, &vk.CommandBufferBeginInfo{
-		SType: vk.StructureTypeCommandBufferBeginInfo,
-		Flags: vk.CommandBufferUsageFlags(vk.CommandBufferUsageOneTimeSubmitBit),
-	})
-	fn(commandBuffer)
-	commandBuffer.End(handles)
+	defer commandBuffer.Destroy(handles)
+	return commandBuffer.SubmitAndWait(queue, handles, frame)
+}
 
+// SubmitAndWait publishes guest-visible completion events only after the GPU
+// has finished using this command buffer's resources.
+func (commandBuffer *VulkanCommandBuffer) SubmitAndWait(queue *VulkanQueue, handles *VulkanHandles, frame uint64) error {
 	fence, err := handles.FencePool.Get(handles, frame)
+	if err != nil {
+		return err
+	}
+	defer handles.FencePool.Put(handles, fence, frame)
 	err = NewError(queue.Submit([]vk.SubmitInfo{{
 		SType:              vk.StructureTypeSubmitInfo,
 		CommandBufferCount: 1,
@@ -114,9 +119,45 @@ func RunWithCommandBuffer(queue *VulkanQueue, handles *VulkanHandles, fn func(bu
 	if err != nil {
 		return err
 	}
-	vk.WaitForFences(handles.Device, 1, []vk.Fence{fence}, vk.True, vk.MaxUint64)
-	handles.FencePool.Put(handles, fence, frame)
-	commandBuffer.Destroy(handles)
+	return commandBuffer.finishAfterWait(func() error {
+		return NewError(vk.WaitForFences(handles.Device, 1, []vk.Fence{fence}, vk.True, vk.MaxUint64))
+	})
+}
+
+func (commandBuffer *VulkanCommandBuffer) finishAfterWait(wait func() error) error {
+	if err := wait(); err != nil {
+		return err
+	}
+	callbacks := commandBuffer.OnComplete
+	commandBuffer.OnComplete = nil
+	for _, callback := range callbacks {
+		callback()
+	}
 
 	return nil
+}
+
+func recordUploadCommands(handles *VulkanHandles, fn func(buffer *VulkanCommandBuffer)) (*VulkanCommandBuffer, error) {
+	// Recording also accesses the pool. Serialize it with allocations, frees
+	// and other recordings, then release the lock before queue/fence waits.
+	handles.UploadPoolMutex.Lock()
+	defer handles.UploadPoolMutex.Unlock()
+	commandBuffer, err := createCommandBufferFromPool(handles, handles.UploadPool)
+	if err != nil {
+		return nil, err
+	}
+	if err = NewError(vk.BeginCommandBuffer(commandBuffer.CommandBuffer, &vk.CommandBufferBeginInfo{
+		SType: vk.StructureTypeCommandBufferBeginInfo,
+		Flags: vk.CommandBufferUsageFlags(vk.CommandBufferUsageOneTimeSubmitBit),
+	})); err != nil {
+		vk.FreeCommandBuffers(handles.Device, handles.UploadPool, 1, []vk.CommandBuffer{commandBuffer.CommandBuffer})
+		return nil, err
+	}
+	fn(commandBuffer)
+	if err = NewError(vk.EndCommandBuffer(commandBuffer.CommandBuffer)); err != nil {
+		vk.FreeCommandBuffers(handles.Device, handles.UploadPool, 1, []vk.CommandBuffer{commandBuffer.CommandBuffer})
+		return nil, err
+	}
+
+	return commandBuffer, nil
 }

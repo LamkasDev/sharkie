@@ -135,6 +135,7 @@ void callVkCmdEndRendering(void* address, VkInstance instance, void* commandBuff
 */
 import "C"
 import (
+	"runtime"
 	"unsafe"
 
 	"github.com/elokore/glfw/v3.4/glfw"
@@ -236,7 +237,9 @@ func SetDebugUtilsObjectName(instance vk.Instance, device vk.Device, objectType 
 }
 
 func CmdBeginRendering(instance vk.Instance, commandBuffer vk.CommandBuffer, renderingInfo *vk.RenderingInfo) {
-	cRenderingInfo, _ := renderingInfo.PassRef()
+	cRenderingInfo, allocations := renderingInfo.PassRef()
+	defer runtime.KeepAlive(allocations)
+	defer runtime.KeepAlive(renderingInfo)
 	C.callVkCmdBeginRendering(
 		unsafe.Pointer(glfw.GetVulkanGetInstanceProcAddress()),
 		(C.VkInstance)(unsafe.Pointer(instance)),

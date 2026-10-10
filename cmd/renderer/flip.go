@@ -9,8 +9,9 @@ import (
 )
 
 type Flip struct {
-	Number uint64
-	Flip   *video.VideoOutFlip
+	Number   uint64
+	Flip     *video.VideoOutFlip
+	captured chan struct{}
 }
 
 type FlipSource struct {
@@ -28,12 +29,16 @@ func (s *FlipSource) Submit(flip *video.VideoOutFlip) {
 		return
 	}
 
+	frame := &Flip{Number: s.Count, Flip: flip, captured: make(chan struct{})}
 	select {
-	case s.Channel <- &Flip{Number: s.Count, Flip: flip}:
-		logger.Printf("[%s] submitted flip to channel 0x%X.\n",
-			color.Blue.Sprintf("Frame %d", s.Count), flip.GpuAddress,
-		)
+	case s.Channel <- frame:
+		if logger.LogRendererInternal {
+			logger.Printf("[%s] submitted flip to channel 0x%X.\n",
+				color.Blue.Sprintf("Frame %d", s.Count), flip.GpuAddress,
+			)
+		}
 		s.Count++
+		<-frame.captured
 	default:
 	}
 }

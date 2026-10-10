@@ -18,6 +18,7 @@ import (
 )
 
 func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) {
+	t.activeCbMode = bind.RtColorControl.Mode()
 	rtAddress := bind.RtBase.Address()
 	dbAddress := bind.DbZWriteBase.Address()
 	if rtAddress == 0 && dbAddress == 0 {
@@ -106,6 +107,9 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	t.activeSurface = colorSurface
 	t.lastColorRtAddress = rtAddress
 	t.activePrimType = bind.PrimType
+	if t.handleColorMetadata(frame, bind, colorSurface) {
+		return
+	}
 
 	// Get or create framebuffer.
 	format := vk.FormatUndefined

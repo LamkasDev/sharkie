@@ -88,6 +88,14 @@ var GlobalUserDataSnapshots = map[uint32]spirvStructs.UserData{}
 var userDataDedup = map[spirvStructs.UserData]uint32{}
 var nextUserDataID uint32 = 1
 
+// Snapshots are consumed synchronously while translating one ring workload.
+// Vulkan receives its own copy, so later workloads need no previous snapshots.
+func resetUserDataSnapshots() {
+	clear(GlobalUserDataSnapshots)
+	clear(userDataDedup)
+	nextUserDataID = 1
+}
+
 func (l *Liverpool) SnapshotUserData() uint32 {
 	var userData spirvStructs.UserData
 	copy(userData[spirvStructs.UserDataOffsetVertex:], l.Registers.Shader[GREG_MM_SPI_SHADER_USER_DATA_VS_0:GREG_MM_SPI_SHADER_USER_DATA_VS_15+1])
