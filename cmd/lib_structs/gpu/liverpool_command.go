@@ -79,6 +79,9 @@ func NewLiverpoolCommandStream(name string) *LiverpoolCommandStream {
 }
 
 func (s *LiverpoolCommandStream) Reset() {
+	s.CommandIndex = 0
+	clear(s.BindResources)
+	clear(s.WriteDatas)
 	s.Commands = s.Commands[:0]
 	s.Pipelines = s.Pipelines[:0]
 	s.ComputePipelines = s.ComputePipelines[:0]
@@ -94,6 +97,11 @@ func (s *LiverpoolCommandStream) Reset() {
 	clear(s.ComputePipelinesMap)
 	clear(s.BindResourcesMap)
 	clear(s.DynamicStatesMap)
+	clear(s.DrawsMap)
+	clear(s.DispatchesMap)
+	clear(s.DmaCopiesMap)
+	clear(s.WriteDatasMap)
+	clear(s.WaitRegMemsMap)
 }
 
 type LiverpoolBindResources struct {
@@ -109,7 +117,8 @@ type LiverpoolBindResources struct {
 }
 
 func (z *LiverpoolBindResources) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [2048]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -118,7 +127,8 @@ type LiverpoolBindComputePipeline struct {
 }
 
 func (z *LiverpoolBindComputePipeline) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [1]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -127,7 +137,8 @@ type LiverpoolBindPipeline struct {
 }
 
 func (z *LiverpoolBindPipeline) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [2048]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -136,7 +147,8 @@ type LiverpoolSetDynamicState struct {
 }
 
 func (z *LiverpoolSetDynamicState) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [512]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -145,7 +157,8 @@ type LiverpoolDraw struct {
 }
 
 func (z *LiverpoolDraw) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [512]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -154,7 +167,8 @@ type LiverpoolDispatch struct {
 }
 
 func (z *LiverpoolDispatch) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [128]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -163,7 +177,8 @@ type LiverpoolDmaCopy struct {
 }
 
 func (z *LiverpoolDmaCopy) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [32]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -172,7 +187,8 @@ type LiverpoolWaitRegMemory struct {
 }
 
 func (z *LiverpoolWaitRegMemory) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [64]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -181,6 +197,7 @@ type LiverpoolWriteData struct {
 }
 
 func (z *LiverpoolWriteData) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [256]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }

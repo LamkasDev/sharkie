@@ -8,7 +8,11 @@ import (
 
 // MarshalHash marshals for hash
 func (z *SpirvComputeShaderContext) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *SpirvComputeShaderContext) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 4
 	o = append(o, 0x84)
@@ -34,7 +38,11 @@ func (z *SpirvComputeShaderContext) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *SpirvFragmentShaderContext) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *SpirvFragmentShaderContext) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 7
 	o = append(o, 0x87)
@@ -66,7 +74,11 @@ func (z *SpirvFragmentShaderContext) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z SpirvMubufFormat) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z SpirvMubufFormat) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 3
 	o = append(o, 0x83)
@@ -84,7 +96,11 @@ func (z SpirvMubufFormat) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *SpirvShaderKey) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *SpirvShaderKey) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 2
 	o = append(o, 0x82)
@@ -101,7 +117,11 @@ func (z *SpirvShaderKey) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *SpirvVertexShaderContext) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *SpirvVertexShaderContext) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 5
 	o = append(o, 0x85)

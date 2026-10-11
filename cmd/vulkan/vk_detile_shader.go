@@ -12,6 +12,7 @@ package vulkan
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/micro_128bpp.comp -o ../../data/shaders/detile_micro_128bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_32bpp.comp -o ../../data/shaders/detile_display_micro_32bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_64bpp.comp -o ../../data/shaders/detile_display_micro_64bpp.spv
+//go:generate glslc --target-env=vulkan1.2 ../../data/shaders/thick_micro.comp -o ../../data/shaders/detile_thick_micro.spv
 
 import (
 	"fmt"
@@ -77,7 +78,7 @@ func ResetDetilePipelines(frame uint64) {
 	}
 }
 
-func GetDetilePipeline(handles *VulkanHandles, bpp int, isMicro bool, isDisplayMicro bool) (*DetilePipeline, error) {
+func GetDetilePipeline(handles *VulkanHandles, bpp int, isMicro bool, isDisplayMicro bool, isThickMicro bool) (*DetilePipeline, error) {
 	modeStr := "macro"
 	if isDisplayMicro {
 		modeStr = "display_micro"
@@ -85,6 +86,9 @@ func GetDetilePipeline(handles *VulkanHandles, bpp int, isMicro bool, isDisplayM
 		modeStr = "micro"
 	}
 	key := fmt.Sprintf("%s_%dbpp", modeStr, bpp*8)
+	if isThickMicro {
+		key = "thick_micro"
+	}
 	if pipeline, ok := detilePipelines[key]; ok {
 		return pipeline, nil
 	}

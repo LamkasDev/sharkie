@@ -11,6 +11,29 @@ import (
 func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 	details := instr.Details.(*gcnSpec.VectorDetails)
 	switch details.Op {
+	case gcnSpec.Vop2OpReadlaneB32:
+		typeUint := ctx.GetId(BlockContextIdTypeUint)
+		value := ctx.GetOperandValue(b, details.Src0, instr.Literal)
+		lane := ctx.GetOperandValue(b, details.Src1, 0)
+		lane = b.EmitBitwiseAnd(typeUint, lane, b.EmitConstantUint(typeUint, 63))
+		scope := b.EmitConstantUint(typeUint, spec.SpvScopeSubgroup)
+		result := b.EmitGroupNonUniformShuffle(typeUint, scope, value, lane)
+
+		// READLANE's destination is scalar (ignores EXEC).
+		ctx.StoreRegisterPointer(b, details.Vdst, result)
+	case gcnSpec.Vop2OpWritelaneB32:
+		typeUint := ctx.GetId(BlockContextIdTypeUint)
+		value := ctx.GetOperandValue(b, details.Src0, instr.Literal)
+		lane := ctx.GetOperandValue(b, details.Src1, 0)
+		lane = b.EmitBitwiseAnd(typeUint, lane, b.EmitConstantUint(typeUint, 63))
+		threadId := b.EmitLoad(typeUint, ctx.GetId(BlockContextIdSubgroupLocalInvocationId))
+		selected := b.EmitIEqual(ctx.GetId(BlockContextIdTypeBool), threadId, lane)
+		dst := details.Vdst + gcnSpec.OpVgpr0
+		oldValue := ctx.LoadRegisterPointer(b, dst)
+		result := b.EmitSelect(typeUint, selected, value, oldValue)
+
+		// V_WRITELANE updates the selected lane (ignores EXEC).
+		ctx.StoreRegisterPointer(b, dst, result)
 	case gcnSpec.Vop2OpAddF32:
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)

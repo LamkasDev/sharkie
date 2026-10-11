@@ -172,7 +172,7 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 		imageType = vk.ImageType1d
 	case gcn2.GcnImageTypeColor3D:
 		imageType = vk.ImageType3d
-		extentDepth = uint32(request.Descriptor.Depth) + 1
+		extentDepth = mipDepth(request.Descriptor, 0)
 	case gcn2.GcnImageTypeCubeOrArray:
 		imageType = vk.ImageType2d
 		arrayLayers = (uint32(request.Descriptor.Depth) + 1) * 6
@@ -446,7 +446,7 @@ func (image *VulkanImage) copyRegions(dst *VulkanImage) []vk.ImageCopy {
 		if extentWidth == 0 || extentHeight == 0 {
 			continue
 		}
-		extentDepth := min(max(uint32(image.FirstDescriptor.Depth), 1), max(uint32(dst.FirstDescriptor.Depth), 1))
+		extentDepth := min(mipDepth(image.FirstDescriptor, mip), mipDepth(dst.FirstDescriptor, mip))
 
 		copies = append(copies, vk.ImageCopy{
 			SrcSubresource: vk.ImageSubresourceLayers{
@@ -471,6 +471,9 @@ func (image *VulkanImage) copyRegions(dst *VulkanImage) []vk.ImageCopy {
 }
 
 func (image *VulkanImage) GetStagingBufferSize() vk.DeviceSize {
+	if image.FirstDescriptor.InferredType() == gcn2.GcnImageTypeColor3D {
+		return vk.DeviceSize(image.Layouts[image.FirstDescriptor.BaseLevel].Size)
+	}
 	dims := image.GetTiledDimensions(int(image.FirstDescriptor.BaseLevel))
 
 	// Detile/retile shaders process full 8x8 micro-tiles.

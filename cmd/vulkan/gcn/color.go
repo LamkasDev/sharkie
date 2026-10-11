@@ -108,7 +108,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		case gcn.GcnNumFormatUnorm:
 			r = float32(word0&0xFFFF) / 255.0
 		default:
-			panic("unhandled")
+			panic("unhandled") // TODO:
 		}
 	case gcn.GcnDataFormat32:
 		switch numFormat {

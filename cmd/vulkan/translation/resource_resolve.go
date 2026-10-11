@@ -18,12 +18,24 @@ type resourceBlockState struct {
 	resolved  bool
 }
 
+type resourceResolutionScratch struct {
+	states  []resourceBlockState
+	visited []bool
+	order   []int
+}
+
 var resourceBlockStates = sync.Pool{New: func() any {
-	return new([]resourceBlockState)
+	return new(resourceResolutionScratch)
 }}
 
 // ResolveResources simulates scalar SGPR updates and resolves T# descriptors.
 func (t *GpuTranslator) ResolveResources(shader *gcn.GcnShader, userData []uint32) ([]ResolvedImageAccess, []ResolvedBufferAccess, []ResolvedMemoryAccess) {
+	return t.resolveResourcesInto(shader, userData, nil, nil, nil)
+}
+
+// resolveResourcesInto appends to binding-owned scratch. Guest memory is read
+// again on every call; only the output storage is reused.
+func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []uint32, imageAccesses []ResolvedImageAccess, bufferAccesses []ResolvedBufferAccess, memoryAccesses []ResolvedMemoryAccess) ([]ResolvedImageAccess, []ResolvedBufferAccess, []ResolvedMemoryAccess) {
 	stageBase := spirvStructs.GcnStageToUserDataOffset[shader.Stage]
 	registers := gcnSpec.GcnRegisters{}
 	for i := range 16 {
@@ -31,21 +43,21 @@ func (t *GpuTranslator) ResolveResources(shader *gcn.GcnShader, userData []uint3
 		registers[i] = userData[offset]
 	}
 
-	var imageAccesses []ResolvedImageAccess
-	var bufferAccesses []ResolvedBufferAccess
-	var memoryAccesses []ResolvedMemoryAccess
-	scratch := resourceBlockStates.Get().(*[]resourceBlockState)
-	if cap(*scratch) < len(shader.Cfg.Blocks) {
-		*scratch = make([]resourceBlockState, len(shader.Cfg.Blocks))
+	scratch := resourceBlockStates.Get().(*resourceResolutionScratch)
+	n := len(shader.Cfg.Blocks)
+	if cap(scratch.states) < n {
+		scratch.states = make([]resourceBlockState, n)
+		scratch.visited = make([]bool, n)
+		scratch.order = make([]int, 0, n)
 	}
-	states := (*scratch)[:len(shader.Cfg.Blocks)]
+	states := scratch.states[:n]
 	for i := range states {
 		states[i].resolved = false
 	}
 	defer resourceBlockStates.Put(scratch)
 	entryRegisters := registers
-	rpo := shader.Cfg.ReversePostOrder()
-	for _, blockId := range rpo {
+	scratch.order = shader.Cfg.ReversePostOrderInto(scratch.visited[:n], scratch.order)
+	for _, blockId := range scratch.order {
 		block := &shader.Cfg.Blocks[blockId]
 		registers = entryRegisters
 
@@ -70,7 +82,15 @@ func (t *GpuTranslator) ResolveResources(shader *gcn.GcnShader, userData []uint3
 
 func (t *GpuTranslator) GetMubufFormats(shader *gcn.GcnShader, userData []uint32) []spirvCommon.SpirvMubufFormat {
 	_, bufferAccesses, _ := t.ResolveResources(shader, userData)
+	return resolvedMubufFormats(bufferAccesses)
+}
+
+func resolvedMubufFormats(bufferAccesses []ResolvedBufferAccess) []spirvCommon.SpirvMubufFormat {
 	var formats []spirvCommon.SpirvMubufFormat
+	if len(bufferAccesses) != 0 {
+		// Contexts can outlive this binding, so give them their own storage.
+		formats = make([]spirvCommon.SpirvMubufFormat, 0, len(bufferAccesses))
+	}
 	for _, access := range bufferAccesses {
 		switch access.Instruction.Encoding {
 		case gcnSpec.EncMUBUF, gcnSpec.EncMTBUF:

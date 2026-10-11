@@ -35,6 +35,10 @@ func usesDisplayMicroTiling(tilingIndex uint8) bool {
 	}
 }
 
+func usesThickMicroTiling(tilingIndex uint8) bool {
+	return tilingIndex == 19 // Thick1DThick (8x8x4 micro-tiles).
+}
+
 func ImageBarrier(commandBuffer *VulkanCommandBuffer, image *VulkanImage,
 	newLayout vk.ImageLayout,
 	dstAccess vk.AccessFlags,
@@ -65,4 +69,17 @@ func ImageBarrier(commandBuffer *VulkanCommandBuffer, image *VulkanImage,
 	image.ImageLayout = newLayout
 	image.ImageAccess = dstAccess
 	image.ImageStage = dstStage
+}
+
+// Buffer slices include the padded rows used by the detiler.
+func (image *VulkanImage) bufferCopyHeight(height uint32) uint32 {
+	if isLinearTileMode(image.FirstDescriptor.TilingIndex) {
+		return height
+	}
+	height = (height + 7) &^ uint32(7)
+	if image.GetLinearDimensions().IsBlock {
+		height *= 4 // Vulkan strides are in texels, not compressed blocks.
+	}
+
+	return height
 }

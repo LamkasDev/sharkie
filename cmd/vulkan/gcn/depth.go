@@ -35,7 +35,12 @@ func TranslateDepthControl(depthControl reg.DbDepthControl, stencilControl reg.D
 	} else {
 		backState = frontState
 	}
-
+	// Draw performs an explicit Vulkan stencil clear. The guest clear draw
+	// must not subsequently replace that value with its stencil reference.
+	if renderControl.StencilClearEnable() {
+		frontState.WriteMask = 0
+		backState.WriteMask = 0
+	}
 	zfunc := depthControl.Zfunc()
 	depthWriteEnable := depthControl.ZWriteEnable() && !renderControl.DepthClearEnable()
 

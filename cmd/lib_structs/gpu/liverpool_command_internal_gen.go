@@ -8,7 +8,11 @@ import (
 
 // MarshalHash marshals for hash
 func (z LiverpoolBindComputePipelineInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z LiverpoolBindComputePipelineInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 0
 	o = append(o, 0x80)
@@ -23,17 +27,24 @@ func (z LiverpoolBindComputePipelineInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolBindPipelineInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolBindPipelineInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 39
 	o = append(o, 0xde, 0x0, 0x27)
 	o = hsp.AppendUint64(o, uint64(z.CbShaderMask))
 	o = hsp.AppendArrayHeader(o, uint32(8))
 	for za0001 := range z.ColorTargets {
-		if oTemp, err := z.ColorTargets[za0001].MarshalHash(); err != nil {
-			return nil, err
-		} else {
-			o = hsp.AppendBytes(o, oTemp)
+		{
+			var scratch [512]byte
+			if oTemp, err := z.ColorTargets[za0001].AppendHash(scratch[:0]); err != nil {
+				return nil, err
+			} else {
+				o = hsp.AppendBytes(o, oTemp)
+			}
 		}
 	}
 	o = hsp.AppendUint32(o, z.DbDepthClearValue)
@@ -91,30 +102,43 @@ func (z *LiverpoolBindPipelineInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolBindResourcesInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolBindResourcesInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 10
 	o = append(o, 0x8a)
-	if oTemp, err := z.ComputeContext.MarshalHash(); err != nil {
-		return nil, err
-	} else {
-		o = hsp.AppendBytes(o, oTemp)
+	{
+		var scratch [512]byte
+		if oTemp, err := z.ComputeContext.AppendHash(scratch[:0]); err != nil {
+			return nil, err
+		} else {
+			o = hsp.AppendBytes(o, oTemp)
+		}
 	}
 	o = hsp.AppendUint64(o, uint64(z.ComputeShaderAddress))
 	o = hsp.AppendUint64(o, uint64(z.EvalShaderAddress))
-	if oTemp, err := z.FragmentContext.MarshalHash(); err != nil {
-		return nil, err
-	} else {
-		o = hsp.AppendBytes(o, oTemp)
+	{
+		var scratch [512]byte
+		if oTemp, err := z.FragmentContext.AppendHash(scratch[:0]); err != nil {
+			return nil, err
+		} else {
+			o = hsp.AppendBytes(o, oTemp)
+		}
 	}
 	o = hsp.AppendUint64(o, uint64(z.FragmentShaderAddress))
 	o = hsp.AppendUint64(o, uint64(z.GeometryShaderAddress))
 	o = hsp.AppendUint64(o, uint64(z.HullShaderAddress))
 	o = hsp.AppendUint32(o, z.UserDataHash)
-	if oTemp, err := z.VertexContext.MarshalHash(); err != nil {
-		return nil, err
-	} else {
-		o = hsp.AppendBytes(o, oTemp)
+	{
+		var scratch [512]byte
+		if oTemp, err := z.VertexContext.AppendHash(scratch[:0]); err != nil {
+			return nil, err
+		} else {
+			o = hsp.AppendBytes(o, oTemp)
+		}
 	}
 	o = hsp.AppendUint64(o, uint64(z.VertexShaderAddress))
 	return
@@ -128,7 +152,11 @@ func (z *LiverpoolBindResourcesInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolColorTarget) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolColorTarget) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 11
 	o = append(o, 0x8b)
@@ -154,7 +182,11 @@ func (z *LiverpoolColorTarget) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolDispatchInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolDispatchInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 9
 	o = append(o, 0x89)
@@ -178,7 +210,11 @@ func (z *LiverpoolDispatchInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolDmaCopyInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolDmaCopyInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 3
 	o = append(o, 0x83)
@@ -196,7 +232,11 @@ func (z *LiverpoolDmaCopyInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolDrawInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolDrawInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 21
 	o = append(o, 0xde, 0x0, 0x15)
@@ -232,7 +272,11 @@ func (z *LiverpoolDrawInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolSetDynamicStateInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolSetDynamicStateInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 32
 	o = append(o, 0xde, 0x0, 0x20)
@@ -279,7 +323,11 @@ func (z *LiverpoolSetDynamicStateInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolWaitRegMemoryInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolWaitRegMemoryInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 4
 	o = append(o, 0x84)
@@ -298,7 +346,11 @@ func (z *LiverpoolWaitRegMemoryInternal) Msgsize() (s int) {
 
 // MarshalHash marshals for hash
 func (z *LiverpoolWriteDataInternal) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *LiverpoolWriteDataInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 3
 	o = append(o, 0x83)

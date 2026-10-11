@@ -40,7 +40,8 @@ func (t *GpuTranslator) GetImage(descriptor spirvStructs.ImageDescriptor, compSw
 		}
 	}
 	if group.GuestSize > oldSize {
-		structs.GlobalMemoryManager.Untrack(group.Address, oldSize, group)
+		// Keep the old pages registered while expanding: guest writes can fault
+		// concurrently, and must never find a protected page without a handler.
 		structs.GlobalMemoryManager.Track(group.Address, group.GuestSize, group)
 		if logger.LogRenderer {
 			logger.Printf("expanded image group at 0x%X (0x%X bytes -> 0x%X bytes).\n", group.Address, oldSize, group.GuestSize)

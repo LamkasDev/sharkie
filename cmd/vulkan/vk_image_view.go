@@ -151,13 +151,15 @@ func imageViewComponentMapping(request VulkanImageViewRequest, storageLayout boo
 	)
 
 	// Texture selectors address the guest format's memory components. A BGRA
-	// render target already exchanges physical X/Z when Vulkan decodes it, so
+	// or A2R10G10B10 target exchanges physical X/Z when Vulkan decodes it, so
 	// compose the selectors with that exchange rather than applying it twice.
-	if request.Descriptor.DataFormat == gcn2.GcnDataFormat8_8_8_8 {
+	if request.Descriptor.DataFormat == gcn2.GcnDataFormat8_8_8_8 || request.Descriptor.DataFormat == gcn2.GcnDataFormat2_10_10_10 {
 		switch request.Image.ImageFormat {
 		case vk.FormatB8g8r8a8Unorm, vk.FormatB8g8r8a8Snorm,
 			vk.FormatB8g8r8a8Uscaled, vk.FormatB8g8r8a8Sscaled,
-			vk.FormatB8g8r8a8Uint, vk.FormatB8g8r8a8Sint, vk.FormatB8g8r8a8Srgb:
+			vk.FormatB8g8r8a8Uint, vk.FormatB8g8r8a8Sint, vk.FormatB8g8r8a8Srgb,
+			vk.FormatA2r10g10b10UnormPack32, vk.FormatA2r10g10b10SnormPack32,
+			vk.FormatA2r10g10b10UintPack32, vk.FormatA2r10g10b10SintPack32:
 			remap := func(component vk.ComponentSwizzle) vk.ComponentSwizzle {
 				switch component {
 				case vk.ComponentSwizzleR:

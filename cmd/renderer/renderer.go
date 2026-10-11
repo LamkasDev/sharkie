@@ -36,13 +36,15 @@ type Renderer struct {
 	RenderPass          vk.RenderPass
 	PipelineCache       vk.PipelineCache
 
-	FrameReady chan struct{}
+	FrameReady         chan struct{}
+	DrawUI             func()
+	FramebufferOffsetY float32
 
 	displayMutex         sync.Mutex
 	displaySurface       *vulkan.VulkanSurface
 	presentationSurfaces map[presentationKey]*vulkan.VulkanSurface
-	DrawUI               func()
-	FramebufferOffsetY   float32
+	frameCounterStart    time.Time
+	frameCounterFrames   uint64
 }
 
 func NewRenderer(context *vulkan.VulkanContext, dimensions *backend.SwapchainDimensions) *Renderer {
@@ -130,6 +132,8 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	defer close(done)
+	graphicsStream := gpu.NewLiverpoolCommandStream("GFX")
+	computeStream := gpu.NewLiverpoolCommandStream("COM")
 
 	for ringWork := range r.RingWorkSource.Channel {
 		// Register outstanding work before this worker can signal completion.
@@ -142,7 +146,7 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 
 		// Fetch PM4 command streams.
 		gpu.GlobalLiverpool.FrameNumber = ringWork.Number
-		streams := gpu.GlobalLiverpool.Walk(ringWork.RingWork)
+		gpu.GlobalLiverpool.Walk(ringWork.RingWork, graphicsStream, computeStream)
 
 		// Translate command streams.
 		r.GpuTranslator.WorkMutex.Lock()
@@ -154,7 +158,7 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 		}
 		r.GpuTranslator.StartCommandBuffer()
 		r.GpuTranslator.BeforeTranslate()
-		for _, stream := range streams {
+		for _, stream := range [2]*gpu.LiverpoolCommandStream{computeStream, graphicsStream} {
 			r.GpuTranslator.UpdateUserDataBuffers(stream)
 			r.GpuTranslator.Translate(ringWork.Number, stream)
 		}
@@ -297,17 +301,19 @@ func (r *Renderer) consumeFlip(frame *Flip) {
 
 func (r *Renderer) UpdateCounters() {
 	r.Overlay.FrameCount.Add(1)
-	now := time.Now().UnixNano()
-	last := r.Overlay.FrameLastTime.Swap(now)
-	delta := float64(now-last) / float64(time.Second)
-	if delta <= 0 {
+	now := time.Now()
+	if r.frameCounterStart.IsZero() {
+		r.frameCounterStart = now
 		return
 	}
-	instantFramerate := 1.0 / delta
-	alpha := 0.1
-	oldFramerate := r.Overlay.Framerate.Load()
-	newFramerate := (instantFramerate * alpha) + (oldFramerate * (1.0 - alpha))
-	r.Overlay.Framerate.Store(newFramerate)
+	r.frameCounterFrames++
+	elapsed := now.Sub(r.frameCounterStart)
+	if elapsed < time.Second {
+		return
+	}
+	r.Overlay.Framerate.Store(float64(r.frameCounterFrames) / elapsed.Seconds())
+	r.frameCounterStart = now
+	r.frameCounterFrames = 0
 }
 
 func (r *Renderer) RegisterFramebuffer(address uintptr, attribute *VideoOutBufferAttribute) {

@@ -8,7 +8,11 @@ import (
 
 // MarshalHash marshals for hash
 func (z *SamplerDescriptor) MarshalHash() (o []byte, err error) {
-	var b []byte
+	return z.AppendHash(nil)
+}
+
+// AppendHash appends the hash encoding to caller-owned storage.
+func (z *SamplerDescriptor) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
 	// map header, size 27
 	o = append(o, 0xde, 0x0, 0x1b)

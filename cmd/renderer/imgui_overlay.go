@@ -32,10 +32,9 @@ type ImguiOverlay struct {
 	IconTexture imgui.TextureRef
 	Font        *imgui.Font
 
-	ShowOverlay   atomic.Bool
-	FrameCount    atomic.Uint64
-	FrameLastTime atomic.Int64
-	Framerate     atomicc.Float64
+	ShowOverlay atomic.Bool
+	FrameCount  atomic.Uint64
+	Framerate   atomicc.Float64
 }
 
 var fontBytes []byte

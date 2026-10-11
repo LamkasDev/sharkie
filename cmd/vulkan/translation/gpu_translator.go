@@ -44,6 +44,10 @@ type GpuTranslator struct {
 	globalDescriptorPool *vulkan.VulkanDescriptorPool2
 	imageDescriptorPool  *vulkan.VulkanDescriptorPool2
 
+	// Reused only while WorkMutex serializes resource binding. Store targets
+	// retained for a later dispatch have separate storage.
+	resourceBinding resourceBindingScratch
+
 	// Recompiled SPIR-V shaders mirroring Liverpool.LoadedShaders.
 	shadersMutex sync.Mutex
 	shaders      map[common.SpirvShaderKey]*spirv.SpirvShader
@@ -127,6 +131,7 @@ type GpuTranslator struct {
 	// Direct allocations for Option A translation.
 	directAllocationsMutex   sync.Mutex
 	directAllocations        map[uintptr]DirectAllocation
+	directAllocationLookup   directAllocationLookup
 	addressTranslationRing   *vulkan.VulkanBufferRing
 	addressTranslationOffset uint32
 
@@ -243,12 +248,12 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 			panic(fmt.Errorf("GpuTranslator: allocate external buffer: %w", err))
 		}
 
-		t.directAllocations[offset] = DirectAllocation{
+		t.setDirectAllocation(offset, DirectAllocation{
 			Buffer:        buffer,
 			Memory:        mem,
 			DeviceAddress: t.GetBufferAddress(buffer),
 			Length:        length,
-		}
+		})
 	}
 
 	HookMapMemoryVulkan = func(addr uintptr, length uint64, offset uintptr) {
@@ -266,7 +271,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 				panic(fmt.Errorf("GpuTranslator: map external buffer: %w", err))
 			}
 			if addr != offset {
-				t.directAllocations[addr] = alloc
+				t.setDirectAllocation(addr, alloc)
 				// Alias support (do not delete the original offset).
 			}
 		} else {
@@ -278,7 +283,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		t.directAllocationsMutex.Lock()
 		defer t.directAllocationsMutex.Unlock()
 
-		delete(t.directAllocations, addr)
+		t.removeDirectAllocation(addr)
 	}
 
 	HookFreeMemoryVulkan = func(offset uintptr) {
@@ -288,7 +293,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		if alloc, ok := t.directAllocations[offset]; ok {
 			vk.DestroyBuffer(t.handles.Device, alloc.Buffer, nil)
 			vk.FreeMemory(t.handles.Device, alloc.Memory, nil)
-			delete(t.directAllocations, offset)
+			t.removeDirectAllocation(offset)
 		}
 	}
 
@@ -522,6 +527,12 @@ func (t *GpuTranslator) Translate(frame uint64, stream *gpu.LiverpoolCommandStre
 	for stream.CommandIndex < len(stream.Commands) {
 		command := stream.Commands[stream.CommandIndex]
 		switch command.Type {
+		case gpu.LiverpoolCommandTypeWriteData, gpu.LiverpoolCommandTypeWaitRegMemory, gpu.LiverpoolCommandTypeFlip:
+			// These only add dependencies or completion callbacks.
+		default:
+			t.ensureGpuCommandBuffer()
+		}
+		switch command.Type {
 		case gpu.LiverpoolCommandTypeDraw:
 			t.Draw(frame, &stream.Draws[command.Index])
 		case gpu.LiverpoolCommandTypeDispatch:
@@ -553,6 +564,7 @@ func (t *GpuTranslator) Translate(frame uint64, stream *gpu.LiverpoolCommandStre
 
 func (t *GpuTranslator) BeforeTranslate() {
 	if t.currentGuestFrame == 0 {
+		t.ensureGpuCommandBuffer()
 		t.createDummyTextures()
 	}
 	t.globalDescriptorPool.Reset(t.currentGuestFrame)
@@ -562,11 +574,21 @@ func (t *GpuTranslator) BeforeTranslate() {
 }
 
 func (t *GpuTranslator) StartCommandBuffer() {
+	t.commandBuffer = &vulkan.VulkanCommandBuffer{Pool: t.pool, HostOnly: true}
+}
+
+func (t *GpuTranslator) ensureGpuCommandBuffer() {
+	if !t.commandBuffer.HostOnly {
+		return
+	}
+	previous := t.commandBuffer
 	var err error
 	t.commandBuffer, err = vulkan.CreateCommandBufferFromPool(t.handles, t.pool)
 	if err != nil {
 		panic(err)
 	}
+	t.commandBuffer.Dependencies = previous.Dependencies
+	t.commandBuffer.OnComplete = previous.OnComplete
 	vk.BeginCommandBuffer(t.commandBuffer.CommandBuffer, &vk.CommandBufferBeginInfo{
 		SType: vk.StructureTypeCommandBufferBeginInfo,
 		Flags: vk.CommandBufferUsageFlags(vk.CommandBufferUsageOneTimeSubmitBit),
@@ -586,7 +608,9 @@ func (t *GpuTranslator) EndCommandBuffer() {
 		return
 	}
 	t.EndRenderPass()
-	t.commandBuffer.End(t.handles)
+	if !t.commandBuffer.HostOnly {
+		t.commandBuffer.End(t.handles)
+	}
 	t.pendingCommandBuffers = append(t.pendingCommandBuffers, t.commandBuffer)
 	t.commandBuffer = nil
 }

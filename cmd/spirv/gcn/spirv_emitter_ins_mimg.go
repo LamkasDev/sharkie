@@ -474,6 +474,14 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		texel := b.EmitCompositeConstruct(typeV4Float, dataParts...)
 
 		// Image write.
+		// Inactive lanes keep their old coordinates and data. Letting them
+		// store can overwrite valid texels elsewhere in the image.
+		storeLabel := b.AllocId()
+		mergeLabel := b.AllocId()
+		isActive := ctx.IsExecLaneActive(b)
+		b.EmitSelectionMerge(mergeLabel, spec.SpvSelectionControlNone)
+		b.EmitBranchConditional(isActive, storeLabel, mergeLabel)
+		b.EmitLabel(storeLabel)
 		EmitResourceTypeSwitch(b, 0, is1D, is3D, isCubeOrArray,
 			storageImage1D, storageImage2D, storageImage3D, storageImage2DArray,
 			coord1D, coord2D, coord3D, coord2DArray,
@@ -482,6 +490,8 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 				return 0
 			},
 		)
+		b.EmitBranch(mergeLabel)
+		b.EmitLabel(mergeLabel)
 	case gcnSpec.MimgOpAtomicAdd, gcnSpec.MimgOpAtomicUmin:
 		idStaticStorageTextures1D := ctx.GetId(BlockContextIdStaticStorageTextures1d)
 		idStaticStorageTextures2D := ctx.GetId(BlockContextIdStaticStorageTextures2d)

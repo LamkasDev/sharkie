@@ -42,12 +42,15 @@ func (l *Liverpool) SetupPM4Handlers() {
 	l.PM4Handlers[PM4_IT_DISPATCH_DIRECT] = l.handleDispatchDirect
 }
 
-// Walk drains both the graphics and compute rings, decoding every PM4 packet and updating GPU register state.
-func (l *Liverpool) Walk(ringWork *RingWork) []*LiverpoolCommandStream {
+// Walk drains both rings into caller-owned streams and updates GPU registers.
+// Previous submissions must have completed before these streams are reused:
+// completion callbacks and dependencies may still reference their entries.
+func (l *Liverpool) Walk(ringWork *RingWork, graphicsStream, computeStream *LiverpoolCommandStream) {
+	graphicsStream.Reset()
+	computeStream.Reset()
 	resetUserDataSnapshots()
 	asm.GCFence.Store(true)
 
-	graphicsStream := NewLiverpoolCommandStream("GFX")
 	for i, buffer := range ringWork.GraphicsRing.Pending {
 		if logger.LogRendererInternal {
 			logger.Printf("[%s] walking GFX pm4 buffer %s (length=%s).\n",
@@ -58,7 +61,6 @@ func (l *Liverpool) Walk(ringWork *RingWork) []*LiverpoolCommandStream {
 		}
 		l.walkIndirectBuffer(graphicsStream, buffer)
 	}
-	computeStream := NewLiverpoolCommandStream("COM")
 	for i, buffer := range ringWork.ComputeRing.Pending {
 		if logger.LogRendererInternal {
 			logger.Printf("[%s] walking COM pm4 buffer %s (length=%s).\n",
@@ -74,8 +76,6 @@ func (l *Liverpool) Walk(ringWork *RingWork) []*LiverpoolCommandStream {
 	}
 
 	asm.GCFence.Store(false)
-
-	return []*LiverpoolCommandStream{computeStream, graphicsStream}
 }
 
 func (l *Liverpool) walkIndirectBuffer(stream *LiverpoolCommandStream, buffer PM4IndirectBuffer) {

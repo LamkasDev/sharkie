@@ -15,7 +15,12 @@ import (
 // 0x00000000000020A0
 // __int64 __fastcall scePadReadState(__int64, __int64)
 func libScePad_scePadReadState(handleId uint32, data *PadData) uintptr {
-	return libScePad_scePadRead(handleId, data, 1)
+	count := libScePad_scePadRead(handleId, data, 1)
+	if count < 0 {
+		return count
+	}
+
+	return 0
 }
 
 // 0x00000000000020B0

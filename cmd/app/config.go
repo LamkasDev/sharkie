@@ -1,6 +1,7 @@
 package app
 
 import (
+	"os"
 	"path"
 	"time"
 )
@@ -26,6 +27,6 @@ func DefaultConfig() Config {
 		RefreshRate:  time.Second / 60,
 		IconPath:     path.Join("winres", "icon.png"),
 		FontPath:     path.Join("data", "JetBrainsMono-Regular.ttf"),
-		DebugMode:    true,
+		DebugMode:    os.Getenv("SHARKIE_VULKAN_VALIDATION") != "0",
 	}
 }

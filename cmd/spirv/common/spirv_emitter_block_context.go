@@ -173,7 +173,9 @@ func (ctx *SpirvBlockContext) StoreRegisterPointer(b *SpvBuilder, op uint32, val
 	b.EmitStore(ctx.GetRegisterPointer(b, op), value)
 }
 
-func (ctx *SpirvBlockContext) StoreRegisterPointerMasked(b *SpvBuilder, reg uint32, newValue SpirvId) {
+// IsExecLaneActive tests the guest EXEC bit for this invocation. Memory writes
+// need the same mask as VGPR writes: inactive lanes retain stale registers.
+func (ctx *SpirvBlockContext) IsExecLaneActive(b *SpvBuilder) SpirvId {
 	typeUint := ctx.GetId(BlockContextIdTypeUint)
 	typeUint64 := ctx.GetId(BlockContextIdTypeUint64)
 	typeBool := ctx.GetId(BlockContextIdTypeBool)
@@ -189,7 +191,12 @@ func (ctx *SpirvBlockContext) StoreRegisterPointerMasked(b *SpvBuilder, reg uint
 
 	// Check if this thread is active (exec64 & bitMask != 0).
 	masked := b.EmitBitwiseAnd(typeUint64, exec64, subgroupMask)
-	isActive := b.EmitINotEqual(typeBool, masked, ctx.GetConstId(ConstId64Uint0))
+	return b.EmitINotEqual(typeBool, masked, ctx.GetConstId(ConstId64Uint0))
+}
+
+func (ctx *SpirvBlockContext) StoreRegisterPointerMasked(b *SpvBuilder, reg uint32, newValue SpirvId) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	isActive := ctx.IsExecLaneActive(b)
 
 	// Load old value from the register.
 	oldValue := ctx.LoadRegisterPointer(b, reg)

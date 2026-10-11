@@ -60,8 +60,6 @@ typedef int (*vgo_vkGetMemoryFdKHR)(VkDevice device, const VkMemoryGetFdInfoKHR*
 typedef int (*vgo_vkGetMemoryWin32HandleKHR)(VkDevice device, const VkMemoryGetWin32HandleInfoKHR* pGetWin32HandleInfo, void** pHandle);
 typedef void (*vgo_vkGetPhysicalDeviceProperties2KHR)(void* physicalDevice, void* pProperties);
 typedef int (*vgo_vkSetDebugUtilsObjectNameEXT)(VkDevice device, const VkDebugUtilsObjectNameInfoEXT* pNameInfo);
-typedef void (*vgo_vkCmdBeginRendering)(void* commandBuffer, const void* pRenderingInfo);
-typedef void (*vgo_vkCmdEndRendering)(void* commandBuffer);
 
 void callVkSetDeviceMemoryPriorityEXT(void* address, VkInstance instance, VkDevice device, void* memory, float priority) {
 	vgo_vkGetInstanceProcAddr getProc = (vgo_vkGetInstanceProcAddr)address;
@@ -117,25 +115,9 @@ int32_t callVkSetDebugUtilsObjectNameEXT(void* address, VkInstance instance, VkD
     return fn(device, pNameInfo);
 }
 
-void callVkCmdBeginRendering(void* address, VkInstance instance, void* commandBuffer, const void* pRenderingInfo) {
-    vgo_vkGetInstanceProcAddr getProc = (vgo_vkGetInstanceProcAddr)address;
-    vgo_vkCmdBeginRendering fn = (vgo_vkCmdBeginRendering)getProc(instance, "vkCmdBeginRenderingKHR");
-    if (!fn) fn = (vgo_vkCmdBeginRendering)getProc(instance, "vkCmdBeginRendering");
-    if (!fn) return;
-    fn(commandBuffer, pRenderingInfo);
-}
-
-void callVkCmdEndRendering(void* address, VkInstance instance, void* commandBuffer) {
-    vgo_vkGetInstanceProcAddr getProc = (vgo_vkGetInstanceProcAddr)address;
-    vgo_vkCmdEndRendering fn = (vgo_vkCmdEndRendering)getProc(instance, "vkCmdEndRenderingKHR");
-    if (!fn) fn = (vgo_vkCmdEndRendering)getProc(instance, "vkCmdEndRendering");
-    if (!fn) return;
-    fn(commandBuffer);
-}
 */
 import "C"
 import (
-	"runtime"
 	"unsafe"
 
 	"github.com/elokore/glfw/v3.4/glfw"
@@ -237,23 +219,11 @@ func SetDebugUtilsObjectName(instance vk.Instance, device vk.Device, objectType 
 }
 
 func CmdBeginRendering(instance vk.Instance, commandBuffer vk.CommandBuffer, renderingInfo *vk.RenderingInfo) {
-	cRenderingInfo, allocations := renderingInfo.PassRef()
-	defer runtime.KeepAlive(allocations)
-	defer runtime.KeepAlive(renderingInfo)
-	C.callVkCmdBeginRendering(
-		unsafe.Pointer(glfw.GetVulkanGetInstanceProcAddress()),
-		(C.VkInstance)(unsafe.Pointer(instance)),
-		unsafe.Pointer(commandBuffer),
-		unsafe.Pointer(cRenderingInfo),
-	)
+	vk.CmdBeginRendering(instance, commandBuffer, renderingInfo)
 }
 
 func CmdEndRendering(instance vk.Instance, commandBuffer vk.CommandBuffer) {
-	C.callVkCmdEndRendering(
-		unsafe.Pointer(glfw.GetVulkanGetInstanceProcAddress()),
-		(C.VkInstance)(unsafe.Pointer(instance)),
-		unsafe.Pointer(commandBuffer),
-	)
+	vk.CmdEndRendering(instance, commandBuffer)
 }
 
 func CreatePipelineRenderingCreateInfoC(info *vk.PipelineRenderingCreateInfo) (unsafe.Pointer, func()) {

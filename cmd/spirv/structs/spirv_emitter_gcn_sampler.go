@@ -56,6 +56,7 @@ func NewSamplerDescriptor(dwords []uint32) *SamplerDescriptor {
 }
 
 func (z *SamplerDescriptor) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [512]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }

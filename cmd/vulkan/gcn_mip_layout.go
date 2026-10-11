@@ -12,6 +12,7 @@ type MipLayout struct {
 	Pitch  int
 	Height int
 	Width  int
+	Depth  int
 }
 
 func bitCeil(v uint32) uint32 {
@@ -120,10 +121,19 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 
 		var pitchAligned, heightAligned uint32
 		var size int
+		thickness := uint32(1)
+		if usesThickMicroTiling(descriptor.TilingIndex) {
+			thickness = 4
+		}
+		depth := mipDepth(descriptor, uint32(mip))
+		if descriptor.Pow2Pad {
+			depth = bitCeil(depth)
+		}
+		depth = (depth + thickness - 1) &^ (thickness - 1)
 		if linear {
 			pitchAligned, heightAligned, size = imageSizeLinearAligned(mipW, mipH, bpp, 1)
 		} else if is1DTiledMode(descriptor.TilingIndex) {
-			pitchAligned, heightAligned, size = imageSizeMicroTiled(mipW, mipH, 1, bpp, 1)
+			pitchAligned, heightAligned, size = imageSizeMicroTiled(mipW, mipH, thickness, bpp, 1)
 		} else if isMacroTiledMode(descriptor.TilingIndex) {
 			pitchAligned, heightAligned, size = imageSizeMacroTiled(mipW, mipH, 1, bpp, 1)
 		} else {
@@ -147,14 +157,20 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 			Pitch:  int(pitchAligned),
 			Height: texHeight,
 			Width:  int(texW),
+			Depth:  int(depth),
 		}
-		guestSize += size
+		layouts[mip].Size *= int(depth)
+		guestSize += layouts[mip].Size
 	}
 
 	return layouts
 }
 
 func mipLevelCount(descriptor spirvStructs.ImageDescriptor) uint8 {
+	if descriptor.InferredType() == gcn2.GcnImageTypeColor3D {
+		// The descriptor already contains the last allocated mip level.
+		return min(descriptor.LastLevel+1, 16)
+	}
 	maxDim := max(descriptor.Width, descriptor.Height)
 	computed := 1
 	for maxDim > 1 {
@@ -168,4 +184,13 @@ func mipLevelCount(descriptor spirvStructs.ImageDescriptor) uint8 {
 	}
 
 	return uint8(count)
+}
+
+func mipDepth(descriptor spirvStructs.ImageDescriptor, mip uint32) uint32 {
+	if descriptor.InferredType() == gcn2.GcnImageTypeColor3D {
+		// NewImageDescriptor has already decoded the hardware's depth-minus-one.
+		return max(uint32(descriptor.Depth)>>mip, 1)
+	}
+
+	return 1
 }

@@ -1,5 +1,7 @@
 package gcn
 
+import "slices"
+
 // Analyze computes dominators, detects loops and annotates each block.
 // Annotations are SPIR-V merge and continue targets.
 func (cfg *GcnShaderCfg) Analyze() {
@@ -15,9 +17,15 @@ func (cfg *GcnShaderCfg) Analyze() {
 
 // ReversePostOrder returns block IDs in reverse post-order starting from the entry.
 func (cfg *GcnShaderCfg) ReversePostOrder() []int {
+	return cfg.ReversePostOrderInto(make([]bool, len(cfg.Blocks)), make([]int, 0, len(cfg.Blocks)))
+}
+
+// ReversePostOrderInto reuses caller-owned traversal storage. visited must have
+// one entry per block. The returned order remains valid until storage is reused.
+func (cfg *GcnShaderCfg) ReversePostOrderInto(visitedBlockIds []bool, poBlockIds []int) []int {
 	n := len(cfg.Blocks)
-	visitedBlockIds := make([]bool, n)
-	poBlockIds := make([]int, 0, n)
+	clear(visitedBlockIds[:n])
+	poBlockIds = poBlockIds[:0]
 
 	// Perform a depth first search to collect block IDs.
 	var dfs func(blockId int)
@@ -34,12 +42,8 @@ func (cfg *GcnShaderCfg) ReversePostOrder() []int {
 	dfs(0)
 
 	// Reverse to get reverse-post-order.
-	rpoBlockIds := make([]int, len(poBlockIds))
-	for i, id := range poBlockIds {
-		rpoBlockIds[len(poBlockIds)-1-i] = id
-	}
-
-	return rpoBlockIds
+	slices.Reverse(poBlockIds)
+	return poBlockIds
 }
 
 // TODO: split into another function to reduce shared code.

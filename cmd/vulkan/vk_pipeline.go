@@ -72,6 +72,18 @@ type ComputePipelineKey struct {
 	ComputeModuleAddress uintptr
 }
 
+// ColorAttachmentCount preserves attachment locations, including unused slots
+// between bound targets, while omitting trailing unused targets.
+func ColorAttachmentCount(formats [8]vk.Format) uint32 {
+	for slot := len(formats) - 1; slot >= 0; slot-- {
+		if formats[slot] != vk.FormatUndefined {
+			return uint32(slot + 1)
+		}
+	}
+
+	return 0
+}
+
 func CreateGraphicsPipeline(handles *VulkanHandles, request GraphicsPipelineRequest, layout vk.PipelineLayout, cache vk.PipelineCache) (vk.Pipeline, error) {
 	// Setup stages.
 	subgroupSizeVs := &VkPipelineShaderStageRequiredSubgroupSizeCreateInfoEXT{
@@ -181,21 +193,22 @@ func CreateGraphicsPipeline(handles *VulkanHandles, request GraphicsPipelineRequ
 
 	// Setup blend attachments.
 	blendAttachments := gcn.CreateBlendAttachments(request.BlendAttachments, request.CbTargetMask, request.CbShaderMask, request.SpiShaderColFormat, request.CbColorControl)
+	colorAttachmentCount := ColorAttachmentCount(request.ColorFormats)
 
 	// Setup blending.
 	blend := vk.PipelineColorBlendStateCreateInfo{
 		SType:           vk.StructureTypePipelineColorBlendStateCreateInfo,
 		LogicOpEnable:   request.LogicOpEnable,
 		LogicOp:         request.LogicOp,
-		AttachmentCount: 8,
-		PAttachments:    blendAttachments,
+		AttachmentCount: colorAttachmentCount,
+		PAttachments:    blendAttachments[:colorAttachmentCount],
 	}
 
 	// Setup dynamic rendering info.
 	renderingInfo := &vk.PipelineRenderingCreateInfo{
 		SType:                   vk.StructureTypePipelineRenderingCreateInfo,
-		ColorAttachmentCount:    8,
-		PColorAttachmentFormats: request.ColorFormats[:],
+		ColorAttachmentCount:    colorAttachmentCount,
+		PColorAttachmentFormats: request.ColorFormats[:colorAttachmentCount],
 	}
 	if request.DepthFormat != vk.FormatUndefined {
 		renderingInfo.DepthAttachmentFormat = request.DepthFormat

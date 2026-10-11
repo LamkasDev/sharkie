@@ -79,16 +79,22 @@ func (g *VulkanImageGroup) syncImageFromLeading(handles *VulkanHandles, image *V
 		return
 	}
 
-	// Equal guest byte sizes do not make color and depth/stencil images
-	// compatible. Resolve incompatible aliases through the guest backing path.
-	if g.LeadingImage.CanCopyToImage(image) {
-		// Bring lead image in sync (could be made better).
-		if g.LeadingImage.ShouldUploadToVkImage(frame) {
-			if err := g.LeadingImage.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
+	// CPU writes may reuse this address for a different texture layout. Decode
+	// the backing with the requested descriptor, not the previous image's pitch
+	// or tiling, before considering a copy of cached GPU contents.
+	if g.LeadingImage.HasSync(ImageSyncCpuModified) {
+		image.MarkCpuModified(frame)
+		if image.ShouldUploadToVkImage(frame) {
+			if err := image.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
 				logger.Printf("failed to upload image: %v\n", err)
 			}
 		}
+		return
+	}
 
+	// Equal guest byte sizes do not make color and depth/stencil images
+	// compatible. Resolve incompatible aliases through the guest backing path.
+	if g.LeadingImage.CanCopyToImage(image) {
 		// Fast GPU copy.
 		err := g.LeadingImage.CopyToImage(handles, commandBuffer, image, frame)
 		if err != nil {

@@ -55,13 +55,18 @@ const (
 
 func (instr *Instruction) DecodeVOP2() {
 	dw := instr.Dwords[0]
-	instr.Details = &VectorDetails{
+	details := &VectorDetails{
 		Src0: dw & 0b1111_1111_1,
 		Src1: OpVgpr0 + ((dw >> 9) & 0b1111_1111),
 		Vdst: (dw >> 17) & 0b1111_1111,
 		Op:   (dw >> 25) & 0b111_1111,
 		Sdst: OpVccLo,
 	}
+	// Lane operations encode a scalar lane selector in the VSRC1 field.
+	if details.Op == Vop2OpReadlaneB32 || details.Op == Vop2OpWritelaneB32 {
+		details.Src1 -= OpVgpr0
+	}
+	instr.Details = details
 	if instr.DwordLen > 1 {
 		instr.HasLiteral = true
 		instr.Literal = instr.Dwords[1]

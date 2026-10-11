@@ -188,16 +188,6 @@ func (m *MemoryManager) Protect(address, size uintptr, prot uint32) {
 }
 
 func (m *MemoryManager) UpdateTraps(address, size uintptr, protState int) {
-	end := address + size
-	for addr := address >> posix.SystemPageShift; (addr << posix.SystemPageShift) < end; addr++ {
-		pageAddr := addr << posix.SystemPageShift
-		cSetProtState(pageAddr, protState)
-	}
-
-	// Update system page protection
-	alignedAddress := address & ^(uintptr(posix.SystemPageSize) - 1)
-	alignedSize := (size + posix.SystemPageSize - 1) & ^(posix.SystemPageSize - 1)
-
 	var sysProt int
 	switch protState {
 	case 0: // PROT_NONE
@@ -208,11 +198,37 @@ func (m *MemoryManager) UpdateTraps(address, size uintptr, protState int) {
 		sysProt = posix.PROT_READ | posix.PROT_WRITE // 3
 	}
 
-	mprotectSlice := unsafe.Slice((*byte)(unsafe.Pointer(alignedAddress)), alignedSize)
-	err := syscall.Mprotect(mprotectSlice, sysProt)
-	if err != nil {
-		fmt.Printf("failed mprotect on %X (size %X): %v\n", alignedAddress, alignedSize, err)
+	// Initial uploads can mark an image synced before Track registers it. Only
+	// arm pages the fault handler can service, and keep registration stable until
+	// their protection changes finish. Include both ends of unaligned ranges.
+	m.Lock.Lock()
+	defer m.Lock.Unlock()
+	var runStart, runSize uintptr
+	flush := func() {
+		if runSize == 0 {
+			return
+		}
+		data := unsafe.Slice((*byte)(unsafe.Pointer(runStart)), runSize)
+		if err := syscall.Mprotect(data, sysProt); err != nil {
+			fmt.Printf("failed mprotect on %X (size %X): %v\n", runStart, runSize, err)
+		}
+		runSize = 0
 	}
+	end := address + size
+	for addr := address >> posix.SystemPageShift; size != 0 && (addr<<posix.SystemPageShift) < end; addr++ {
+		page, ok := m.Pages[addr]
+		if !ok || len(page.Resources) == 0 {
+			flush()
+			continue
+		}
+		pageAddr := addr << posix.SystemPageShift
+		cSetProtState(pageAddr, protState)
+		if runSize == 0 {
+			runStart = pageAddr
+		}
+		runSize += posix.SystemPageSize
+	}
+	flush()
 }
 
 func (m *MemoryManager) Track(address, size uintptr, resource interface{}) {
@@ -221,7 +237,9 @@ func (m *MemoryManager) Track(address, size uintptr, resource interface{}) {
 	for addr := address >> posix.SystemPageShift; (addr << posix.SystemPageShift) < end; addr++ {
 		pageAddr := addr << posix.SystemPageShift
 		page := m.getPage(pageAddr)
-		page.Resources = append(page.Resources, resource)
+		if !slices.Contains(page.Resources, resource) {
+			page.Resources = append(page.Resources, resource)
+		}
 		cTrackPage(pageAddr, 0) // 0 = PROT_NONE, traps reads and writes
 	}
 	m.Lock.Unlock()

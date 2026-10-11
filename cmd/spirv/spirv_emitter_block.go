@@ -16,7 +16,7 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 	b.EmitLabel(ctx.GetLabelId(block.Id))
 
 	// Declare variables in entry block.
-	if block.DwordOffset == 0 {
+	if block.Id == 0 {
 		typeUint := ctx.GetId(BlockContextIdTypeUint)
 		idC0 := ctx.GetConstId(ConstIdUint0)
 

@@ -82,3 +82,19 @@ func canSampleDepthAlias(image *vulkan.VulkanImage, descriptor spirvStructs.Imag
 		descriptor.BaseLevel == 0 && descriptor.BaseArray == 0 && descriptor.LastArray == 0 &&
 		descriptor.InferredType() == image.FirstDescriptor.InferredType()
 }
+
+// FORCE_DEGAMMA overrides the texture's number format for sampling. Use an
+// sRGB image so Vulkan decodes RGB before filtering and component selection,
+// while leaving alpha linear. Fetches, stores and render targets keep their
+// original descriptors.
+func sampledImageDescriptor(descriptor spirvStructs.ImageDescriptor, sampler *spirvStructs.SamplerDescriptor) spirvStructs.ImageDescriptor {
+	if sampler == nil || !sampler.ForceDegamma {
+		return descriptor
+	}
+	switch descriptor.DataFormat {
+	case gcn.GcnDataFormat8_8_8_8, gcn.GcnDataFormatBC1, gcn.GcnDataFormatBC2, gcn.GcnDataFormatBC3, gcn.GcnDataFormatBC7:
+		descriptor.NumFormat = gcn.GcnNumFormatSrgb
+	}
+
+	return descriptor
+}

@@ -88,13 +88,15 @@ func EmitSOP1(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	case gcnSpec.Sop1OpAndSaveexecB64:
 		typeUint := ctx.GetId(BlockContextIdTypeUint)
 
-		// Dst = EXEC
+		// Read both inputs before saving EXEC (for s_and_saveexec_b64 vcc, vcc cases).
+		src0Lo, src0Hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
 		execLo, execHi := ctx.GetOperand64Value(b, gcnSpec.OpExecLo, 0)
+
+		// Dst = EXEC
 		ctx.StoreRegisterPointer(b, details.Dst, execLo)
 		ctx.StoreRegisterPointer(b, details.Dst+1, execHi)
 
 		// EXEC = Src0 & EXEC
-		src0Lo, src0Hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
 		newExecLo := b.EmitBitwiseAnd(typeUint, src0Lo, execLo)
 		newExecHi := b.EmitBitwiseAnd(typeUint, src0Hi, execHi)
 		ctx.StoreRegisterPointer(b, gcnSpec.OpExecLo, newExecLo)

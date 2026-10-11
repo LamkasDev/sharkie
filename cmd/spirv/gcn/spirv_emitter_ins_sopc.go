@@ -51,8 +51,15 @@ func EmitSOPC(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val0 := ctx.GetOperandIntValue(b, details.Src0, instr.Literal)
 		val1 := ctx.GetOperandIntValue(b, details.Src1, instr.Literal)
 
-		isLessEqual := b.EmitSLessThanEqual(ctx.GetId(BlockContextIdTypeBool), val0, val1)
-		resScc := b.EmitSelect(ctx.GetId(BlockContextIdTypeUint), isLessEqual, ctx.GetConstId(ConstIdUint1), ctx.GetConstId(ConstIdUint0))
+		isEqual := b.EmitSLessThanEqual(ctx.GetId(BlockContextIdTypeBool), val0, val1)
+		resScc := b.EmitSelect(ctx.GetId(BlockContextIdTypeUint), isEqual, ctx.GetConstId(ConstIdUint1), ctx.GetConstId(ConstIdUint0))
+		ctx.StoreRegisterPointer(b, gcnSpec.OpScc, resScc)
+	case gcnSpec.SopcOpCmpLgI32:
+		val0 := ctx.GetOperandIntValue(b, details.Src0, instr.Literal)
+		val1 := ctx.GetOperandIntValue(b, details.Src1, instr.Literal)
+
+		isEqual := b.EmitINotEqual(ctx.GetId(BlockContextIdTypeBool), val0, val1)
+		resScc := b.EmitSelect(ctx.GetId(BlockContextIdTypeUint), isEqual, ctx.GetConstId(ConstIdUint1), ctx.GetConstId(ConstIdUint0))
 		ctx.StoreRegisterPointer(b, gcnSpec.OpScc, resScc)
 	default:
 		panic(fmt.Sprintf("unknown sopc op %s", gcnSpec.Mnemotics[gcnSpec.EncSOPC][details.Op]))

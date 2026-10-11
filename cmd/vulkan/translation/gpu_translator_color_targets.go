@@ -67,9 +67,9 @@ func (t *GpuTranslator) bindSecondaryColorTargets(frame uint64, bind *gpu.Liverp
 	return width, height, nil
 }
 
-func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPipeline, views [8]vk.ImageView) []vk.RenderingAttachmentInfo {
-	attachments := make([]vk.RenderingAttachmentInfo, len(t.activeColorSurfaces))
-	for slot, surface := range t.activeColorSurfaces {
+func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPipeline, views [8]vk.ImageView, count uint32) []vk.RenderingAttachmentInfo {
+	attachments := make([]vk.RenderingAttachmentInfo, count)
+	for slot, surface := range t.activeColorSurfaces[:count] {
 		attachments[slot].SType = vk.StructureTypeRenderingAttachmentInfo
 		if surface == nil {
 			continue

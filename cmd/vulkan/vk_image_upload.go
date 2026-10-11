@@ -75,7 +75,7 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 		// Prepare detile pipeline.
 		isMicro := !isMacroTiledMode(image.FirstDescriptor.TilingIndex)
 		isDisplayMicro := usesDisplayMicroTiling(image.FirstDescriptor.TilingIndex)
-		pipeline, err := GetDetilePipeline(handles, int(tiledDimensions.Bpp), isMicro, isDisplayMicro)
+		pipeline, err := GetDetilePipeline(handles, int(tiledDimensions.Bpp), isMicro, isDisplayMicro, usesThickMicroTiling(image.FirstDescriptor.TilingIndex))
 		if err != nil {
 			return err
 		}
@@ -139,6 +139,7 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 			C0:        c0,
 			C1:        c1,
 			IsRetile:  0,
+			Sizes:     [16]uint32{uint32(image.Layouts[mipLevel].Depth), tiledDimensions.Bpp},
 		}
 		vk.CmdPushConstants(
 			commandBuffer.CommandBuffer, pipeline.PipelineLayout,
@@ -148,8 +149,11 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 		)
 
 		// Dispatch detile shader.
-		texels := width * paddedHeight
+		texels := width * paddedHeight * uint32(image.Layouts[mipLevel].Depth)
 		groups := (texels + 63) / 64
+		if usesThickMicroTiling(image.FirstDescriptor.TilingIndex) {
+			groups = (texels*tiledDimensions.Bpp/4 + 63) / 64
+		}
 		vk.CmdDispatch(commandBuffer.CommandBuffer, groups, 1, 1)
 
 		// Wait for compute shader to finish writing to the staging buffer.
@@ -176,14 +180,14 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 	vk.CmdCopyBufferToImage(commandBuffer.CommandBuffer, srcBuffer, image.Image, vk.ImageLayoutGeneral, 1, []vk.BufferImageCopy{{
 		BufferOffset:      srcOffset,
 		BufferRowLength:   pitch,
-		BufferImageHeight: 0,
+		BufferImageHeight: image.bufferCopyHeight(height),
 		ImageSubresource: vk.ImageSubresourceLayers{
 			AspectMask: GetFormatAspectFlags(image.ImageFormat),
 			MipLevel:   uint32(image.FirstDescriptor.BaseLevel),
 			LayerCount: 1,
 		},
 		ImageOffset: vk.Offset3D{},
-		ImageExtent: vk.Extent3D{Width: extentWidth, Height: extentHeight, Depth: 1},
+		ImageExtent: vk.Extent3D{Width: extentWidth, Height: extentHeight, Depth: mipDepth(image.FirstDescriptor, uint32(image.FirstDescriptor.BaseLevel))},
 	}})
 	image.BarrierGeneralShaderAccess(commandBuffer)
 

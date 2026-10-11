@@ -30,8 +30,9 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	var depthSurface *vulkan.VulkanSurface
 	depthTestEnable := bind.DbDepthControl.ZEnable()
 	depthWriteEnable := bind.DbDepthControl.ZWriteEnable()
+	stencilTestEnable := bind.DbDepthControl.StencilEnable()
 	depthFormat, _ := vkGcn.TranslateGcnFormat(uint8(bind.DbZInfo.Format()), gcn2.GcnNumFormatConvertToDepthPls, 0)
-	if dbAddress != 0 && depthFormat != vk.FormatUndefined && (depthTestEnable || depthWriteEnable) {
+	if dbAddress != 0 && depthFormat != vk.FormatUndefined && (depthTestEnable || depthWriteEnable || stencilTestEnable) {
 		dbWidth = uint32(bind.DbWidth)
 		if dbWidth == 0 {
 			dbWidth = (bind.DbDepthSize.PitchTileMax() + 1) * 8
@@ -222,8 +223,8 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		LayerCount: 1,
 	}
 
-	renderingInfo.ColorAttachmentCount = uint32(len(t.activeColorSurfaces))
-	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews)
+	renderingInfo.ColorAttachmentCount = vulkan.ColorAttachmentCount(fb.ColorFormats)
+	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews, renderingInfo.ColorAttachmentCount)
 
 	var depthAttachments []vk.RenderingAttachmentInfo
 	if depthSurface != nil {

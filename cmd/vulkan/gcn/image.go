@@ -417,16 +417,5 @@ func TranslateComponentMapping(dataFormat, numFormat, dstSelX, dstSelY, dstSelZ,
 		}
 	}
 
-	// Intentional swap because we're creating AMD GCN's 2_10_10_10 through Vulkan's 10_10_10_2.
-	switch dataFormat {
-	case gcn.GcnDataFormat2_10_10_10:
-		components = vk.ComponentMapping{
-			R: components.A,
-			G: components.B,
-			B: components.G,
-			A: components.R,
-		}
-	}
-
 	return components
 }

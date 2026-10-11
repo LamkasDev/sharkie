@@ -32,24 +32,21 @@ func InitStubAddr()
 // stubGo is a trampoline to call the target Go function from stubAsm.
 func stubGo() {
 	GuestLeave()
-	defer GuestEnter()
 	CheckAndRunGC()
 
 	// Extract arguments and function pointer from RegSaveArea.
 	threadContext := GetCurrentThreadContext()
 	ctx := (*RegContext)(unsafe.Pointer(threadContext.GlobalStubContext))
 	fnPtr := ctx.R11
-
 	if threadContext.LastGoSP != threadContext.GoSP {
 		logger.Printf("Stack changed from 0x%X to 0x%X.\n", threadContext.LastGoSP, threadContext.GoSP)
 	}
-
-	// Look up stub info using the function pointer.
 	stubInfo := StubsMap[fnPtr]
 
 	// Call the function.
 	// fmt.Printf("%s:%s\n", stubInfo.LibraryName, stubInfo.SymbolName)
 	ctx.AX = stubInfo.Dispatcher(ctx)
-
 	threadContext.LastGoSP = threadContext.GoSP
+
+	GuestEnter()
 }

@@ -13,6 +13,7 @@ type VulkanCommandBuffer struct {
 	Dependencies  []*gpu.LiverpoolWaitRegMemory
 	OnComplete    []func()
 	Submitted     bool
+	HostOnly      bool
 }
 
 func CreateCommandBuffer(handles *VulkanHandles) (*VulkanCommandBuffer, error) {
@@ -57,6 +58,9 @@ func (commandBuffer *VulkanCommandBuffer) End(handles *VulkanHandles) {
 }
 
 func (commandBuffer *VulkanCommandBuffer) Destroy(handles *VulkanHandles) {
+	if commandBuffer.CommandBuffer == nil {
+		return
+	}
 	pool := commandBuffer.Pool
 	if pool == vk.NullCommandPool {
 		pool = handles.UploadPool
@@ -106,6 +110,9 @@ func RunWithCommandBuffer(queue *VulkanQueue, handles *VulkanHandles, fn func(bu
 // SubmitAndWait publishes guest-visible completion events only after the GPU
 // has finished using this command buffer's resources.
 func (commandBuffer *VulkanCommandBuffer) SubmitAndWait(queue *VulkanQueue, handles *VulkanHandles, frame uint64) error {
+	if commandBuffer.HostOnly {
+		return commandBuffer.finishAfterWait(func() error { return nil })
+	}
 	fence, err := handles.FencePool.Get(handles, frame)
 	if err != nil {
 		return err

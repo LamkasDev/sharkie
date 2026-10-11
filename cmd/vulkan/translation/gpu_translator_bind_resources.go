@@ -2,7 +2,6 @@ package translation
 
 import (
 	"fmt"
-	"maps"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -30,7 +29,9 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	t.userDataBuffersMutex.Unlock()
 
 	// Gather shaders.
-	var shaders []*spirv.SpirvShader
+	scratch := &t.resourceBinding
+	scratch.init()
+	defer scratch.reset()
 	if bind.VertexShader != nil {
 		// Parse fetch shader layout.
 		var fetchInstructions []*gcnSpec.Instruction
@@ -43,47 +44,48 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 		}
 		bind.VertexContext.FetchShaderAddress = fetchShaderAddress
 		bind.VertexContext.FetchShaderInstructions = fetchInstructions
-		bind.VertexContext.MubufFormats = t.GetMubufFormats(bind.VertexShader, userData[:])
+		bind.VertexContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, bind.VertexShader, userData[:]))
 
 		vsSpirv, vsKey := t.GetShaderWithContext(bind.VertexShader, bind.VertexContext)
 		t.activeVertexShader = vsSpirv
 		t.activeVertexShaderKey = vsKey
-		shaders = append(shaders, vsSpirv)
+		scratch.addLayout(vsSpirv.StaticLayout)
 	} else {
 		t.activeVertexShader = nil
 		t.activeVertexShaderKey = spirvCommon.SpirvShaderKey{}
 	}
 	if bind.FragmentShader != nil {
-		bind.FragmentContext.MubufFormats = t.GetMubufFormats(bind.FragmentShader, userData[:])
+		bind.FragmentContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, bind.FragmentShader, userData[:]))
 		psSpirv, psKey := t.GetShaderWithContext(bind.FragmentShader, bind.FragmentContext)
 		t.activeFragmentShader = psSpirv
 		t.activeFragmentShaderKey = psKey
-		shaders = append(shaders, psSpirv)
+		scratch.addLayout(psSpirv.StaticLayout)
 	} else {
 		t.activeFragmentShader = nil
 		t.activeFragmentShaderKey = spirvCommon.SpirvShaderKey{}
 	}
 	if bind.GeometryShader != nil {
+		scratch.resolve(t, bind.GeometryShader, userData[:])
 		gsSpirv, gsKey := t.GetShaderWithContext(bind.GeometryShader, spirvCommon.SpirvShaderContext(nil))
 		t.activeGeometryShader = gsSpirv
 		t.activeGeometryShaderKey = gsKey
-		shaders = append(shaders, gsSpirv)
+		scratch.addLayout(gsSpirv.StaticLayout)
 	} else {
 		t.activeGeometryShader = nil
 		t.activeGeometryShaderKey = spirvCommon.SpirvShaderKey{}
 	}
 	if bind.ComputeShader != nil {
-		bind.ComputeContext.MubufFormats = t.GetMubufFormats(bind.ComputeShader, userData[:])
+		bind.ComputeContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, bind.ComputeShader, userData[:]))
 		csSpirv, csKey := t.GetShaderWithContext(bind.ComputeShader, bind.ComputeContext)
 		t.activeComputeShader = csSpirv
 		t.activeComputeShaderKey = csKey
-		shaders = append(shaders, csSpirv)
+		scratch.addLayout(csSpirv.StaticLayout)
 	}
 
 	// Bind resources.
 	globalSetToBind := t.globalDescriptorPool.DefaultSet(frame)
 	imageSetToBind := t.imageDescriptorPool.DefaultSet(frame)
-	storeTargets, storeBufferTargets, activeGlobalSet, activeImageSet, err := t.GetBindDescriptorSet(shaders, userData)
+	storeTargets, storeBufferTargets, activeGlobalSet, activeImageSet, err := t.bindResolvedResources(scratch)
 	if err != nil {
 		panic(err)
 	}
@@ -112,18 +114,19 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 
 // GetBindDescriptorSet resolves compute operands, prepares VkImages and returns a descriptor set to bind.
 func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userData spirvStructs.UserData) ([]*vulkan.VulkanImage, []*vulkan.VulkanImage, vk.DescriptorSet, vk.DescriptorSet, error) {
-	// Resolve resources accessed by the shaders.
-	var imageAccesses []ResolvedImageAccess
-	var bufferAccesses []ResolvedBufferAccess
-	var memoryAccesses []ResolvedMemoryAccess
-	var allLayouts = make(map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding)
+	scratch := &t.resourceBinding
+	scratch.init()
+	defer scratch.reset()
 	for _, shader := range shaders {
-		shaderImageAccesses, shaderBufferAccesses, shaderMemoryAccesses := t.ResolveResources(shader.GcnShader, userData[:])
-		imageAccesses = append(imageAccesses, shaderImageAccesses...)
-		bufferAccesses = append(bufferAccesses, shaderBufferAccesses...)
-		memoryAccesses = append(memoryAccesses, shaderMemoryAccesses...)
-		maps.Copy(allLayouts, shader.StaticLayout)
+		scratch.resolve(t, shader.GcnShader, userData[:])
+		scratch.addLayout(shader.StaticLayout)
 	}
+	return t.bindResolvedResources(scratch)
+}
+
+func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) ([]*vulkan.VulkanImage, []*vulkan.VulkanImage, vk.DescriptorSet, vk.DescriptorSet, error) {
+	imageAccesses, bufferAccesses, memoryAccesses := scratch.images, scratch.buffers, scratch.memory
+	allLayouts := scratch.layouts
 	if len(imageAccesses) == 0 && len(bufferAccesses) == 0 && len(memoryAccesses) == 0 {
 		return nil, nil, vk.NullDescriptorSet, vk.NullDescriptorSet, nil
 	}
@@ -139,18 +142,8 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 	}
 
 	// Resolve addresses.
-	bufferAccessByInstr := make(map[*gcnSpec.Instruction]ResolvedBufferAccess, len(bufferAccesses))
-	for _, access := range bufferAccesses {
-		bufferAccessByInstr[access.Instruction] = access
-	}
-	accessByInstr := make(map[*gcnSpec.Instruction]ResolvedImageAccess, len(imageAccesses))
-	for _, access := range imageAccesses {
-		accessByInstr[access.Instruction] = access
-	}
-	memoryAccessByInstr := make(map[*gcnSpec.Instruction]ResolvedMemoryAccess, len(memoryAccesses))
-	for _, access := range memoryAccesses {
-		memoryAccessByInstr[access.Instruction] = access
-	}
+	scratch.indexAccesses()
+	bufferAccessByInstr, accessByInstr, memoryAccessByInstr := scratch.buffersByInstr, scratch.imagesByInstr, scratch.memoryByInstr
 
 	// Update address translation buffer.
 	ringBuffer := t.addressTranslationRing.Get(t.currentGuestFrame)
@@ -182,19 +175,24 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 			boundText += fmt.Sprintf(" %s %d (0x%X->0x%X)", binding.Kind, binding.BindingIndex, baseAddress, slice[binding.BindingIndex])
 		}
 	}
-	vk.UpdateDescriptorSets(t.handles.Device, 1, []vk.WriteDescriptorSet{{
+	scratch.prepareWrites()
+	descriptorWrites := scratch.writes
+	scratch.bufferInfos[0] = vk.DescriptorBufferInfo{
+		Buffer: ringBuffer.Buffer,
+		Offset: vk.DeviceSize(t.addressTranslationOffset),
+		Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockSize),
+	}
+	descriptorWrites = append(descriptorWrites, vk.WriteDescriptorSet{
 		SType:           vk.StructureTypeWriteDescriptorSet,
 		DstSet:          activeGlobalSet,
 		DstBinding:      spirvStructs.GlobalBindingAddressTranslation,
 		DstArrayElement: 0,
 		DescriptorCount: 1,
 		DescriptorType:  vk.DescriptorTypeStorageBuffer,
-		PBufferInfo: []vk.DescriptorBufferInfo{{
-			Buffer: ringBuffer.Buffer,
-			Offset: vk.DeviceSize(t.addressTranslationOffset),
-			Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockSize),
-		}},
-	}}, 0, nil)
+		PBufferInfo:     scratch.bufferInfos[:],
+	})
+	// Save the used length on every exit so reset drops all backing references.
+	defer func() { scratch.writes = descriptorWrites }()
 	t.addressTranslationOffset += spirvStructs.AddressTranslationBlockSize
 	if len(allLayouts) > 0 && logger.LogRenderer {
 		boundText += ".\n"
@@ -205,6 +203,7 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 	if logger.LogRenderer {
 		boundText = fmt.Sprintf("[Frame %d] Bound image slot", t.currentGuestFrame)
 	}
+	imageInfoOffset := 0
 	for instr, binding := range allLayouts {
 		if binding.Type != spirvCommon.SpirvShaderResourceTypeImage {
 			continue
@@ -215,7 +214,11 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 		}
 
 		// Get image view and sampler.
-		view, err, _ := t.GetImageView(access.Descriptor, 0, access.Kind != spirvCommon.ImageAccessStore)
+		descriptor := access.Descriptor
+		if access.Kind == spirvCommon.ImageAccessSample {
+			descriptor = sampledImageDescriptor(descriptor, access.Sampler)
+		}
+		view, err, _ := t.GetImageView(descriptor, 0, access.Kind != spirvCommon.ImageAccessStore)
 		if err != nil {
 			return nil, nil, vk.NullDescriptorSet, vk.NullDescriptorSet, err
 		}
@@ -232,13 +235,15 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 		}
 
 		// Transition image layout, update descriptor set.
+		infos := scratch.imageInfos[imageInfoOffset : imageInfoOffset+2]
+		imageInfoOffset += 2
 		switch binding.Kind {
 		case spirvCommon.ImageAccessLoad, spirvCommon.ImageAccessSample:
 			view.Image.BarrierSampledRead(t.commandBuffer)
-			t.updateImageDescriptorBinding(activeImageSet, binding.BindingIndex, view, nil, sampler)
+			descriptorWrites = appendImageDescriptorBindingsWithInfo(descriptorWrites, activeImageSet, binding.BindingIndex, view, nil, sampler, infos)
 		case spirvCommon.ImageAccessStore:
 			view.Image.BarrierComputeStorageWrite(t.commandBuffer)
-			t.updateImageDescriptorBinding(activeImageSet, binding.BindingIndex, nil, view, sampler)
+			descriptorWrites = appendImageDescriptorBindingsWithInfo(descriptorWrites, activeImageSet, binding.BindingIndex, nil, view, sampler, infos)
 		}
 		if logger.LogRenderer {
 			boundText += fmt.Sprintf(" %s %d (0x%X/%dx%d fmt=%d numFmt=%d sel=%d,%d,%d,%d)",
@@ -253,6 +258,7 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 			}
 		}
 	}
+	vk.UpdateDescriptorSets(t.handles.Device, uint32(len(descriptorWrites)), descriptorWrites, 0, nil)
 	if len(allLayouts) > 0 && logger.LogRenderer {
 		boundText += ".\n"
 		logger.Print(boundText)
@@ -308,7 +314,11 @@ func (t *GpuTranslator) GetBindDescriptorSet(shaders []*spirv.SpirvShader, userD
 	return storeTargets, storeBufferTargets, activeGlobalSet, activeImageSet, nil
 }
 
-func (t *GpuTranslator) updateImageDescriptorBinding(set vk.DescriptorSet, index uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler) {
+func appendImageDescriptorBindings(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, index uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler) []vk.WriteDescriptorSet {
+	return appendImageDescriptorBindingsWithInfo(writes, set, index, sampledView, storageView, sampler, make([]vk.DescriptorImageInfo, 2))
+}
+
+func appendImageDescriptorBindingsWithInfo(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, index uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler, infos []vk.DescriptorImageInfo) []vk.WriteDescriptorSet {
 	if sampledView != nil && sampledView.ImageView != vk.NullImageView {
 		dstBinding := uint32(spirvStructs.ImageBindingSampledImages2D)
 		if sampledView.Image != nil {
@@ -322,20 +332,20 @@ func (t *GpuTranslator) updateImageDescriptorBinding(set vk.DescriptorSet, index
 				dstBinding = spirvStructs.ImageBindingSampledImages2DArray
 			}
 		}
-
-		vk.UpdateDescriptorSets(t.handles.Device, 1, []vk.WriteDescriptorSet{{
+		infos[0] = vk.DescriptorImageInfo{
+			Sampler:     sampler,
+			ImageView:   sampledView.ImageView,
+			ImageLayout: vk.ImageLayoutGeneral,
+		}
+		writes = append(writes, vk.WriteDescriptorSet{
 			SType:           vk.StructureTypeWriteDescriptorSet,
 			DstSet:          set,
 			DstBinding:      dstBinding,
 			DstArrayElement: index,
 			DescriptorCount: 1,
 			DescriptorType:  vk.DescriptorTypeCombinedImageSampler,
-			PImageInfo: []vk.DescriptorImageInfo{{
-				Sampler:     sampler,
-				ImageView:   sampledView.ImageView,
-				ImageLayout: vk.ImageLayoutGeneral,
-			}},
-		}}, 0, nil)
+			PImageInfo:      infos[:1],
+		})
 	}
 	if storageView != nil && storageView.StorageImageView != vk.NullImageView {
 		dstBinding := uint32(spirvStructs.ImageBindingStorageImages2D)
@@ -349,18 +359,20 @@ func (t *GpuTranslator) updateImageDescriptorBinding(set vk.DescriptorSet, index
 				dstBinding = spirvStructs.ImageBindingStorageImages2DArray
 			}
 		}
-
-		vk.UpdateDescriptorSets(t.handles.Device, 1, []vk.WriteDescriptorSet{{
+		infos[1] = vk.DescriptorImageInfo{
+			ImageView:   storageView.StorageImageView,
+			ImageLayout: vk.ImageLayoutGeneral,
+		}
+		writes = append(writes, vk.WriteDescriptorSet{
 			SType:           vk.StructureTypeWriteDescriptorSet,
 			DstSet:          set,
 			DstBinding:      dstBinding,
 			DstArrayElement: index,
 			DescriptorCount: 1,
 			DescriptorType:  vk.DescriptorTypeStorageImage,
-			PImageInfo: []vk.DescriptorImageInfo{{
-				ImageView:   storageView.StorageImageView,
-				ImageLayout: vk.ImageLayoutGeneral,
-			}},
-		}}, 0, nil)
+			PImageInfo:      infos[1:2],
+		})
 	}
+
+	return writes
 }

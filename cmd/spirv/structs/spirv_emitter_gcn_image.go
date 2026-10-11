@@ -52,7 +52,8 @@ func (z *ImageDescriptor) InferredType() uint8 {
 }
 
 func (z *ImageDescriptor) Hash() uint64 {
-	data, _ := z.MarshalHash()
+	var scratch [512]byte
+	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
 }
 
@@ -66,6 +67,5 @@ func (z *ImageDescriptor) ViewHash() uint64 {
 	clone.PerfModulation = 0
 	clone.Type = z.InferredType()
 
-	data, _ := clone.MarshalHash()
-	return xxhash.Sum64(data)
+	return clone.Hash()
 }
