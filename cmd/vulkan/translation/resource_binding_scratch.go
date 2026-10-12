@@ -14,10 +14,11 @@ type resourceBindingScratch struct {
 	buffers []ResolvedBufferAccess
 	memory  []ResolvedMemoryAccess
 
-	layouts        map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding
-	imagesByInstr  map[*gcnSpec.Instruction]ResolvedImageAccess
-	buffersByInstr map[*gcnSpec.Instruction]ResolvedBufferAccess
-	memoryByInstr  map[*gcnSpec.Instruction]ResolvedMemoryAccess
+	layouts             map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding
+	imagesByInstr       map[*gcnSpec.Instruction]ResolvedImageAccess
+	buffersByInstr      map[*gcnSpec.Instruction]ResolvedBufferAccess
+	memoryByInstr       map[*gcnSpec.Instruction]ResolvedMemoryAccess
+	addressTranslations []deviceAddressTranslation
 
 	writes      []vk.WriteDescriptorSet
 	imageInfos  []vk.DescriptorImageInfo
@@ -48,6 +49,7 @@ func (s *resourceBindingScratch) reset() {
 	s.memory = s.memory[:0]
 	s.writes = s.writes[:0]
 	s.imageInfos = s.imageInfos[:0]
+	s.addressTranslations = s.addressTranslations[:0]
 	clear(s.layouts)
 	clear(s.imagesByInstr)
 	clear(s.buffersByInstr)
@@ -73,6 +75,17 @@ func (s *resourceBindingScratch) indexAccesses() {
 	}
 	for _, access := range s.memory {
 		s.memoryByInstr[access.Instruction] = access
+	}
+}
+
+func (s *resourceBindingScratch) bindingAddress(instr *gcnSpec.Instruction, binding spirvCommon.ShaderResourceBinding) uintptr {
+	switch binding.Type {
+	case spirvCommon.SpirvShaderResourceTypeBuffer:
+		return s.buffersByInstr[instr].Descriptor.BaseAddress
+	case spirvCommon.SpirvShaderResourceTypeMemory:
+		return s.memoryByInstr[instr].BaseAddress
+	default:
+		return 0
 	}
 }
 

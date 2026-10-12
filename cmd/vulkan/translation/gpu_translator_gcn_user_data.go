@@ -38,7 +38,7 @@ func (t *GpuTranslator) UpdateUserDataBuffers(stream *gpu.LiverpoolCommandStream
 	// Create buffers for new active hashes.
 	for _, hash := range activeHashes {
 		// Get contents from global state.
-		contents, ok := gpu.GlobalUserDataSnapshots[hash]
+		contents, ok := gpu.GetUserDataSnapshot(hash)
 		if !ok {
 			continue
 		}

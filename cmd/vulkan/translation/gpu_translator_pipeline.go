@@ -227,14 +227,10 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews, renderingInfo.ColorAttachmentCount)
 
 	var depthAttachments []vk.RenderingAttachmentInfo
+	var stencilAttachments []vk.RenderingAttachmentInfo
 	if depthSurface != nil {
 		depthSurface.ImageView.Image.BarrierDepthStencilAttachment(t.commandBuffer)
-		clearDepthNeeded := depthSurface.FrameUsed < frame
-		loadOp := vk.AttachmentLoadOpLoad
-		if clearDepthNeeded {
-			loadOp = vk.AttachmentLoadOpClear
-			depthSurface.FrameUsed = frame
-		}
+		depthLoad, stencilLoad := depthStencilLoadOps(depthSurface, frame, bind.DbDepthControl, bind.DbRenderControl)
 
 		clearDepth := vk.ClearValue{}
 		clearDepthVal := math.Float32frombits(bind.DbDepthClearValue)
@@ -247,13 +243,16 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 			SType:       vk.StructureTypeRenderingAttachmentInfo,
 			ImageView:   fb.DepthView,
 			ImageLayout: vk.ImageLayoutDepthStencilAttachmentOptimal,
-			LoadOp:      loadOp,
+			LoadOp:      depthLoad,
 			StoreOp:     vk.AttachmentStoreOpStore,
 			ClearValue:  clearDepth,
 		})
+		stencilAttachment := depthAttachments[0]
+		stencilAttachment.LoadOp = stencilLoad
+		stencilAttachments = append(stencilAttachments, stencilAttachment)
 
 		renderingInfo.PDepthAttachment = depthAttachments
-		renderingInfo.PStencilAttachment = depthAttachments
+		renderingInfo.PStencilAttachment = stencilAttachments
 	}
 
 	// Start rendering and bind pipeline.

@@ -84,18 +84,6 @@ func (r *LiverpoolRegisters) SetDefaults() {
 	r.Context[0x0317] = 0x00000010 // VGT_OUT_DEALLOC_CNTL
 }
 
-var GlobalUserDataSnapshots = map[uint32]spirvStructs.UserData{}
-var userDataDedup = map[spirvStructs.UserData]uint32{}
-var nextUserDataID uint32 = 1
-
-// Snapshots are consumed synchronously while translating one ring workload.
-// Vulkan receives its own copy, so later workloads need no previous snapshots.
-func resetUserDataSnapshots() {
-	clear(GlobalUserDataSnapshots)
-	clear(userDataDedup)
-	nextUserDataID = 1
-}
-
 func (l *Liverpool) SnapshotUserData() uint32 {
 	var userData spirvStructs.UserData
 	copy(userData[spirvStructs.UserDataOffsetVertex:], l.Registers.Shader[GREG_MM_SPI_SHADER_USER_DATA_VS_0:GREG_MM_SPI_SHADER_USER_DATA_VS_15+1])
@@ -104,15 +92,7 @@ func (l *Liverpool) SnapshotUserData() uint32 {
 	copy(userData[spirvStructs.UserDataOffsetGeometry:], l.Registers.Shader[GREG_MM_SPI_SHADER_USER_DATA_GS_0:GREG_MM_SPI_SHADER_USER_DATA_GS_15+1])
 	copy(userData[spirvStructs.UserDataOffsetFragment:], l.Registers.Shader[GREG_MM_SPI_SHADER_USER_DATA_PS_0:GREG_MM_SPI_SHADER_USER_DATA_PS_15+1])
 	copy(userData[spirvStructs.UserDataOffsetCompute:], l.Registers.Shader[GREG_MM_COMPUTE_USER_DATA_0:GREG_MM_COMPUTE_USER_DATA_15+1])
-	if id, ok := userDataDedup[userData]; ok {
-		return id
-	}
-
-	id := nextUserDataID
-	nextUserDataID++
-	userDataDedup[userData] = id
-	GlobalUserDataSnapshots[id] = userData
-	return id
+	return globalUserDataSnapshots.snapshot(userData)
 }
 
 // LiverpoolDrawState tracks per-draw state decoded from non-register packets.

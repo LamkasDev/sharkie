@@ -122,6 +122,7 @@ type GpuTranslator struct {
 	activeCbNumFormat               uint32
 	activeCbCompSwap                uint32
 	activeDynamicState              *gpu.LiverpoolSetDynamicState
+	recordedDynamicState            dynamicStateCache
 
 	activeVertexShaderKey   common.SpirvShaderKey
 	activeFragmentShaderKey common.SpirvShaderKey
@@ -500,6 +501,8 @@ func (t *GpuTranslator) ResetFrameState(frame uint64) {
 		t.surfacesMutex.Lock()
 		for _, surface := range t.surfaces {
 			surface.FrameUsed = 0
+			surface.DepthFrameUsed = 0
+			surface.StencilFrameUsed = 0
 		}
 		t.surfacesMutex.Unlock()
 		t.lastProcessedFrame = frame
@@ -574,6 +577,7 @@ func (t *GpuTranslator) BeforeTranslate() {
 }
 
 func (t *GpuTranslator) StartCommandBuffer() {
+	t.recordedDynamicState = dynamicStateCache{}
 	t.commandBuffer = &vulkan.VulkanCommandBuffer{Pool: t.pool, HostOnly: true}
 }
 

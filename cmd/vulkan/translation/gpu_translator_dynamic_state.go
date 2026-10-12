@@ -16,12 +16,13 @@ func (t *GpuTranslator) SetDynamicState(dynamicState *gpu.LiverpoolSetDynamicSta
 	t.setScissor(dynamicState)
 
 	// Setup blend constants.
-	vk.CmdSetBlendConstants(t.commandBuffer.CommandBuffer, &[4]float32{
-		math.Float32frombits(dynamicState.BlendRed),
-		math.Float32frombits(dynamicState.BlendGreen),
-		math.Float32frombits(dynamicState.BlendBlue),
-		math.Float32frombits(dynamicState.BlendAlpha),
-	})
+	blend := [4]uint32{dynamicState.BlendRed, dynamicState.BlendGreen, dynamicState.BlendBlue, dynamicState.BlendAlpha}
+	if t.recordedDynamicState.blend.update(blend) {
+		vk.CmdSetBlendConstants(t.commandBuffer.CommandBuffer, &[4]float32{
+			math.Float32frombits(blend[0]), math.Float32frombits(blend[1]),
+			math.Float32frombits(blend[2]), math.Float32frombits(blend[3]),
+		})
+	}
 }
 
 func (t *GpuTranslator) setViewport(dynamicState *gpu.LiverpoolSetDynamicState) {
@@ -87,12 +88,15 @@ func (t *GpuTranslator) setViewport(dynamicState *gpu.LiverpoolSetDynamicState) 
 	minDepth = max(0.0, min(1.0, minDepth))
 	maxDepth = max(0.0, min(1.0, maxDepth))
 
-	vk.CmdSetViewport(t.commandBuffer.CommandBuffer, 0, 1, []vk.Viewport{{
+	viewport := vk.Viewport{
 		X: vpX, Y: vpY,
 		Width: vpWidth, Height: vpHeight,
 		MinDepth: minDepth,
 		MaxDepth: maxDepth,
-	}})
+	}
+	if t.recordedDynamicState.viewport.update(viewportKey(viewport)) {
+		vk.CmdSetViewport(t.commandBuffer.CommandBuffer, 0, 1, []vk.Viewport{viewport})
+	}
 }
 
 type ScissorRect struct {
@@ -179,8 +183,11 @@ func (t *GpuTranslator) setScissor(dynamicState *gpu.LiverpoolSetDynamicState) {
 		clampedX1 = 0
 		clampedY1 = 0
 	}
-	vk.CmdSetScissor(t.commandBuffer.CommandBuffer, 0, 1, []vk.Rect2D{{
+	scissor := vk.Rect2D{
 		Offset: vk.Offset2D{X: clampedX1, Y: clampedY1},
 		Extent: vk.Extent2D{Width: width, Height: height},
-	}})
+	}
+	if t.recordedDynamicState.scissor.update(scissorKey(scissor)) {
+		vk.CmdSetScissor(t.commandBuffer.CommandBuffer, 0, 1, []vk.Rect2D{scissor})
+	}
 }

@@ -25,7 +25,7 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 
 	// Get buffer addresses.
 	t.userDataBuffersMutex.Lock()
-	userData, _ := gpu.GlobalUserDataSnapshots[bind.UserDataHash]
+	userData, _ := gpu.GetUserDataSnapshot(bind.UserDataHash)
 	t.userDataBuffersMutex.Unlock()
 
 	// Gather shaders.
@@ -143,35 +143,17 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 
 	// Resolve addresses.
 	scratch.indexAccesses()
-	bufferAccessByInstr, accessByInstr, memoryAccessByInstr := scratch.buffersByInstr, scratch.imagesByInstr, scratch.memoryByInstr
+	bufferAccessByInstr, accessByInstr := scratch.buffersByInstr, scratch.imagesByInstr
 
 	// Update address translation buffer.
 	ringBuffer := t.addressTranslationRing.Get(t.currentGuestFrame)
 	slice := unsafe.Slice((*uint64)(unsafe.Pointer(&ringBuffer.Mapped[t.addressTranslationOffset])), spirvStructs.AddressTranslationBlockEntries)
-	for i := range slice {
-		slice[i] = 0 // Clear previous bindings.
-	}
+	t.writeAddressTranslations(slice, scratch)
 	var boundText string
 	if logger.LogRenderer {
 		boundText = fmt.Sprintf("[Frame %d] Bound memory slot", t.currentGuestFrame)
-	}
-	for instr, binding := range allLayouts {
-		var baseAddress uint64
-		switch binding.Type {
-		case spirvCommon.SpirvShaderResourceTypeBuffer:
-			if access, ok := bufferAccessByInstr[instr]; ok {
-				baseAddress = uint64(access.Descriptor.BaseAddress)
-			}
-		case spirvCommon.SpirvShaderResourceTypeMemory:
-			if access, ok := memoryAccessByInstr[instr]; ok {
-				baseAddress = uint64(access.BaseAddress)
-			}
-		}
-		if baseAddress != 0 {
-			translated := t.TranslateToDeviceAddress(uintptr(baseAddress))
-			slice[binding.BindingIndex] = translated
-		}
-		if logger.LogRenderer {
+		for instr, binding := range allLayouts {
+			baseAddress := scratch.bindingAddress(instr, binding)
 			boundText += fmt.Sprintf(" %s %d (0x%X->0x%X)", binding.Kind, binding.BindingIndex, baseAddress, slice[binding.BindingIndex])
 		}
 	}
@@ -312,6 +294,19 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 	}
 
 	return storeTargets, storeBufferTargets, activeGlobalSet, activeImageSet, nil
+}
+
+func (t *GpuTranslator) writeAddressTranslations(addresses []uint64, scratch *resourceBindingScratch) {
+	clear(addresses)
+	scratch.addressTranslations = scratch.addressTranslations[:0]
+	for instr, binding := range scratch.layouts {
+		if address := scratch.bindingAddress(instr, binding); address != 0 {
+			scratch.addressTranslations = append(scratch.addressTranslations, deviceAddressTranslation{
+				slot: binding.BindingIndex, address: address,
+			})
+		}
+	}
+	t.translateDeviceAddresses(scratch.addressTranslations, addresses)
 }
 
 func appendImageDescriptorBindings(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, index uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler) []vk.WriteDescriptorSet {

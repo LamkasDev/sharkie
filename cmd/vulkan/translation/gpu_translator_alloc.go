@@ -137,9 +137,30 @@ func (t *GpuTranslator) TranslateToHostAddress(address uintptr) uintptr {
 func (t *GpuTranslator) TranslateToDeviceAddress(address uintptr) uint64 {
 	t.directAllocationsMutex.Lock()
 	defer t.directAllocationsMutex.Unlock()
+
+	return t.translateToDeviceAddress(address)
+}
+
+func (t *GpuTranslator) translateToDeviceAddress(address uintptr) uint64 {
 	if alloc, offset, ok := t.findDirectAllocation(address); ok {
 		return alloc.DeviceAddress + uint64(offset)
 	}
 
 	return 0
+}
+
+type deviceAddressTranslation struct {
+	slot    uint32
+	address uintptr
+}
+
+func (t *GpuTranslator) translateDeviceAddresses(translations []deviceAddressTranslation, addresses []uint64) {
+	if len(translations) == 0 {
+		return
+	}
+	t.directAllocationsMutex.Lock()
+	defer t.directAllocationsMutex.Unlock()
+	for _, translation := range translations {
+		addresses[translation.slot] = t.translateToDeviceAddress(translation.address)
+	}
 }

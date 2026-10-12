@@ -24,7 +24,9 @@ type VulkanSurface struct {
 	ContentValid bool
 
 	// FrameUsed tracks the last frame this surface was used in.
-	FrameUsed uint64
+	FrameUsed        uint64
+	DepthFrameUsed   uint64
+	StencilFrameUsed uint64
 }
 
 type VulkanSurfaceRequest struct {

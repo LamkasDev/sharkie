@@ -49,7 +49,8 @@ func (t *GpuTranslator) dumpFailedSubmission(err error) {
 			case gpu.LiverpoolCommandTypeBindResources:
 				bind := &stream.BindResources[command.Index]
 				t.LogDebug("Resources: %+v", bind.LiverpoolBindResourcesInternal)
-				t.LogDebug("UserData snapshot %d: %08X", bind.UserDataHash, gpu.GlobalUserDataSnapshots[bind.UserDataHash])
+				userData, _ := gpu.GetUserDataSnapshot(bind.UserDataHash)
+				t.LogDebug("UserData snapshot %d: %08X", bind.UserDataHash, userData)
 				for _, address := range []uintptr{bind.VertexShaderAddress, bind.FragmentShaderAddress, bind.GeometryShaderAddress, bind.ComputeShaderAddress, bind.HullShaderAddress, bind.EvalShaderAddress} {
 					addresses[address] = true
 				}
