@@ -95,22 +95,6 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		resF := b.EmitExtInst(typeFloat, typeGlsl, spec.SpvGlslOpFMax, max01, val2)
 
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
-	case details.Op == gcnSpec.Vop3OpMulLoI32:
-		typeInt := ctx.GetId(BlockContextIdTypeInt)
-
-		val0 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
-		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
-
-		resI := b.EmitIMul(typeInt, val0, val1)
-		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resI, false)
-	case details.Op == gcnSpec.Vop3OpMulLoU32:
-		typeUint := ctx.GetId(BlockContextIdTypeUint)
-
-		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
-		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
-
-		resI := b.EmitIMul(typeUint, val0, val1)
-		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resI, false)
 	case details.Op == gcnSpec.Vop3OpMed3F32:
 		// TODO: add SPV_AMD_shader_trinary_minmax optimized version.
 		typeFloat := ctx.GetId(BlockContextIdTypeFloat)
@@ -244,6 +228,28 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		// D.u = ABS_DIFF(S0.u, S1.u) + S2.u
 		res := b.EmitIAdd(typeUint, absDiff, val2)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
+	case details.Op == gcnSpec.Vop3OpMulLoU32, details.Op == gcnSpec.Vop3OpMulLoI32, details.Op == gcnSpec.Vop3OpMulHiU32:
+		typeUint, typeUint64 := ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeUint64)
+		x := ctx.GetOperandUintValue(b, details.Src0, instr.Literal)
+		y := ctx.GetOperandUintValue(b, details.Src1, instr.Literal)
+
+		product := emitMulU32(b, typeUint64, x, y)
+		if details.Op == gcnSpec.Vop3OpMulHiU32 {
+			product = b.EmitShiftRightLogical(typeUint64, product, ctx.GetConstId(ConstId64Uint32))
+		}
+		ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, b.EmitUConvert(typeUint, product))
+	case details.Op == gcnSpec.Vop3OpMadU64U32:
+		typeUint, typeUint64 := ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeUint64)
+		x := ctx.GetOperandUintValue(b, details.Src0, instr.Literal)
+		y := ctx.GetOperandUintValue(b, details.Src1, instr.Literal)
+		accLo, accHi := ctx.GetOperand64Value(b, details.Src2, instr.Literal)
+		result, carry := emitMadU64U32(b, typeUint64, ctx.GetId(BlockContextIdTypeBool), x, y, ctx.Pack64(b, accLo, accHi))
+
+		lo := b.EmitUConvert(typeUint, result)
+		hi := b.EmitUConvert(typeUint, b.EmitShiftRightLogical(typeUint64, result, ctx.GetConstId(ConstId64Uint32)))
+		ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, lo)
+		ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0+1, hi)
+		emitComparisonResultUpdate(b, ctx, carry, details.Sdst)
 	case details.Op == gcnSpec.Vop3OpMadU32U24:
 		typeUint := ctx.GetId(BlockContextIdTypeUint)
 		idMask := b.EmitConstantUint(typeUint, 0xFFFFFF)
@@ -288,6 +294,16 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	default:
 		panic(fmt.Sprintf("unknown vop3 op %s", gcnSpec.Mnemotics[gcnSpec.EncVOP3][details.Op]))
 	}
+}
+
+func emitMadU64U32(b *SpvBuilder, typeUint64, typeBool, x, y, accumulator SpirvId) (SpirvId, SpirvId) {
+	product := emitMulU32(b, typeUint64, x, y)
+	result := b.EmitIAdd(typeUint64, product, accumulator)
+	return result, b.EmitULessThan(typeBool, result, product)
+}
+
+func emitMulU32(b *SpvBuilder, typeUint64, x, y SpirvId) SpirvId {
+	return b.EmitIMul(typeUint64, b.EmitUConvert(typeUint64, x), b.EmitUConvert(typeUint64, y))
 }
 
 func GetOperandFloatValueModified(b *SpvBuilder, ctx *SpirvBlockContext, abs uint8, neg uint8, src uint32, literal uint32, i int) SpirvId {

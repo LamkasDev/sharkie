@@ -118,7 +118,7 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
 		UserSgprCount:           gpu.DecodeUserSgprCount(draw.PixelShRsrc2),
 		ShaderRsrc2:             draw.PixelShRsrc2,
-		VteControl:              t.activeVteControl,
+		VteControl:              t.activeVteControl | t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift,
 		ClipControl:             clipControl,
 		VpXScale:                pushDataVs.VpXScale,
 		VpXOffset:               pushDataVs.VpXOffset,

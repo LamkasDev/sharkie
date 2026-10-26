@@ -3,6 +3,7 @@ package gpu
 
 import (
 	"sync"
+	"sync/atomic"
 
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/gpu/pm4"
@@ -18,9 +19,11 @@ var GlobalLiverpool *Liverpool
 type Liverpool struct {
 	FrameNumber uint64
 
-	StateMutex sync.Mutex
-	Registers  LiverpoolRegisters
-	DrawState  LiverpoolDrawState
+	StateMutex     sync.Mutex
+	Registers      LiverpoolRegisters
+	DrawState      LiverpoolDrawState
+	ConstRam       LiverpoolConstRam
+	constantEngine constantEngineState
 
 	ShadersMutex  sync.Mutex
 	LoadedShaders map[uintptr]*GcnShader
@@ -31,7 +34,7 @@ type Liverpool struct {
 	OnRegisterDisplaySurface func(address uintptr, attribute *VideoOutBufferAttribute)
 	OnFlip                   func(flip *VideoOutFlip)
 
-	UnfinishedSubmits    int32
+	UnfinishedSubmits    atomic.Int32
 	OnRingWork           func(ringWork *RingWork)
 	WaitOnFinishRingWork func()
 }
@@ -39,6 +42,7 @@ type Liverpool struct {
 type RingWork struct {
 	GraphicsRing *LiverpoolCommandRing
 	ComputeRing  *LiverpoolCommandRing
+	Ordered      []OrderedIndirectBuffer
 }
 
 func NewLiverpool() *Liverpool {
@@ -54,7 +58,7 @@ func NewLiverpool() *Liverpool {
 	l.Registers.SetDefaults()
 	l.SetupPM4Handlers()
 	irq.GlobalInterruptHandler.Register(irq.InterruptIdGpuIdle, func(id irq.InterruptId) {
-		l.UnfinishedSubmits--
+		l.UnfinishedSubmits.Add(-1)
 	})
 
 	return l
@@ -85,13 +89,15 @@ func (l *Liverpool) SubmitCommandBuffers(indirectBuffers []PM4IndirectBuffer) {
 		switch opcode {
 		case PM4_IT_INDIRECT_BUFFER:
 			ringWork.GraphicsRing.Pending = append(ringWork.GraphicsRing.Pending, indirectBuffer)
+			ringWork.Ordered = append(ringWork.Ordered, OrderedIndirectBuffer{RingName: "GFX", Buffer: indirectBuffer})
 		case PM4_IT_INDIRECT_BUFFER_CNST:
 			ringWork.ComputeRing.Pending = append(ringWork.ComputeRing.Pending, indirectBuffer)
+			ringWork.Ordered = append(ringWork.Ordered, OrderedIndirectBuffer{RingName: "COM", Buffer: indirectBuffer})
 		default:
 			continue
 		}
 	}
-	l.UnfinishedSubmits++
+	l.UnfinishedSubmits.Add(1)
 	l.OnRingWork(ringWork)
 }
 
@@ -103,9 +109,9 @@ func (l *Liverpool) WaitIdleStart() {
 }
 
 func (l *Liverpool) WaitIdleFinish() {
-	if l.UnfinishedSubmits >= 0 {
-		l.WaitOnFinishRingWork()
-	}
+	// The completion fence owns outstanding-work tracking. The submission
+	// counter must never allow the guest to reuse unfinished command buffers.
+	l.WaitOnFinishRingWork()
 }
 
 func (l *Liverpool) GetShader(stage GcnShaderStage, address uintptr) *GcnShader {

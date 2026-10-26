@@ -50,6 +50,10 @@ func NewPatcher() *Patcher {
 
 // Patch patches the ELF file.
 func (p *Patcher) Patch(e *elf.Elf) error {
+	err := PatchWorkarounds(e)
+	if err != nil {
+		return err
+	}
 	p.NeededTcbAccessTrampolines = nil
 	defer func() { p.NeededTcbAccessTrampolines = nil }()
 

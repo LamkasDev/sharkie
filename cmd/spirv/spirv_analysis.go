@@ -83,7 +83,7 @@ func MimgAccessKind(op uint32) ImageAccessKind {
 		return ImageAccessLoad
 	case gcnSpec.MimgOpStore, gcnSpec.MimgOpStoreMip:
 		return ImageAccessStore
-	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd, gcnSpec.MimgOpGetLod:
+	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd, gcnSpec.MimgOpGetLod, gcnSpec.MimgOpGather4Lz:
 		return ImageAccessSample
 	case gcnSpec.MimgOpAtomicAdd, gcnSpec.MimgOpAtomicUmin:
 		return ImageAccessAtomic

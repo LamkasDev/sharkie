@@ -47,14 +47,10 @@ func emitSMRDLoadScalar(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlo
 
 	// Calculate offset in bytes.
 	var byteOffset SpirvId
-	if details.ImmOff {
-		if instr.HasLiteral {
-			// 64-bit SMRD: offset is a 32-bit byte offset.
-			byteOffset = b.EmitConstantUint(typeUint, instr.Literal)
-		} else {
-			// 32-bit SMRD: offset is an 8-bit unsigned dword offset.
-			byteOffset = b.EmitConstantUint(typeUint, details.Offset*4)
-		}
+	if instr.HasLiteral {
+		byteOffset = b.EmitConstantUint(typeUint, instr.Literal*4)
+	} else if details.ImmOff {
+		byteOffset = b.EmitConstantUint(typeUint, details.Offset*4)
 	} else {
 		// Offset is an SGPR index containing an unsigned byte offset.
 		byteOffset = ctx.GetOperandUintValue(b, gcnSpec.OpSgpr0+details.Offset, 0)
@@ -83,14 +79,10 @@ func emitSMRDLoadBuffer(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlo
 
 	// Calculate offset in bytes.
 	var byteOffset SpirvId
-	if details.ImmOff {
-		if instr.HasLiteral {
-			// 64-bit SMRD: offset is a 32-bit byte offset.
-			byteOffset = b.EmitConstantUint(typeUint, instr.Literal)
-		} else {
-			// 32-bit SMRD: offset is an 8-bit unsigned dword offset.
-			byteOffset = b.EmitConstantUint(typeUint, details.Offset*4)
-		}
+	if instr.HasLiteral {
+		byteOffset = b.EmitConstantUint(typeUint, instr.Literal*4)
+	} else if details.ImmOff {
+		byteOffset = b.EmitConstantUint(typeUint, details.Offset*4)
 	} else {
 		byteOffset = ctx.GetOperandUintValue(b, gcnSpec.OpSgpr0+details.Offset, 0)
 	}

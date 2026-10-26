@@ -2,6 +2,7 @@ package gcn
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -30,6 +31,8 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	is1D := b.EmitIEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeColor1D))
 	is3D := b.EmitIEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeColor3D))
 	isCubeOrArray := b.EmitUGreaterThanEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeCubeOrArray))
+	isCubeOrArray = b.EmitLogicalAnd(typeBool, isCubeOrArray,
+		b.EmitINotEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeColor2DMsaa)))
 
 	binding, ok := ctx.StaticLayout[instr]
 	if !ok {
@@ -37,7 +40,41 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	}
 	bindingIndex := b.EmitConstantUint(typeUint, binding.BindingIndex)
 	switch details.Op {
-	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
+	case gcnSpec.MimgOpGather4Lz:
+		if bits.OnesCount32(details.Dmask) != 1 {
+			panic(fmt.Sprintf("gather4 requires one component in dmask: 0x%X", details.Dmask))
+		}
+
+		// Gather reads four texels, while DMASK selects their common component.
+		// Vulkan gather uses the view's base mip, matching GCN's LZ variant.
+		component := b.EmitConstantUint(typeUint, uint32(bits.TrailingZeros32(details.Dmask)))
+		loadImage := func(pointerType, variable, imageType SpirvId) SpirvId {
+			pointer := b.EmitAccessChain(pointerType, variable, bindingIndex)
+			return b.EmitLoad(imageType, pointer)
+		}
+		image2D := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2d), ctx.GetId(BlockContextIdStaticTextures2d), ctx.GetId(BlockContextIdTypeSampledImage2d))
+		imageArray := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray), ctx.GetId(BlockContextIdStaticTextures2dArray), ctx.GetId(BlockContextIdTypeSampledImage2dArray))
+		loadCoordinate := func(index uint32) SpirvId {
+			return b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+index))
+		}
+		u, v, layer := loadCoordinate(0), loadCoordinate(1), loadCoordinate(2)
+		coord2D := b.EmitCompositeConstruct(typeV2Float, u, v)
+		coordArray := b.EmitCompositeConstruct(typeV3Float, u, v, layer)
+		result := EmitResourceTypeSwitch(b, typeV4Float, is1D, is3D, isCubeOrArray,
+			0, image2D, 0, imageArray, 0, coord2D, 0, coordArray,
+			func(image, coordinate SpirvId, resourceType int) SpirvId {
+				if resourceType == ResType1D || resourceType == ResType3D {
+					return ctx.GetId(BlockContextIdTypeZeroVec4)
+				}
+				return b.EmitImageGather(typeV4Float, image, coordinate, component)
+			})
+
+		// Store result.
+		for i := range uint32(4) {
+			value := b.EmitCompositeExtract(typeFloat, result, i)
+			ctx.StoreRegisterPointerMasked(b, gcnSpec.OpVgpr0+details.Vdata+i, b.EmitBitcast(typeUint, value))
+		}
+	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
 		idStaticTextures1D := ctx.GetId(BlockContextIdStaticTextures1d)
 		idStaticTextures2D := ctx.GetId(BlockContextIdStaticTextures2d)
 		idStaticTextures3D := ctx.GetId(BlockContextIdStaticTextures3d)
@@ -63,11 +100,11 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		sampledImage2DArray := b.EmitLoad(typeSampledImage2DArray, ptr2DArray)
 
 		// Flags for our supported prefixes.
-		isOffset := details.Op == gcnSpec.MimgOpSampleLzO
+		isOffset := details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
 		isBias := details.Op == gcnSpec.MimgOpSampleB
-		isLz := details.Op == gcnSpec.MimgOpSampleLz || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCLz
+		isLz := details.Op == gcnSpec.MimgOpSampleLz || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCLz || details.Op == gcnSpec.MimgOpSampleCLzO
 		isLod := details.Op == gcnSpec.MimgOpSampleL
-		isPcf := details.Op == gcnSpec.MimgOpSampleC || details.Op == gcnSpec.MimgOpSampleCLz
+		isPcf := details.Op == gcnSpec.MimgOpSampleC || details.Op == gcnSpec.MimgOpSampleCLz || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
 		isGrad := details.Op == gcnSpec.MimgOpSampleD || details.Op == gcnSpec.MimgOpSampleCd
 		vaddrOffset := uint32(0)
 

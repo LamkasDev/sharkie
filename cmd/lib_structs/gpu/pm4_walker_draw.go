@@ -70,9 +70,10 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 		bindResources.VertexShaderAddress = address
 		paClVsOutCntl := reg.PaClVsOutCntl(l.Registers.Context[GREG_MM_PA_CL_VS_OUT_CNTL])
 		bindResources.VertexContext = common.SpirvVertexShaderContext{
-			ClipDistEnable: paClVsOutCntl.ClipDistEna(),
-			CullDistEnable: paClVsOutCntl.CullDistEna(),
-			VsExportCount:  reg.SpiVsOutConfig(l.Registers.Context[GREG_MM_SPI_VS_OUT_CONFIG]).VsExportCount(),
+			ClipDistEnable:        paClVsOutCntl.ClipDistEna(),
+			CullDistEnable:        paClVsOutCntl.CullDistEna(),
+			PositionExportControl: uint32(paClVsOutCntl),
+			VsExportCount:         reg.SpiVsOutConfig(l.Registers.Context[GREG_MM_SPI_VS_OUT_CONFIG]).VsExportCount(),
 		}
 		primitiveType := l.Registers.UserConfig[GREG_MM_VGT_PRIMITIVE_TYPE__CI__VI]
 		if primitiveType == 17 || primitiveType == 19 {

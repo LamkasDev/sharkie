@@ -76,6 +76,11 @@ func GetEncodingDwordLen(dw uint32) int {
 		if dw&0xFF == 0xFF { // SSRC0 == 0xFF
 			return 2
 		}
+	case spec.EncSMRD:
+		// IMM clear, OFFSET=0xFF selects a following literal dword.
+		if dw&0x1FF == 0xFF {
+			return 2
+		}
 	case spec.EncSOPC, spec.EncSOP2, spec.EncVINTRP:
 		if dw&0xFF == 0xFF || (dw>>8)&0xFF == 0xFF { // SSRC0/SSRC1 == 0xFF
 			return 2

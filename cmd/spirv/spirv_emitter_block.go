@@ -52,6 +52,27 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 
 		// Load vertex index and instance index into v0 and v1.
 		if ctx.Stage == GcnShaderStageVertex {
+			vertex := ctx.Context.(SpirvVertexShaderContext)
+
+			// Unexported enabled distances must not contain undefined values.
+			for _, output := range []struct {
+				id   SpirvId
+				mask uint8
+			}{
+				{BlockContextIdClipDistanceOut, vertex.ClipDistEnable},
+				{BlockContextIdCullDistanceOut, vertex.CullDistEnable},
+			} {
+				index := uint32(0)
+				for bit := range uint32(8) {
+					if output.mask&(1<<bit) == 0 {
+						continue
+					}
+					ptr := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrOutFloat), ctx.GetId(output.id), b.EmitConstantUint(typeUint, index))
+					b.EmitStore(ptr, ctx.GetConstId(ConstIdFloat0))
+					index++
+				}
+			}
+
 			// Give unused interface outputs a defined value. Rectangle/quad
 			// helpers also consume outputs beyond the guest's export count.
 			zero := ctx.GetConstId(ConstIdFloat0)
@@ -236,6 +257,12 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 			typePtrFnUint := ctx.GetId(BlockContextIdPtrFnUint)
 			b.EmitString("initialize compute thread ids")
 
+			// Compute shaders may leave M0 at its initial LDS-size value.
+			// Use the dispatch allocation, capped by our Workgroup array.
+			rsrc2 := ctx.LoadPushConstantValue(b, PushConstantShaderRsrc2)
+			ldsLimit := computeInitialLdsLimit(b, typeUint, ctx.GetId(BlockContextIdTypeBool), rsrc2)
+			ctx.StoreRegisterPointer(b, gcnSpec.OpM0, ldsLimit)
+
 			// Built-in workgroup ID.
 			workgroupVec := b.EmitLoad(ctx.GetId(BlockContextIdTypeV3Uint), ctx.GetId(BlockContextIdWorkgroupId))
 
@@ -406,4 +433,15 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 		b.EmitLabel(continueSpvId)
 		b.EmitBranch(ctx.GetLabelId(block.Id)) // Branch back to the true header.
 	}
+}
+
+func computeInitialLdsLimit(b *SpvBuilder, typeUint, typeBool, rsrc2 SpirvId) SpirvId {
+	// COMPUTE_PGM_RSRC2.LDS_SIZE is bits 23:15, in 512-byte units.
+	units := b.EmitShiftRightLogical(typeUint, rsrc2, b.EmitConstantUint(typeUint, 15))
+	units = b.EmitBitwiseAnd(typeUint, units, b.EmitConstantUint(typeUint, 0x1ff))
+	size := b.EmitShiftLeftLogical(typeUint, units, b.EmitConstantUint(typeUint, 9))
+	capacity := b.EmitConstantUint(typeUint, WorkgroupLdsBytes)
+	limit := b.EmitSelect(typeUint, b.EmitULessThan(typeBool, size, capacity), size, capacity)
+
+	return b.EmitSelect(typeUint, b.EmitINotEqual(typeBool, units, b.EmitConstantUint(typeUint, 0)), limit, capacity)
 }

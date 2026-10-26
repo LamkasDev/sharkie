@@ -55,7 +55,7 @@ func imageSizeMicroTiled(pitch, height, thickness, bpp, numSamples uint32) (pitc
 	return pitchAligned, heightAligned, int(logSz)
 }
 
-func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32) (pitchAligned, heightAligned uint32, size int) {
+func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32, tilingIndex uint8) (pitchAligned, heightAligned uint32, size int) {
 	var pitchAlign, heightAlign uint32
 	switch bpp {
 	case 8: // 1 byte
@@ -67,11 +67,34 @@ func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32) (pitc
 	default:
 		pitchAlign, heightAlign = 64, 64
 	}
+	if tilingIndex == 14 && bpp == 64 {
+		pitchAlign = 128 // Thin2DThin mode 3 (16 banks, aspect 2).
+	}
 	pitchAligned = (pitch + pitchAlign - 1) &^ (pitchAlign - 1)
 	heightAligned = (height + heightAlign - 1) &^ (heightAlign - 1)
 	logSz := (pitchAligned * heightAligned * bpp * numSamples) / 8
 
 	return pitchAligned, heightAligned, int(logSz)
+}
+
+// tileModeForMip downgrades small mip levels of Thin2DThin textures to 1D thin tiles.
+func tileModeForMip(descriptor spirvStructs.ImageDescriptor, mip, bytesPerPixel uint32) uint8 {
+	if descriptor.TilingIndex != 14 || mip == 0 || (bytesPerPixel != 4 && bytesPerPixel != 8 && bytesPerPixel != 16) {
+		return descriptor.TilingIndex
+	}
+	w, h := mipTexelSize(descriptor.Width, descriptor.Height, descriptor.Pitch, uint8(mip), descriptor.Pow2Pad)
+	if descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && descriptor.DataFormat <= gcn2.GcnDataFormatBC7 {
+		w, h = max((w+3)/4, 1), max((h+3)/4, 1)
+	}
+	pitchAlign := uint32(128)
+	if bytesPerPixel == 16 {
+		pitchAlign = 64
+	}
+	if w < pitchAlign || h < 64 {
+		return 13
+	}
+
+	return descriptor.TilingIndex
 }
 
 func mipTexelSize(baseWidth, baseHeight, basePitch uint16, level uint8, pow2Pad bool) (uint32, uint32) {
@@ -101,12 +124,12 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 
 	_, bpp := gcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, 0)
 	bpp *= 8
-	linear := isLinearTileMode(descriptor.TilingIndex)
 	isBlock := descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && descriptor.DataFormat <= gcn2.GcnDataFormatBC7
 
 	layouts := make([]MipLayout, numLevels)
 	guestSize := 0
 	for mip := range numLevels {
+		tilingIndex := tileModeForMip(descriptor, uint32(mip), bpp/8)
 		mipW, mipH := mipTexelSize(descriptor.Width, descriptor.Height, descriptor.Pitch, uint8(mip), descriptor.Pow2Pad)
 		if isBlock {
 			mipW = (mipW + 3) / 4
@@ -122,7 +145,7 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 		var pitchAligned, heightAligned uint32
 		var size int
 		thickness := uint32(1)
-		if usesThickMicroTiling(descriptor.TilingIndex) {
+		if usesThickMicroTiling(tilingIndex) {
 			thickness = 4
 		}
 		depth := mipDepth(descriptor, uint32(mip))
@@ -130,12 +153,12 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 			depth = bitCeil(depth)
 		}
 		depth = (depth + thickness - 1) &^ (thickness - 1)
-		if linear {
+		if isLinearTileMode(tilingIndex) {
 			pitchAligned, heightAligned, size = imageSizeLinearAligned(mipW, mipH, bpp, 1)
-		} else if is1DTiledMode(descriptor.TilingIndex) {
+		} else if is1DTiledMode(tilingIndex) {
 			pitchAligned, heightAligned, size = imageSizeMicroTiled(mipW, mipH, thickness, bpp, 1)
-		} else if isMacroTiledMode(descriptor.TilingIndex) {
-			pitchAligned, heightAligned, size = imageSizeMacroTiled(mipW, mipH, 1, bpp, 1)
+		} else if isMacroTiledMode(tilingIndex) {
+			pitchAligned, heightAligned, size = imageSizeMacroTiled(mipW, mipH, 1, bpp, 1, tilingIndex)
 		} else {
 			pitchAligned, heightAligned, size = imageSizeMicroTiled(mipW, mipH, 1, bpp, 1)
 		}

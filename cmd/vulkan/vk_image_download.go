@@ -119,9 +119,8 @@ func (image *VulkanImage) DownloadFromVkImage(handles *VulkanHandles, commandBuf
 		texOffset := vk.DeviceSize(texOffsetBase) + vk.DeviceSize(image.Layouts[mipLevel].Offset)
 
 		// Prepare retile pipeline.
-		isMicro := !isMacroTiledMode(image.FirstDescriptor.TilingIndex)
-		isDisplayMicro := usesDisplayMicroTiling(image.FirstDescriptor.TilingIndex)
-		pipeline, err := GetDetilePipeline(handles, int(bpp), isMicro, isDisplayMicro, usesThickMicroTiling(image.FirstDescriptor.TilingIndex))
+		tilingIndex := tileModeForMip(image.FirstDescriptor, uint32(mipLevel), bpp)
+		pipeline, err := GetDetilePipeline(handles, int(bpp), tilingIndex)
 		if err != nil {
 			return err
 		}

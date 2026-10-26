@@ -8,7 +8,7 @@ import (
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 )
 
-// LiverpoolConstRam is the hardware memory, not useful to us uwu.
+// LiverpoolConstRam holds constants written by the constant command engine.
 type LiverpoolConstRam [LiverpoolConstRamSize]uint32
 
 const LiverpoolConstRamSize = 0x8000
@@ -102,7 +102,6 @@ type LiverpoolDrawState struct {
 	IndexBase     uintptr // host address of current index buffer
 	IndexCount    uint32
 	IndexOffset   uint32
-	ConstRam      LiverpoolConstRam
 }
 
 // VsGpuAddress returns the full vertex shader GPU address.

@@ -19,6 +19,34 @@ import (
 	#include <ucontext.h>
 	#include <string.h>
 	#include <stdlib.h>
+	#include <stddef.h>
+	#include <stdint.h>
+	#include <errno.h>
+
+	_Static_assert(offsetof(ucontext_t, uc_mcontext.gregs) + 15 * sizeof(greg_t) == 160,
+		"update the amd64 signal trampoline's interrupted RSP offset");
+
+	static struct sigaction previous_signal_handlers[NSIG];
+
+	static void forward_host_signal(int sig, siginfo_t *info, void *ctx) {
+		int saved_errno = errno;
+		const struct sigaction *previous = &previous_signal_handlers[sig];
+		if (previous->sa_handler == SIG_DFL) {
+			sigaction(sig, previous, NULL);
+			raise(sig);
+		} else if (previous->sa_handler != SIG_IGN) {
+			if (previous->sa_flags & SA_SIGINFO) {
+				previous->sa_sigaction(sig, info, ctx);
+			} else {
+				previous->sa_handler(sig);
+			}
+		}
+		errno = saved_errno;
+	}
+
+	static uintptr_t host_signal_handler_address() {
+		return (uintptr_t)forward_host_signal;
+	}
 
 	static int setup_signal_stack() {
 		stack_t ss;
@@ -44,13 +72,11 @@ import (
 		sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
 		sigemptyset(&sa.sa_mask);
 
-		if (sigaction(SIGSEGV, &sa, NULL) != 0) return -1;
-		if (sigaction(SIGBUS, &sa, NULL) != 0) return -2;
-		if (sigaction(SIGILL, &sa, NULL) != 0) return -3;
-		if (sigaction(SIGTRAP, &sa, NULL) != 0) return -4;
-		if (sigaction(SIGFPE, &sa, NULL) != 0) return -5;
-		if (sigaction(SIGABRT, &sa, NULL) != 0) return -6;
-		if (sigaction(SIGSYS, &sa, NULL) != 0) return -7;
+		const int signals[] = {SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE, SIGABRT, SIGSYS};
+		for (int i = 0; i < sizeof(signals) / sizeof(signals[0]); ++i) {
+			int sig = signals[i];
+			if (sigaction(sig, &sa, &previous_signal_handlers[sig]) != 0) return -(i + 1);
+		}
 
 		return 0;
 	}
@@ -152,6 +178,7 @@ func SetupSignalHandler() {
 	if C.setup_signal_stack() != 0 {
 		panic("failed to setup signal stack")
 	}
+	asm.HostExceptionHandlerAddr = uintptr(C.host_signal_handler_address())
 	ret := C.add_signal_handlers(unsafe.Pointer(asm.ExceptionHandlerAddr))
 	if ret != 0 {
 		panic(fmt.Sprintf("failed to add signal handlers: %v", ret))

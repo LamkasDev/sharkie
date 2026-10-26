@@ -6,6 +6,10 @@ type ExceptionHandlerFunc func() uintptr
 // ExceptionHandler holds the currently registered exception handler.
 var ExceptionHandler ExceptionHandlerFunc
 
+// HostExceptionHandlerAddr forwards Linux host faults to the signal handler
+// installed before the guest exception trampoline.
+var HostExceptionHandlerAddr uintptr
+
 // InitSignalsAddr initializes address of the signal handling assembly function.
 func InitSignalsAddr()
 

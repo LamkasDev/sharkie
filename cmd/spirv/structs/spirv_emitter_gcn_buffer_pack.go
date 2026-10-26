@@ -14,6 +14,7 @@ func EmitFormatPackHelper(b *SpvBuilder, ctx *SpirvBlockContext, bindingIndex ui
 	typeUint64 := ctx.GetId(BlockContextIdTypeUint64)
 	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
 	typeVec2 := ctx.GetId(BlockContextIdTypeV2Float)
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
 	typePtrPsbUint := ctx.GetId(BlockContextIdPtrPsbUint)
 	typePtrPsbUint8 := ctx.GetId(BlockContextIdPtrPsbUint8)
 	typePtrPsbUint16 := ctx.GetId(BlockContextIdPtrPsbUint16)
@@ -21,6 +22,12 @@ func EmitFormatPackHelper(b *SpvBuilder, ctx *SpirvBlockContext, bindingIndex ui
 	cFFFF := ctx.GetConstId(ConstIdUintFFFF)
 
 	translatedAddress := ctx.TranslateAddress(b, bindingIndex, offset)
+	isMapped := b.EmitINotEqual(typeBool, translatedAddress, ctx.GetConstId(ConstId64Uint0))
+	canStore := b.EmitLogicalAnd(typeBool, isMapped, ctx.IsExecLaneActive(b))
+	storeLabel, mergeLabel := b.AllocId(), b.AllocId()
+	b.EmitSelectionMerge(mergeLabel, spec.SpvSelectionControlNone)
+	b.EmitBranchConditional(canStore, storeLabel, mergeLabel)
+	b.EmitLabel(storeLabel)
 
 	// Extract components.
 	f0 := b.EmitCompositeExtract(typeFloat, storeVec4, 0)
@@ -340,4 +347,6 @@ func EmitFormatPackHelper(b *SpvBuilder, ctx *SpirvBlockContext, bindingIndex ui
 		storeWord(ConstId64Uint8, word2)
 		storeWord(ConstId64Uint12, word3)
 	}
+	b.EmitBranch(mergeLabel)
+	b.EmitLabel(mergeLabel)
 }

@@ -21,12 +21,11 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 	count := spirvGcn.SmrdLoadDwordCount(details.Op)
 
 	var offset uintptr
-	if details.ImmOff {
-		if instr.HasLiteral {
-			offset = uintptr(instr.Literal)
-		} else {
-			offset = uintptr(details.Offset * 4)
-		}
+	if instr.HasLiteral {
+		// Extended SMRD literals use dword offsets, like IMM offsets.
+		offset = uintptr(instr.Literal * 4)
+	} else if details.ImmOff {
+		offset = uintptr(details.Offset * 4)
 	} else {
 		if details.Offset < uint32(len(registers)) {
 			offset = uintptr(registers[details.Offset])

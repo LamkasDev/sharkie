@@ -10,7 +10,7 @@ import (
 // 0x00000000000019D0
 // _BOOL8 sceGnmAreSubmitsAllowed()
 func libSceGnmDriver_sceGnmAreSubmitsAllowed() uintptr {
-	allowed := GlobalLiverpool.UnfinishedSubmits <= 0
+	allowed := GlobalLiverpool.UnfinishedSubmits.Load() <= 0
 	if !allowed {
 		return 0
 	}

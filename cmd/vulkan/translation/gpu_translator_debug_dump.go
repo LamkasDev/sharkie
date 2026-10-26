@@ -229,6 +229,8 @@ func (t *GpuTranslator) RecordBindPipelineDebug(bind *gpu.LiverpoolBindPipeline)
 		bind.RtColorControl.Mode(), bind.RtColorControl.Rop3(), bind.RtTargetMask)
 	t.LogDebug("  Raster Control: 0x%08X, Depth Control: 0x%08X, Stencil Control: 0x%08X",
 		uint32(bind.PaSuScModeCntl), uint32(bind.DbDepthControl), uint32(bind.DbStencilControl))
+	t.LogDebug("  Stencil References: Front=0x%08X, Back=0x%08X, Clear=0x%02X",
+		uint32(bind.DbStencilRefMask), uint32(bind.DbStencilRefMaskBf), bind.DbStencilClearValue)
 }
 
 func (t *GpuTranslator) RecordDynamicStateDebug(dyn *gpu.LiverpoolSetDynamicState) {

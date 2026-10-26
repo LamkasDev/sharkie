@@ -13,6 +13,7 @@ package vulkan
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_32bpp.comp -o ../../data/shaders/detile_display_micro_32bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_64bpp.comp -o ../../data/shaders/detile_display_micro_64bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/thick_micro.comp -o ../../data/shaders/detile_thick_micro.spv
+//go:generate glslc --target-env=vulkan1.2 ../../data/shaders/thin_macro.comp -o ../../data/shaders/detile_thin_macro.spv
 
 import (
 	"fmt"
@@ -78,17 +79,25 @@ func ResetDetilePipelines(frame uint64) {
 	}
 }
 
-func GetDetilePipeline(handles *VulkanHandles, bpp int, isMicro bool, isDisplayMicro bool, isThickMicro bool) (*DetilePipeline, error) {
+func detileShaderKey(bpp int, tilingIndex uint8) string {
+	if tilingIndex == 14 && (bpp == 4 || bpp == 8 || bpp == 16) {
+		return "thin_macro"
+	}
 	modeStr := "macro"
-	if isDisplayMicro {
+	if usesDisplayMicroTiling(tilingIndex) {
 		modeStr = "display_micro"
-	} else if isMicro {
+	} else if !isMacroTiledMode(tilingIndex) {
 		modeStr = "micro"
 	}
 	key := fmt.Sprintf("%s_%dbpp", modeStr, bpp*8)
-	if isThickMicro {
+	if usesThickMicroTiling(tilingIndex) {
 		key = "thick_micro"
 	}
+	return key
+}
+
+func GetDetilePipeline(handles *VulkanHandles, bpp int, tilingIndex uint8) (*DetilePipeline, error) {
+	key := detileShaderKey(bpp, tilingIndex)
 	if pipeline, ok := detilePipelines[key]; ok {
 		return pipeline, nil
 	}

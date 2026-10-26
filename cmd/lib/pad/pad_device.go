@@ -38,6 +38,9 @@ func (k *KeyboardDevice) Read(data *PadData) {
 		if k.Window.GetKey(glfw.KeyE) == glfw.Press {
 			buttons |= PadButtonTriangle
 		}
+		if k.Window.GetKey(glfw.KeyTab) == glfw.Press {
+			buttons |= PadButtonOptions
+		}
 
 		// D-Pad.
 		if k.Window.GetKey(glfw.KeyUp) == glfw.Press {

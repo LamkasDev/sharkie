@@ -3,6 +3,7 @@ package gcn
 import (
 	"fmt"
 
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
 	"github.com/LamkasDev/sharkie/cmd/spirv/spec"
@@ -16,16 +17,18 @@ func EmitDS(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 		emitDsSwizzleB32(b, instr, ctx, details)
 		return
 	}
+	if ctx.Stage == gcn.GcnShaderStageFragment && !details.Gds {
+		emitFragmentLdsScratch(b, ctx, details)
+		return
+	}
 
 	// Read base address from VGPR and M0 for bounds checking.
 	addr := ctx.GetOperandUintValue(b, gcnSpec.OpVgpr0+details.Addr, 0)
 	m0 := b.EmitLoad(typeUint, ctx.GetGcnSpecialId(GcnSpecIdM0))
 
-	// Offsets are in bytes, scaled by 8 for B64 instructions.
-	offset0 := b.EmitConstantUint(typeUint, details.Offset0*8)
-	offset1 := b.EmitConstantUint(typeUint, details.Offset1*8)
-	addr0 := b.EmitIAdd(typeUint, addr, offset0)
-	addr1 := b.EmitIAdd(typeUint, addr, offset1)
+	// Single accesses combine the two offset fields into a byte offset;
+	// paired accesses use two separate element offsets scaled by eight.
+	addr0, addr1 := emitDsB64Addresses(b, typeUint, addr, details)
 
 	// Determine base pointer based on memory space.
 	var ptrBase SpirvId
@@ -42,6 +45,11 @@ func EmitDS(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 
 		// Perform bounds checking.
 		isValid := b.EmitULessThanEqual(typeBool, addrPlus8, m0)
+		if !details.Gds {
+			isValid = b.EmitLogicalAnd(typeBool, isValid, b.EmitULessThanEqual(typeBool, addrPlus8, b.EmitConstantUint(typeUint, WorkgroupLdsBytes)))
+		}
+		isValid = b.EmitLogicalAnd(typeBool, isValid, b.EmitUGreaterThanEqual(typeBool, addrPlus8, targetAddr))
+		isValid = b.EmitLogicalAnd(typeBool, isValid, ctx.IsExecLaneActive(b))
 		validLabel := b.AllocId()
 		mergeLabel := b.AllocId()
 
@@ -68,7 +76,7 @@ func EmitDS(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 		}
 
 		switch details.Op {
-		case gcnSpec.DsOpRead2B64:
+		case gcnSpec.DsOpReadB64, gcnSpec.DsOpRead2B64:
 			valLo := b.EmitLoad(typeUint, ptrLo, spec.SpvMemoryAccessAligned, 4)
 			valHi := b.EmitLoad(typeUint, ptrHi, spec.SpvMemoryAccessAligned, 4)
 
@@ -78,7 +86,7 @@ func EmitDS(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 			}
 			ctx.StoreRegisterPointer(b, gcnSpec.OpVgpr0+destBase, valLo)
 			ctx.StoreRegisterPointer(b, gcnSpec.OpVgpr0+destBase+1, valHi)
-		case gcnSpec.DsOpWrite2B64:
+		case gcnSpec.DsOpWriteB64, gcnSpec.DsOpWrite2B64:
 			srcBase := details.Data0
 			if isAddr1 {
 				srcBase = details.Data1
@@ -95,12 +103,51 @@ func EmitDS(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 	}
 
 	switch details.Op {
+	case gcnSpec.DsOpReadB64, gcnSpec.DsOpWriteB64:
+		emitAccess(addr0, false)
 	case gcnSpec.DsOpRead2B64, gcnSpec.DsOpWrite2B64:
 		emitAccess(addr0, false)
 		emitAccess(addr1, true)
 	default:
 		panic(fmt.Sprintf("unknown ds op %s", gcnSpec.Mnemotics[gcnSpec.EncDS][details.Op]))
 	}
+}
+
+func emitDsB64Addresses(b *SpvBuilder, typeUint, addr SpirvId, details *gcnSpec.DsDetails) (SpirvId, SpirvId) {
+	if details.Op == gcnSpec.DsOpReadB64 || details.Op == gcnSpec.DsOpWriteB64 {
+		offset := b.EmitConstantUint(typeUint, details.Offset0|details.Offset1<<8)
+		return b.EmitIAdd(typeUint, addr, offset), 0
+	}
+	offset0 := b.EmitConstantUint(typeUint, details.Offset0*8)
+	offset1 := b.EmitConstantUint(typeUint, details.Offset1*8)
+
+	return b.EmitIAdd(typeUint, addr, offset0), b.EmitIAdd(typeUint, addr, offset1)
+}
+
+func emitFragmentLdsScratch(b *SpvBuilder, ctx *SpirvBlockContext, details *gcnSpec.DsDetails) {
+	offset := details.Offset0 | details.Offset1<<8
+	if offset%256 != 0 || (details.Op != gcnSpec.DsOpWriteB32 && details.Op != gcnSpec.DsOpReadB32) {
+		panic(fmt.Sprintf("unsupported fragment LDS op %s at byte offset 0x%X", gcnSpec.Mnemotics[gcnSpec.EncDS][details.Op], offset))
+	}
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	ptrType := b.EmitTypePointer(spec.SpvStoragePrivate, typeUint)
+	ptr := b.EmitAccessChain(ptrType, ctx.GetId(BlockContextIdLdsArray), b.EmitConstantUint(typeUint, offset/256))
+	if details.Op == gcnSpec.DsOpReadB32 {
+		value := b.EmitLoad(typeUint, ptr)
+		ctx.StoreRegisterPointerMasked(b, gcnSpec.OpVgpr0+details.Vdst, value)
+		return
+	}
+
+	// A disabled EXEC lane must keep its spilled value for later restoration.
+	active := ctx.IsExecLaneActive(b)
+	write, merge := b.AllocId(), b.AllocId()
+	b.EmitSelectionMerge(merge, spec.SpvSelectionControlNone)
+	b.EmitBranchConditional(active, write, merge)
+	b.EmitLabel(write)
+	value := ctx.GetOperandUintValue(b, gcnSpec.OpVgpr0+details.Data0, 0)
+	b.EmitStore(ptr, value)
+	b.EmitBranch(merge)
+	b.EmitLabel(merge)
 }
 
 func emitDsSwizzleB32(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.DsDetails) {

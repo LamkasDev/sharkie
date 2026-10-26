@@ -232,8 +232,26 @@ func applySOPC(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) {
 	src1 := readScalarOperand(details.Src1, instr, registers)
 
 	switch details.Op {
-	case gcnSpec.SopcOpCmpEqU32:
+	case gcnSpec.SopcOpCmpEqI32, gcnSpec.SopcOpCmpEqU32:
 		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(src0 == src1))
+	case gcnSpec.SopcOpCmpLgI32, gcnSpec.SopcOpCmpLgU32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(src0 != src1))
+	case gcnSpec.SopcOpCmpLtI32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(int32(src0) < int32(src1)))
+	case gcnSpec.SopcOpCmpLeI32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(int32(src0) <= int32(src1)))
+	case gcnSpec.SopcOpCmpGtI32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(int32(src0) > int32(src1)))
+	case gcnSpec.SopcOpCmpGeI32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(int32(src0) >= int32(src1)))
+	case gcnSpec.SopcOpCmpLtU32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(src0 < src1))
+	case gcnSpec.SopcOpCmpLeU32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(src0 <= src1))
+	case gcnSpec.SopcOpCmpGtU32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(src0 > src1))
+	case gcnSpec.SopcOpCmpGeU32:
+		registers[gcnSpec.OpScc] = uint32(nstd.Btoi(src0 >= src1))
 	}
 }
 

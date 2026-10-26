@@ -94,7 +94,8 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 		return TranslateGcnDepthFormat(dataFormat)
 	}
 	if compSwap != 0 && dataFormat != gcn.GcnDataFormat8_8_8_8 &&
-		dataFormat != gcn.GcnDataFormat10_10_10_2 && dataFormat != gcn.GcnDataFormat2_10_10_10 {
+		dataFormat != gcn.GcnDataFormat10_10_10_2 && dataFormat != gcn.GcnDataFormat2_10_10_10 &&
+		!ColorExportRedBlueSwap(uint32(dataFormat), compSwap) {
 		panic(fmt.Sprintf("unhandled comp swap %d for format %d", compSwap, dataFormat))
 	}
 
@@ -370,6 +371,12 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 	panic(fmt.Sprintf("unhandled data format %d number format %d", dataFormat, numFormat))
 }
 
+// Vulkan has no BGRA16 format. Keep physical RGBA16 storage and exchange
+// the shader's red/blue exports instead of changing the image's format.
+func ColorExportRedBlueSwap(dataFormat, compSwap uint32) bool {
+	return dataFormat == gcn.GcnDataFormat16_16_16_16 && compSwap == 1
+}
+
 // TranslateComponentMapping maps GCN DataFormat and NumFormat to Vulkan VkFormat and byte size.
 func TranslateComponentMapping(dataFormat, numFormat, dstSelX, dstSelY, dstSelZ, dstSelW uint8) vk.ComponentMapping {
 	components := vk.ComponentMapping{
@@ -396,12 +403,27 @@ func TranslateComponentMapping(dataFormat, numFormat, dstSelX, dstSelY, dstSelZ,
 			A: components.R,
 		}
 	case gcn.GcnDataFormat4_4_4_4:
-		components = vk.ComponentMapping{
-			R: components.G,
-			G: components.B,
-			B: components.A,
-			A: components.R,
+		// GCN X/Y/Z/W occupy low-to-high nibbles; Vulkan R4G4B4A4
+		// decodes them as A/B/G/R. Compose each guest selector with that
+		// mapping, preserving output locations and constant selectors.
+		remap := func(component vk.ComponentSwizzle) vk.ComponentSwizzle {
+			switch component {
+			case vk.ComponentSwizzleR:
+				return vk.ComponentSwizzleA
+			case vk.ComponentSwizzleG:
+				return vk.ComponentSwizzleB
+			case vk.ComponentSwizzleB:
+				return vk.ComponentSwizzleG
+			case vk.ComponentSwizzleA:
+				return vk.ComponentSwizzleR
+			default:
+				return component
+			}
 		}
+		components.R = remap(components.R)
+		components.G = remap(components.G)
+		components.B = remap(components.B)
+		components.A = remap(components.A)
 	case gcn.GcnDataFormat8, gcn.GcnDataFormat8_8, gcn.GcnDataFormat16_16:
 		if components.R == vk.ComponentSwizzleA {
 			components.R = vk.ComponentSwizzleR

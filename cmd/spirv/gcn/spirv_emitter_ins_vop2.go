@@ -50,6 +50,20 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resSum, false)
 		cond := b.EmitINotEqual(ctx.GetId(BlockContextIdTypeBool), resCarry, ctx.GetConstId(ConstIdUint0))
 		emitComparisonResultUpdate(b, ctx, cond, details.Sdst)
+	case gcnSpec.Vop2OpAddcU32:
+		typeUint, typeUint64 := ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeUint64)
+		x := ctx.GetOperandUintValue(b, details.Src0, instr.Literal)
+		y := ctx.GetOperandUintValue(b, details.Src1, instr.Literal)
+		maskOperand := uint32(gcnSpec.OpVccLo)
+		if instr.Encoding == gcnSpec.EncVOP3 {
+			maskOperand = details.Src2
+		}
+		maskLo, maskHi := ctx.GetOperand64Value(b, maskOperand, 0)
+		lane := b.EmitLoad(typeUint, ctx.GetId(BlockContextIdSubgroupLocalInvocationId))
+		carryIn := emitLaneCarry(b, typeUint, typeUint64, ctx.Pack64(b, maskLo, maskHi), lane)
+		result, carryOut := emitAddcU32(b, typeUint, typeUint64, ctx.GetId(BlockContextIdTypeBool), x, y, carryIn)
+		ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, result)
+		emitComparisonResultUpdate(b, ctx, carryOut, details.Sdst)
 	case gcnSpec.Vop2OpSubI32:
 		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
@@ -157,6 +171,14 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		cnt := b.EmitBitCount(typeUint, val0)
 		resU := b.EmitIAdd(typeUint, cnt, val1)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
+	case gcnSpec.Vop2OpMbcntLoU32B32, gcnSpec.Vop2OpMbcntHiU32B32:
+		typeUint := ctx.GetId(BlockContextIdTypeUint)
+		mask := ctx.GetOperandValue(b, details.Src0, instr.Literal)
+		accumulator := ctx.GetOperandValue(b, details.Src1, 0)
+		lane := b.EmitLoad(typeUint, ctx.GetId(BlockContextIdSubgroupLocalInvocationId))
+		result := emitMaskedBitCount(b, typeUint, ctx.GetId(BlockContextIdTypeUint64), mask, accumulator, lane,
+			details.Op == gcnSpec.Vop2OpMbcntHiU32B32)
+		ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, result)
 	case gcnSpec.Vop2OpMinU32:
 		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
@@ -252,4 +274,30 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	default:
 		panic(fmt.Sprintf("unknown vop2 op %s", gcnSpec.Mnemotics[gcnSpec.EncVOP2][details.Op]))
 	}
+}
+
+func emitLaneCarry(b *SpvBuilder, typeUint, typeUint64, mask, lane SpirvId) SpirvId {
+	shifted := b.EmitShiftRightLogical(typeUint64, mask, b.EmitUConvert(typeUint64, lane))
+	return b.EmitUConvert(typeUint, b.EmitBitwiseAnd(typeUint64, shifted, b.EmitConstantUint64(typeUint64, 1)))
+}
+
+func emitAddcU32(b *SpvBuilder, typeUint, typeUint64, typeBool, x, y, carryIn SpirvId) (SpirvId, SpirvId) {
+	sum := b.EmitIAdd(typeUint64, b.EmitUConvert(typeUint64, x), b.EmitUConvert(typeUint64, y))
+	sum = b.EmitIAdd(typeUint64, sum, b.EmitUConvert(typeUint64, carryIn))
+	carryOut := b.EmitUGreaterThan(typeBool, sum, b.EmitConstantUint64(typeUint64, 0xffffffff))
+
+	return b.EmitUConvert(typeUint, sum), carryOut
+}
+
+// MBCNT counts source-mask bits below the current lane in the selected half of a 64-lane wave.
+func emitMaskedBitCount(b *SpvBuilder, typeUint, typeUint64, mask, accumulator, lane SpirvId, high bool) SpirvId {
+	one := b.EmitConstantUint64(typeUint64, 1)
+	belowLane := b.EmitISub(typeUint64, b.EmitShiftLeftLogical(typeUint64, one, lane), one)
+	if high {
+		belowLane = b.EmitShiftRightLogical(typeUint64, belowLane, b.EmitConstantUint(typeUint, 32))
+	}
+	selectedHalf := b.EmitUConvert(typeUint, belowLane)
+	count := b.EmitBitCount(typeUint, b.EmitBitwiseAnd(typeUint, mask, selectedHalf))
+
+	return b.EmitIAdd(typeUint, count, accumulator)
 }

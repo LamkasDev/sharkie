@@ -9,8 +9,6 @@ import (
 )
 
 func TranslateDepthControl(depthControl reg.DbDepthControl, stencilControl reg.DbStencilControl, stencilRefMask reg.DbStencilrefmask, stencilRefMaskBf reg.DbStencilrefmaskBf, renderControl reg.DbRenderControl) vk.PipelineDepthStencilStateCreateInfo {
-	backfaceEnable := depthControl.BackfaceEnable()
-
 	frontState := vk.StencilOpState{
 		FailOp:      TranslateStencilOp(stencilControl.Stencilfail()),
 		PassOp:      TranslateStencilOp(stencilControl.Stencilzpass()),
@@ -18,9 +16,10 @@ func TranslateDepthControl(depthControl reg.DbDepthControl, stencilControl reg.D
 		CompareOp:   TranslateCompareOp(depthControl.Stencilfunc()),
 		CompareMask: stencilRefMask.Stencilmask(),
 		WriteMask:   stencilRefMask.Stencilwritemask(),
-		Reference:   stencilRefMask.Stenciltestval(),
+		Reference:   stencilReference(depthControl.Stencilfunc(), stencilRefMask.Stencilmask(), stencilRefMask.Stenciltestval(), stencilRefMask.Stencilopval(), stencilControl.Stencilfail(), stencilControl.Stencilzpass(), stencilControl.Stencilzfail()),
 	}
 
+	backfaceEnable := depthControl.BackfaceEnable()
 	var backState vk.StencilOpState
 	if backfaceEnable {
 		backState = vk.StencilOpState{
@@ -30,11 +29,12 @@ func TranslateDepthControl(depthControl reg.DbDepthControl, stencilControl reg.D
 			CompareOp:   TranslateCompareOp(depthControl.StencilfuncBf()),
 			CompareMask: stencilRefMaskBf.StencilmaskBf(),
 			WriteMask:   stencilRefMaskBf.StencilwritemaskBf(),
-			Reference:   stencilRefMaskBf.StenciltestvalBf(),
+			Reference:   stencilReference(depthControl.StencilfuncBf(), stencilRefMaskBf.StencilmaskBf(), stencilRefMaskBf.StenciltestvalBf(), stencilRefMaskBf.StencilopvalBf(), stencilControl.StencilfailBf(), stencilControl.StencilzpassBf(), stencilControl.StencilzfailBf()),
 		}
 	} else {
 		backState = frontState
 	}
+
 	// Draw performs an explicit Vulkan stencil clear. The guest clear draw
 	// must not subsequently replace that value with its stencil reference.
 	if renderControl.StencilClearEnable() {
@@ -54,6 +54,37 @@ func TranslateDepthControl(depthControl reg.DbDepthControl, stencilControl reg.D
 		Front:                 frontState,
 		Back:                  backState,
 	}
+}
+
+func stencilReference(compare, mask, testValue, opValue, fail, pass, depthFail uint32) uint32 {
+	// GCN has separate test and operation values; Vulkan shares one reference.
+	// Consider only operations reachable through the stencil comparison.
+	ops := []uint32{fail, pass, depthFail}
+	if compare == 7 { // ALWAYS.
+		ops = ops[1:]
+	} else if compare == 0 { // NEVER.
+		ops = ops[:1]
+	}
+	usesOpValue := false
+	for _, op := range ops {
+		if op == 4 { // STENCIL_REPLACE_OP.
+			usesOpValue = true
+		}
+		if op == 3 && testValue != opValue { // STENCIL_REPLACE_TEST.
+			return testValue
+		}
+		if op == 2 && opValue != 0xFF { // STENCIL_ONES.
+			return testValue
+		}
+	}
+
+	// Preserve comparisons when they depend on the reference. Mixed replacement
+	// values need a separate emulation path, so retain the test reference there.
+	if usesOpValue && (compare == 0 || compare == 7 || testValue&mask == opValue&mask) {
+		return opValue
+	}
+
+	return testValue
 }
 
 func TranslateCompareOp(op uint32) vk.CompareOp {

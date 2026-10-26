@@ -36,8 +36,10 @@ func (t *GpuTranslator) memorySyncWorker() {
 func (t *GpuTranslator) WriteData(command *gpu.LiverpoolWriteData) {
 	frame := t.currentGuestFrame
 	t.commandBuffer.OnComplete = append(t.commandBuffer.OnComplete, func() {
-		dstSlice := unsafe.Slice((*uint32)(unsafe.Pointer(command.Address)), len(command.Data))
-		copy(dstSlice, command.Data)
+		if len(command.Data) != 0 {
+			dstSlice := unsafe.Slice((*uint32)(unsafe.Pointer(command.Address)), len(command.Data))
+			copy(dstSlice, command.Data)
+		}
 		if logger.LogRendererInternal {
 			logger.Printf("[%s] wrote %s bytes to %s.\n",
 				color.Blue.Sprintf("Frame %d", frame),

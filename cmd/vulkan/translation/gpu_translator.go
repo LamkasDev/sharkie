@@ -116,6 +116,7 @@ type GpuTranslator struct {
 	activeClipControl               uint32
 	activePrimType                  uint32
 	activeCbMode                    uint32
+	activeColorExportSwapMask       uint32
 	activeClearWord0                uint32
 	activeClearWord1                uint32
 	activeCbFormat                  uint32
@@ -491,6 +492,7 @@ func (t *GpuTranslator) ResetFrameState(frame uint64) {
 	t.activeClipControl = 0
 	t.activePrimType = 0
 	t.activeCbMode = 0
+	t.activeColorExportSwapMask = 0
 	t.activeDynamicState = nil
 	t.activeVertexShader = nil
 	t.activeFragmentShader = nil
@@ -568,7 +570,9 @@ func (t *GpuTranslator) Translate(frame uint64, stream *gpu.LiverpoolCommandStre
 func (t *GpuTranslator) BeforeTranslate() {
 	if t.currentGuestFrame == 0 {
 		t.ensureGpuCommandBuffer()
-		t.createDummyTextures()
+		if err := t.createDummyTextures(); err != nil {
+			panic(err)
+		}
 	}
 	t.globalDescriptorPool.Reset(t.currentGuestFrame)
 	t.imageDescriptorPool.Reset(t.currentGuestFrame)

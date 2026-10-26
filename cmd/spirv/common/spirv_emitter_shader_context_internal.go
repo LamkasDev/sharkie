@@ -15,10 +15,11 @@ type SpirvShaderKey struct {
 type SpirvShaderContext interface{}
 
 type SpirvVertexShaderContext struct {
-	ClipDistEnable uint8
-	CullDistEnable uint8
-	VsExportCount  uint32
-	MubufFormats   []SpirvMubufFormat
+	ClipDistEnable        uint8
+	CullDistEnable        uint8
+	PositionExportControl uint32
+	VsExportCount         uint32
+	MubufFormats          []SpirvMubufFormat
 
 	FetchShaderAddress      uintptr
 	FetchShaderInstructions []*gcnSpec.Instruction `hsp:"-"`

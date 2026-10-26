@@ -66,7 +66,15 @@ func (t *GpuTranslator) GetSurface(descriptor spirvStructs.ImageDescriptor, comp
 			logger.Printf("failed to upload image: %v\n", err)
 		}
 	}
-	return surface, nil
+	t.EndRenderPass()
+	if err := image.UploadToVkImage(t.handles, t.commandBuffer, t.GetLinearBuffer, t.currentGuestFrame); err != nil {
+		return err
+	}
+
+	// The uploaded clear pattern already defines the pixels. An implicit
+	// first-use attachment clear would overwrite it (including its alpha).
+	surface.ContentValid = true
+	return nil
 }
 
 func (t *GpuTranslator) GetSurfaceTexture(surface *vulkan.VulkanSurface) (imgui.TextureRef, error) {

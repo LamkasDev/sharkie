@@ -90,6 +90,7 @@ const (
 	BlockContextIdPtrPsbV3Uint
 	BlockContextIdPtrPsbV4Uint
 	BlockContextIdPtrFnUint
+	BlockContextIdPtrOutFloat
 	BlockContextIdPtrImageUint
 	BlockContextIdPtrImageInt
 
@@ -108,6 +109,8 @@ const (
 
 	// Pipeline outputs.
 	BlockContextIdPosOut
+	BlockContextIdClipDistanceOut
+	BlockContextIdCullDistanceOut
 	BlockContextIdFragDepthOut
 	BlockContextIdColorOut0
 	BlockContextIdColorOut1

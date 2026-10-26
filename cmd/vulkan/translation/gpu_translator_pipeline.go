@@ -19,6 +19,7 @@ import (
 
 func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) {
 	t.activeCbMode = bind.RtColorControl.Mode()
+	t.activeColorExportSwapMask = colorExportSwapMask(bind)
 	rtAddress := bind.ColorTargets[0].Base.Address()
 	dbAddress := bind.DbZWriteBase.Address()
 	if t.activeCbMode == reg.CbModeFmaskDecompress {
@@ -188,7 +189,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		SpiShaderZFormat:          bind.SpiShaderZFormat,
 		SpiVsOutConfig:            bind.SpiVsOutConfig,
 		PaClVsOutCntl:             bind.PaClVsOutCntl,
-		CbTargetMask:              bind.RtTargetMask,
+		CbTargetMask:              colorTargetWriteMask(bind.RtTargetMask, t.activeColorExportSwapMask),
 		CbShaderMask:              bind.CbShaderMask,
 		CbColorControl:            bind.RtColorControl,
 		PaSuPolyOffsetClamp:       bind.PaSuPolyOffsetClamp,
@@ -231,6 +232,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	if depthSurface != nil {
 		depthSurface.ImageView.Image.BarrierDepthStencilAttachment(t.commandBuffer)
 		depthLoad, stencilLoad := depthStencilLoadOps(depthSurface, frame, bind.DbDepthControl, bind.DbRenderControl)
+		t.LogDebug("  Depth/stencil attachment: depthLoad=%d stencilLoad=%d depthValid=%t stencilValid=%t", depthLoad, stencilLoad, depthSurface.DepthContentValid, depthSurface.StencilContentValid)
 
 		clearDepth := vk.ClearValue{}
 		clearDepthVal := math.Float32frombits(bind.DbDepthClearValue)

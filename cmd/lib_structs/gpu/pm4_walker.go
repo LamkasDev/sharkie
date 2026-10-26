@@ -23,6 +23,7 @@ func (l *Liverpool) SetupPM4Handlers() {
 
 	l.PM4Handlers[PM4_IT_WRITE_DATA] = l.handleWriteData
 	l.PM4Handlers[PM4_WRITE_CONST_RAM] = l.handleWriteConstRam
+	l.PM4Handlers[PM4_DUMP_CONST_RAM] = l.handleDumpConstRam
 	l.PM4Handlers[PM4_IT_DMA_DATA] = l.handleDmaData
 
 	l.PM4Handlers[PM4_IT_DRAW_INDEX_AUTO] = l.handleDrawIndexAuto
@@ -39,6 +40,9 @@ func (l *Liverpool) SetupPM4Handlers() {
 	l.PM4Handlers[PM4_IT_EVENT_WRITE_EOP] = l.handleEventWriteEop
 	l.PM4Handlers[PM4_IT_EVENT_WRITE_EOS] = l.handleEventWriteEos
 	l.PM4Handlers[PM4_IT_WAIT_ON_DE_COUNTER_DIFF] = l.handleWaitOnDeCounterDiff
+	l.PM4Handlers[PM4_IT_INCREMENT_CE_COUNTER] = l.handleIncrementCeCounter
+	l.PM4Handlers[PM4_IT_INCREMENT_DE_COUNTER] = l.handleIncrementDeCounter
+	l.PM4Handlers[PM4_IT_WAIT_ON_CE_COUNTER] = l.handleWaitOnCeCounter
 	l.PM4Handlers[PM4_IT_DISPATCH_DIRECT] = l.handleDispatchDirect
 }
 
@@ -50,6 +54,29 @@ func (l *Liverpool) Walk(ringWork *RingWork, graphicsStream, computeStream *Live
 	computeStream.Reset()
 	resetUserDataSnapshots()
 	asm.GCFence.Store(true)
+	defer asm.GCFence.Store(false)
+	if len(ringWork.Ordered) != 0 {
+		var constants []PM4IndirectBuffer
+		for _, entry := range ringWork.Ordered {
+			if entry.RingName == "COM" {
+				constants = append(constants, entry.Buffer)
+				continue
+			}
+			l.constantEngine = constantEngineState{buffers: constants}
+			l.resumeConstantEngine(computeStream, false)
+			l.walkIndirectBuffer(graphicsStream, entry.Buffer)
+			l.resumeConstantEngine(computeStream, false)
+			constants = nil
+		}
+		if len(constants) != 0 {
+			l.constantEngine = constantEngineState{buffers: constants}
+			l.resumeConstantEngine(computeStream, false)
+		}
+		l.constantEngine = constantEngineState{}
+		return
+	}
+	l.constantEngine = constantEngineState{buffers: ringWork.ComputeRing.Pending}
+	l.resumeConstantEngine(computeStream, false)
 
 	for i, buffer := range ringWork.GraphicsRing.Pending {
 		if logger.LogRendererInternal {
@@ -61,21 +88,11 @@ func (l *Liverpool) Walk(ringWork *RingWork, graphicsStream, computeStream *Live
 		}
 		l.walkIndirectBuffer(graphicsStream, buffer)
 	}
-	for i, buffer := range ringWork.ComputeRing.Pending {
-		if logger.LogRendererInternal {
-			logger.Printf("[%s] walking COM pm4 buffer %s (length=%s).\n",
-				color.Green.Sprint("PM4"),
-				color.Green.Sprintf("%d", i),
-				color.Green.Sprintf("%d", buffer.SizeDW),
-			)
-		}
-		l.walkIndirectBuffer(computeStream, buffer)
-	}
+	l.resumeConstantEngine(computeStream, false)
+	l.constantEngine = constantEngineState{}
 	if logger.LogRendererInternal {
 		logger.Printf("[%s] finished walking pm4 buffers.\n", color.Green.Sprint("PM4"))
 	}
-
-	asm.GCFence.Store(false)
 }
 
 func (l *Liverpool) walkIndirectBuffer(stream *LiverpoolCommandStream, buffer PM4IndirectBuffer) {
@@ -276,7 +293,7 @@ func (l *Liverpool) handleEventWriteEop(stream *LiverpoolCommandStream, payload 
 	var data []uint32
 	switch (payload[2] >> 29) & 0x7 {
 	case 0: // No write.
-		return
+		// Interrupt-only EOP packets still need a completion callback.
 	case 1: // 32-bit value.
 		data = []uint32{payload[3]}
 	case 2: // 64-bit value.
@@ -304,11 +321,15 @@ func (l *Liverpool) handleEventWriteEos(stream *LiverpoolCommandStream, payload 
 }
 
 func (l *Liverpool) handleEventWriteEopEos(stream *LiverpoolCommandStream, kind string, addrLow, addrHighAndSel uint32, data []uint32) {
+	signalEop := kind == "eop" && (addrHighAndSel>>24)&0x3 != 0
+	if len(data) == 0 && !signalEop {
+		return
+	}
 	// Get address of destination.
 	addressLow := uint64(addrLow)
 	addressHigh := uint64(addrHighAndSel & 0xFFFF)
 	address := uintptr(addressLow | (addressHigh << 32))
-	if address == 0 {
+	if address == 0 && len(data) != 0 {
 		logger.Printf("[%s] failed write %s data invalid address.\n",
 			color.Green.Sprintf("PM4-%s", stream.Name),
 			color.Blue.Sprint(kind),
@@ -321,10 +342,8 @@ func (l *Liverpool) handleEventWriteEopEos(stream *LiverpoolCommandStream, kind 
 		LiverpoolWriteDataInternal: LiverpoolWriteDataInternal{
 			Address: address,
 			Data:    data,
+			Eop:     signalEop,
 		},
-	}
-	if kind == "eop" {
-		writeData.Eop = true
 	}
 
 	// Add to command stream.
@@ -353,6 +372,6 @@ func (l *Liverpool) handleWaitOnDeCounterDiff(stream *LiverpoolCommandStream, pa
 		)
 		return
 	}
-	// diff := payload[0] & 0xFF
-	// TODO: this
+	// CE waits are serviced by resumeConstantEngine without blocking the
+	// render worker, so the draw engine can advance its counter.
 }

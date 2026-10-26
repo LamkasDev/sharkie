@@ -21,7 +21,9 @@ type VulkanSurface struct {
 	FirstUse bool
 
 	// ContentValid tracks whether the surface has valid content.
-	ContentValid bool
+	ContentValid        bool
+	DepthContentValid   bool
+	StencilContentValid bool
 
 	// FrameUsed tracks the last frame this surface was used in.
 	FrameUsed        uint64

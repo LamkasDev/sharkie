@@ -2,10 +2,14 @@ package gcn
 
 import (
 	"fmt"
+	"math/bits"
+
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
 	"github.com/LamkasDev/sharkie/cmd/spirv/spec"
+	"github.com/LamkasDev/sharkie/cmd/spirv/structs"
 )
 
 func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
@@ -65,8 +69,13 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		outId = ctx.GetId(BlockContextIdFragDepthOut)
 	case details.Target == 9: // Null
 		return
-	case details.Target >= 12 && details.Target <= 15: // Position 0..3
+	case details.Target == 12: // Position 0
 		outId = ctx.GetId(BlockContextIdPosOut)
+	case details.Target >= 13 && details.Target <= 15: // Position 1..3
+		if ctx.Stage == gcn.GcnShaderStageVertex {
+			emitVertexDistanceExport(b, details, comps, ctx)
+		}
+		return
 	case details.Target >= 32 && details.Target <= 63: // Param 0..31
 		outId = ctx.GetId(BlockContextIdParamOut0 + SpirvId(details.Target-32))
 	default:
@@ -76,7 +85,7 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		return // Not declared for this stage.
 	}
 
-	// Store to target.
+	// Handle non-vec4 targets.
 	idZeroF := ctx.GetConstId(ConstIdFloat0)
 	idOneF := ctx.GetConstId(ConstIdFloat1)
 	switch {
@@ -85,55 +94,106 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		if details.En&1 != 0 {
 			b.EmitStore(outId, comps[0])
 		}
-	default:
-		// Other targets are vec4.
-		for i := range comps {
-			if comps[i] == 0 {
-				if details.Target <= 7 && i == 3 { // MRT alpha
-					comps[i] = idOneF
-				} else {
-					comps[i] = idZeroF
+		return
+	}
+
+	// Prepare vec4 components.
+	for i := range comps {
+		if comps[i] == 0 {
+			if details.Target <= 7 && i == 3 { // MRT alpha
+				comps[i] = idOneF
+			} else {
+				comps[i] = idZeroF
+			}
+		} else if details.Target >= 12 && details.Target <= 15 { // Position 0..3
+			isNaN := b.EmitFUnordNotEqual(typeBool, comps[i], comps[i])
+			defaultValue := idZeroF
+			if i == 3 {
+				defaultValue = idOneF
+			}
+			comps[i] = b.EmitSelect(typeFloat, isNaN, defaultValue, comps[i])
+		}
+	}
+
+	// Pre-process based on target.
+	switch {
+	case details.Target <= 7:
+		control := ctx.LoadPushConstantValue(b, PushConstantVteControl)
+		swap := ctx.TestMask(b, control, 1<<(structs.FragmentColorSwapShift+details.Target))
+		red, blue := comps[0], comps[2]
+		comps[0] = b.EmitSelect(typeFloat, swap, blue, red)
+		comps[2] = b.EmitSelect(typeFloat, swap, red, blue)
+	case details.Target >= 12 && details.Target <= 15:
+		// Adjust Z based on DX_CLIP_SPACE_DEF (bit 19).
+		// In Vulkan, clip space depth is [0, W]. If OpenGL [-W, W] is used, map to [0, W].
+		// Z_vulkan = (Z_gl + W) / 2.0
+		clipControl := ctx.LoadPushConstantValue(b, PushConstantClipControl)
+		dxClipSpaceDef := ctx.TestMask(b, clipControl, 1<<19)
+
+		zGl := comps[2]
+		zGlPlusW := b.EmitFAdd(typeFloat, zGl, comps[3])
+		halfW := b.EmitFDiv(typeFloat, zGlPlusW, ctx.GetConstId(ConstIdFloat2))
+		comps[2] = b.EmitSelect(typeFloat, dxClipSpaceDef, zGl, halfW)
+
+		// CLIP_DISABLE (bit 16): skip view-volume clipping.
+		// wnd = pos * scale + offset; ndc = wnd / 8192 - 1
+		clipDisable := ctx.TestMask(b, clipControl, 1<<16)
+		xScale := ctx.LoadPushConstantValue(b, PushConstantVpXScale)
+		xOffset := ctx.LoadPushConstantValue(b, PushConstantVpXOffset)
+		yScale := ctx.LoadPushConstantValue(b, PushConstantVpYScale)
+		yOffset := ctx.LoadPushConstantValue(b, PushConstantVpYOffset)
+		halfWindow := b.EmitConstantFloat(typeFloat, 8192.0)
+		wndX := b.EmitFAdd(typeFloat, b.EmitFMul(typeFloat, comps[0], xScale), xOffset)
+		wndY := b.EmitFAdd(typeFloat, b.EmitFMul(typeFloat, comps[1], yScale), yOffset)
+		ndcX := b.EmitFSub(typeFloat, b.EmitFDiv(typeFloat, wndX, halfWindow), idOneF)
+		ndcY := b.EmitFSub(typeFloat, b.EmitFDiv(typeFloat, wndY, halfWindow), idOneF)
+		comps[0] = b.EmitSelect(typeFloat, clipDisable, ndcX, comps[0])
+		comps[1] = b.EmitSelect(typeFloat, clipDisable, ndcY, comps[1])
+	}
+
+	// Store result.
+	vec := b.EmitCompositeConstruct(typeV4Float, comps[0], comps[1], comps[2], comps[3])
+	b.EmitStore(outId, vec)
+}
+
+// POS1..3 carry enabled miscellaneous and clip/cull vectors in register order;
+// they are separate outputs and must never overwrite the POS0 position.
+func emitVertexDistanceExport(b *SpvBuilder, details *gcnSpec.ExpDetails, comps [4]SpirvId, ctx *SpirvBlockContext) {
+	vertex := ctx.Context.(SpirvVertexShaderContext)
+	target := uint32(13)
+	for vector, enable := range []uint32{1 << 21, 1 << 22, 1 << 23} {
+		if vertex.PositionExportControl&enable == 0 {
+			continue
+		}
+		if target != details.Target {
+			target++
+			continue
+		}
+		if vector == 0 {
+			return
+		} // Miscellaneous outputs are not position.
+
+		base := uint32((vector - 1) * 4)
+		for component, value := range comps {
+			if value == 0 {
+				continue
+			}
+			bit := base + uint32(component)
+			for _, output := range []struct {
+				id   SpirvId
+				mask uint8
+			}{
+				{BlockContextIdClipDistanceOut, vertex.ClipDistEnable},
+				{BlockContextIdCullDistanceOut, vertex.CullDistEnable},
+			} {
+				if output.mask&(1<<bit) == 0 {
+					continue
 				}
-			} else if details.Target >= 12 && details.Target <= 15 { // Position 0..3
-				isNaN := b.EmitFUnordNotEqual(typeBool, comps[i], comps[i])
-				defaultValue := idZeroF
-				if i == 3 {
-					defaultValue = idOneF
-				}
-				comps[i] = b.EmitSelect(typeFloat, isNaN, defaultValue, comps[i])
+				index := uint32(bits.OnesCount8(output.mask & uint8((1<<bit)-1)))
+				ptr := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrOutFloat), ctx.GetId(output.id), b.EmitConstantUint(ctx.GetId(BlockContextIdTypeUint), index))
+				b.EmitStore(ptr, value)
 			}
 		}
-		if details.Target >= 12 && details.Target <= 15 {
-			// Adjust Z based on DX_CLIP_SPACE_DEF (Bit 19 of PA_CL_CLIP_CNTL: 0 = [-W, W], 1 = [0, W]).
-			// In Vulkan, clip space depth is [0, W]. If OpenGL [-W, W] is used, map to [0, W]:
-			// Z_vulkan = (Z_gl + W) / 2.0
-			clipControl := ctx.LoadPushConstantValue(b, PushConstantClipControl)
-			dxClipSpaceDef := ctx.TestMask(b, clipControl, 1<<19)
-
-			zGl := comps[2]
-			zGlPlusW := b.EmitFAdd(typeFloat, zGl, comps[3])
-			halfW := b.EmitFDiv(typeFloat, zGlPlusW, ctx.GetConstId(ConstIdFloat2))
-			comps[2] = b.EmitSelect(typeFloat, dxClipSpaceDef, zGl, halfW)
-
-			// CLIP_DISABLE (bit 16): skip view-volume clipping. Hardware still applies the
-			// viewport transform, then rasterizes in a 16384x16384 window. Convert exported
-			// positions to NDC of that window so Vulkan's clip volume doesn't drop them.
-			// wnd = pos * scale + offset; ndc = wnd / 8192 - 1
-			clipDisable := ctx.TestMask(b, clipControl, 1<<16)
-			xScale := ctx.LoadPushConstantValue(b, PushConstantVpXScale)
-			xOffset := ctx.LoadPushConstantValue(b, PushConstantVpXOffset)
-			yScale := ctx.LoadPushConstantValue(b, PushConstantVpYScale)
-			yOffset := ctx.LoadPushConstantValue(b, PushConstantVpYOffset)
-			halfWindow := b.EmitConstantFloat(typeFloat, 8192.0)
-			wndX := b.EmitFAdd(typeFloat, b.EmitFMul(typeFloat, comps[0], xScale), xOffset)
-			wndY := b.EmitFAdd(typeFloat, b.EmitFMul(typeFloat, comps[1], yScale), yOffset)
-			ndcX := b.EmitFSub(typeFloat, b.EmitFDiv(typeFloat, wndX, halfWindow), idOneF)
-			ndcY := b.EmitFSub(typeFloat, b.EmitFDiv(typeFloat, wndY, halfWindow), idOneF)
-			comps[0] = b.EmitSelect(typeFloat, clipDisable, ndcX, comps[0])
-			comps[1] = b.EmitSelect(typeFloat, clipDisable, ndcY, comps[1])
-		}
-
-		vec := b.EmitCompositeConstruct(typeV4Float, comps[0], comps[1], comps[2], comps[3])
-		b.EmitStore(outId, vec)
+		return
 	}
 }

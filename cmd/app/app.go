@@ -335,6 +335,8 @@ func (app *Application) VulkanDeviceCreateNext() unsafe.Pointer {
 		Features: vk.PhysicalDeviceFeatures{
 			ShaderInt16:                          vk.True,
 			ShaderInt64:                          vk.True,
+			ShaderClipDistance:                   vk.True,
+			ShaderCullDistance:                   vk.True,
 			SampleRateShading:                    vk.True,
 			IndependentBlend:                     vk.True,
 			GeometryShader:                       vk.True,

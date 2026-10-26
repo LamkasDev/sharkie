@@ -158,12 +158,17 @@ func (t *Thread) enterGuest() {
 }
 
 func (t *Thread) Setup() {
-	asm.SetThreadContext(asm.NewThreadContext(uintptr(unsafe.Pointer(t)), t.Stack.CurrentPointer, true))
+	ctx := asm.NewThreadContext(uintptr(unsafe.Pointer(t)), t.Stack.CurrentPointer, true)
+	ctx.GuestStackLow = t.Stack.Address
+	ctx.GuestStackHigh = t.Stack.Address + uintptr(t.Stack.Size)
+	asm.SetThreadContext(ctx)
 	sys_struct.SetTlsSlot(asm.PlaystationTlsSlot, uintptr(unsafe.Pointer(t.Tcb)))
 }
 
 func (t *Thread) SetupFake() {
 	ctx := asm.NewThreadContext(uintptr(unsafe.Pointer(t)), t.Stack.CurrentPointer, false)
+	ctx.GuestStackLow = t.Stack.Address
+	ctx.GuestStackHigh = t.Stack.Address + uintptr(t.Stack.Size)
 	ctx.IsException = true
 	asm.SetThreadContext(ctx)
 	sys_struct.SetTlsSlot(asm.PlaystationTlsSlot, uintptr(unsafe.Pointer(t.Tcb)))

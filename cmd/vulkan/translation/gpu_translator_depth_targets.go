@@ -12,17 +12,19 @@ import (
 func depthStencilLoadOps(surface *vulkan.VulkanSurface, frame uint64, control reg.DbDepthControl, render reg.DbRenderControl) (depth, stencil vk.AttachmentLoadOp) {
 	depth, stencil = vk.AttachmentLoadOpLoad, vk.AttachmentLoadOpLoad
 	if control.ZEnable() || control.ZWriteEnable() || render.DepthClearEnable() {
-		if surface.DepthFrameUsed < frame {
+		if !surface.DepthContentValid {
 			depth = vk.AttachmentLoadOpClear
-			surface.DepthFrameUsed = frame
+			surface.DepthContentValid = true
 		}
+		surface.DepthFrameUsed = frame
 		surface.FrameUsed = frame
 	}
 	if control.StencilEnable() || render.StencilClearEnable() {
-		if surface.StencilFrameUsed < frame {
+		if !surface.StencilContentValid {
 			stencil = vk.AttachmentLoadOpClear
-			surface.StencilFrameUsed = frame
+			surface.StencilContentValid = true
 		}
+		surface.StencilFrameUsed = frame
 		surface.FrameUsed = frame
 	}
 	return

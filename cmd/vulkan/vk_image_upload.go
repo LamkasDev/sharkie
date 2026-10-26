@@ -73,9 +73,8 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 		texOffset := vk.DeviceSize(texOffsetBase) + vk.DeviceSize(image.Layouts[mipLevel].Offset)
 
 		// Prepare detile pipeline.
-		isMicro := !isMacroTiledMode(image.FirstDescriptor.TilingIndex)
-		isDisplayMicro := usesDisplayMicroTiling(image.FirstDescriptor.TilingIndex)
-		pipeline, err := GetDetilePipeline(handles, int(tiledDimensions.Bpp), isMicro, isDisplayMicro, usesThickMicroTiling(image.FirstDescriptor.TilingIndex))
+		tilingIndex := tileModeForMip(image.FirstDescriptor, uint32(mipLevel), tiledDimensions.Bpp)
+		pipeline, err := GetDetilePipeline(handles, int(tiledDimensions.Bpp), tilingIndex)
 		if err != nil {
 			return err
 		}

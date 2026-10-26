@@ -11,8 +11,8 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
-func (t *GpuTranslator) createDummyTextures() {
-	createDummy := func(addr uintptr, imgType uint32) *vulkan.VulkanSurface {
+func (t *GpuTranslator) createDummyTextures() error {
+	createDummy := func(addr uintptr, imgType uint32) (*vulkan.VulkanSurface, error) {
 		descriptor := spirvStructs.ImageDescriptor{
 			BaseAddress: addr,
 			Width:       1, Height: 1,
@@ -24,29 +24,40 @@ func (t *GpuTranslator) createDummyTextures() {
 		size := vulkan.DescriptorGuestSize(descriptor)
 		data, err := syscall.Mmap(-1, 0, int(size), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
 		if err != nil {
-			fmt.Printf("failed to map dummy texture memory: %v\n", err)
-			return nil
+			return nil, fmt.Errorf("map dummy texture memory: %w", err)
 		}
 		descriptor.BaseAddress = uintptr(unsafe.Pointer(&data[0]))
 		*(*uint32)(unsafe.Pointer(descriptor.BaseAddress)) = 0xFFFF00FF // magenta
 
-		surface, err := t.GetSurface(descriptor, 0)
+		// These fallback textures have host-only backing, outside the guest's
+		// direct allocations. Create their views without the guest attachment
+		// synchronization performed by GetSurface.
+		image, err, _ := t.GetImage(descriptor, 0, true)
 		if err != nil {
-			fmt.Printf("failed to create dummy texture: %v\n", err)
-			return nil
+			return nil, fmt.Errorf("create dummy image: %w", err)
 		}
-		return surface
+		surface, err := vulkan.CreateSurface(t.handles, vulkan.VulkanSurfaceRequest{Descriptor: descriptor, Image: image})
+		if err != nil {
+			return nil, fmt.Errorf("create dummy surface: %w", err)
+		}
+		surface.Address = descriptor.BaseAddress
+		t.surfacesMutex.Lock()
+		t.surfaces[descriptor.BaseAddress] = surface
+		t.surfacesMutex.Unlock()
+
+		return surface, nil
 	}
 
-	surface1D := createDummy(1, gcn2.GcnImageTypeColor1D)
-	surface2D := createDummy(0, gcn2.GcnImageTypeColor2D)
-	surface3D := createDummy(2, gcn2.GcnImageTypeColor3D)
-	surface2DArray := createDummy(3, gcn2.GcnImageTypeCubeOrArray)
-	if surface2D == nil || surface1D == nil || surface3D == nil || surface2DArray == nil {
-		return
+	var surfaces [4]*vulkan.VulkanSurface
+	for i, kind := range []uint32{gcn2.GcnImageTypeColor1D, gcn2.GcnImageTypeColor2D, gcn2.GcnImageTypeColor3D, gcn2.GcnImageTypeCubeOrArray} {
+		var err error
+		surfaces[i], err = createDummy(uintptr(i), kind)
+		if err != nil {
+			return fmt.Errorf("initialize fallback texture type %d: %w", kind, err)
+		}
 	}
+	surface1D, surface2D, surface3D, surface2DArray := surfaces[0], surfaces[1], surfaces[2], surfaces[3]
 	t.defaultSampler = surface2D.Sampler
-
 	t.initDescriptorSets(
 		surface2D.ImageView.ImageView,
 		surface1D.ImageView.ImageView,
@@ -54,6 +65,8 @@ func (t *GpuTranslator) createDummyTextures() {
 		surface2DArray.ImageView.ImageView,
 		surface2D.Sampler,
 	)
+
+	return nil
 }
 
 func (t *GpuTranslator) initDescriptorSets(view2D, view1D, view3D, view2DArray vk.ImageView, sampler vk.Sampler) {

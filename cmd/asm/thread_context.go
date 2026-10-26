@@ -56,6 +56,10 @@ type ThreadContext struct {
 	CallSavedR14 uintptr
 	CallSavedR15 uintptr
 
+	// Native guest stack bounds distinguish guest faults from host faults.
+	GuestStackLow  uintptr
+	GuestStackHigh uintptr
+
 	// Exception helpers share guest TLS, but do not own the suspended thread's
 	// execution state. Keep this after the fields addressed by assembly.
 	IsException bool

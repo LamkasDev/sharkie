@@ -13,6 +13,13 @@ func EmitVOPC(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	var cond SpirvId
 	switch details.Op {
 	// Float versions.
+	case gcnSpec.VopcOpCmpUF32, gcnSpec.VopcOpCmpxUF32, gcnSpec.VopcOpCmpOF32, gcnSpec.VopcOpCmpxOF32:
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		cond = emitUnorderedF32(b, typeBool, val0, val1)
+		if details.Op == gcnSpec.VopcOpCmpOF32 || details.Op == gcnSpec.VopcOpCmpxOF32 {
+			cond = b.EmitLogicalNot(typeBool, cond)
+		}
 	case gcnSpec.VopcOpCmpEqF32, gcnSpec.VopcOpCmpxEqF32:
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
@@ -149,11 +156,14 @@ func EmitVOPC(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 	// V_CMPX updates EXEC as well.
 	if details.IsVopcCmpx() {
-		resLo := ctx.GetGcnSgprId(b, details.Sdst)
-		resHi := ctx.GetGcnSgprId(b, details.Sdst+1)
+		resLo, resHi := ctx.GetOperand64Value(b, details.Sdst, 0)
 		ctx.StoreRegisterPointer(b, gcnSpec.OpExecLo, resLo)
 		ctx.StoreRegisterPointer(b, gcnSpec.OpExecHi, resHi)
 	}
+}
+
+func emitUnorderedF32(b *SpvBuilder, typeBool, x, y SpirvId) SpirvId {
+	return b.EmitLogicalOr(typeBool, b.EmitIsNan(typeBool, x), b.EmitIsNan(typeBool, y))
 }
 
 func emitComparisonResultUpdate(b *SpvBuilder, ctx *SpirvBlockContext, cond SpirvId, dst uint32) {

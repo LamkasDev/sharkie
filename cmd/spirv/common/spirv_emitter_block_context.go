@@ -25,6 +25,8 @@ type SpirvBlockContext struct {
 	Context SpirvShaderContext
 }
 
+const WorkgroupLdsBytes = uint32(32 * 1024)
+
 type ShaderResourceBinding struct {
 	Instruction  *gcnSpec.Instruction
 	Type         SpirvShaderResourceType
@@ -356,8 +358,11 @@ func (ctx *SpirvBlockContext) TranslateAddress(b *SpvBuilder, bindingIndex uint3
 	idBasePtr := b.EmitAccessChain(idPtrStorageUint64, idBufferVar, ctx.GetConstId(ConstIdUint0), idIndex)
 	idBase := b.EmitLoad(typeUint64, idBasePtr)
 
-	// Return base + offset.
-	return b.EmitIAdd(typeUint64, idBase, offset)
+	// Keep an unmapped base null even when the instruction adds an offset.
+	// Callers must branch around the physical-memory access in this case.
+	isMapped := b.EmitINotEqual(ctx.GetId(BlockContextIdTypeBool), idBase, ctx.GetConstId(ConstId64Uint0))
+
+	return b.EmitSelect(typeUint64, isMapped, b.EmitIAdd(typeUint64, idBase, offset), ctx.GetConstId(ConstId64Uint0))
 }
 
 // EmitDebugPrintfLane emits a debug printf only for a specific subgroup lane.

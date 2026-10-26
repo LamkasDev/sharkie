@@ -159,9 +159,8 @@ func libSceGnmDriver_sceGnmSubmitAndFlipCommandBuffersForWorkload(workloadId, co
 		)
 		return SCE_GNM_ERROR_INVALID_VALUE
 	}
-	GlobalLiverpool.SubmitCommandBuffers(buffers)
 
-	// Schedule the flip.
+	// Register the flip before submission.
 	flipResult := video_out.SceVideoOutSubmitEopFlip(uintptr(videoOutHandle), uintptr(bufferIndex), uintptr(flipMode), uintptr(flipArg), 0)
 	if flipResult != 0 {
 		logger.Printf("%-132s %s failed due to sceVideoOutSubmitEopFlip error.\n",
@@ -170,6 +169,7 @@ func libSceGnmDriver_sceGnmSubmitAndFlipCommandBuffersForWorkload(workloadId, co
 		)
 		return SCE_GNM_ERROR_INVALID_VALUE
 	}
+	GlobalLiverpool.SubmitCommandBuffers(buffers)
 
 	if logger.LogGraphics {
 		logger.Printf("%-132s %s submitted %s indirect buffers and requested flip.\n",
@@ -228,11 +228,7 @@ func libSceGnmDriver_sceGnmRequestFlipAndSubmitDoneForWorkload(ctxPtr, dcbPtr, r
 	buffer := NewPM4IndirectBuffer(dcbPtr, newDcbSizeDW*4, false)
 	buffers := []PM4IndirectBuffer{buffer}
 
-	// Submit buffers and wait.
-	GlobalLiverpool.SubmitCommandBuffers(buffers)
-	GlobalLiverpool.WaitIdleFinish()
-
-	// Schedule the flip.
+	// Register the flip before submission and before waiting for completion.
 	flipResult := video_out.SceVideoOutSubmitEopFlip(uintptr(videoOutHandle), uintptr(bufferIndex), uintptr(flipMode), uintptr(flipArg), 0)
 	if flipResult != 0 {
 		logger.Printf("%-132s %s failed due to sceVideoOutSubmitEopFlip error.\n",
@@ -241,6 +237,8 @@ func libSceGnmDriver_sceGnmRequestFlipAndSubmitDoneForWorkload(ctxPtr, dcbPtr, r
 		)
 		return SCE_GNM_ERROR_INVALID_VALUE
 	}
+	GlobalLiverpool.SubmitCommandBuffers(buffers)
+	GlobalLiverpool.WaitIdleFinish()
 
 	if logger.LogGraphics {
 		logger.Printf("%-132s %s requested flip and signaled done.\n",

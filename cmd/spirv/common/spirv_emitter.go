@@ -234,6 +234,13 @@ func (b *SpvBuilder) EmitImageFetch(resultType, image, coordinate SpirvId, mask 
 	return id
 }
 
+// EmitImageFetch emits OpImageGather and returns the result ID.
+func (b *SpvBuilder) EmitImageGather(resultType, sampledImage, coordinate, component SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpImageGather, uint32(resultType), uint32(id), uint32(sampledImage), uint32(coordinate), uint32(component))
+	return id
+}
+
 // EmitImageRead emits OpImageRead and returns the result ID.
 func (b *SpvBuilder) EmitImageRead(resultType, image, coordinate SpirvId) SpirvId {
 	id := b.AllocId()

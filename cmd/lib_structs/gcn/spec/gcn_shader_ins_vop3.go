@@ -217,6 +217,8 @@ func (details *Vop3Details) IsVOP3b() bool {
 		Vop3OpSubI32, Vop3OpSubbU32, Vop3OpSubbrevU32, Vop3OpSubrevI32,
 		Vop3OpDivScaleF32, Vop3OpDivScaleF64:
 		return true
+	case Vop3OpMadU64U32, Vop3OpMadI64I32:
+		return true
 	}
 
 	return false

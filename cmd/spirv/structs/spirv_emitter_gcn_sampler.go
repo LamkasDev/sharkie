@@ -3,16 +3,6 @@ package structs
 import "github.com/cespare/xxhash"
 
 func NewSamplerDescriptor(dwords []uint32) *SamplerDescriptor {
-	isSamplerZero := true
-	for i := range 4 {
-		if dwords[i] != 0 {
-			isSamplerZero = false
-		}
-	}
-	if isSamplerZero {
-		return nil
-	}
-
 	rawLodBias := int32(dwords[2] & 0x1FFF)
 	if (rawLodBias & 0x1000) != 0 {
 		rawLodBias |= ^0x1FFF

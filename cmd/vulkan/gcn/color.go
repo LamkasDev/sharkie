@@ -106,9 +106,11 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 	case gcn.GcnDataFormat16:
 		switch numFormat {
 		case gcn.GcnNumFormatUnorm:
-			r = float32(word0&0xFFFF) / 255.0
+			r = float32(word0&0xFFFF) / 65535.0
+		case gcn.GcnNumFormatSfloat:
+			r = float16.Frombits(uint16(word0)).Float32()
 		default:
-			panic("unhandled") // TODO:
+			panic("unhandled")
 		}
 	case gcn.GcnDataFormat32:
 		switch numFormat {
@@ -120,8 +122,8 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 	case gcn.GcnDataFormat16_16:
 		switch numFormat {
 		case gcn.GcnNumFormatSfloat:
-			r = float32(float16.Frombits(uint16(word0 & 0xFFFF)))
-			g = float32(float16.Frombits(uint16((word0 >> 16) & 0xFFFF)))
+			r = float16.Frombits(uint16(word0)).Float32()
+			g = float16.Frombits(uint16(word0 >> 16)).Float32()
 		default:
 			panic("unhandled")
 		}
@@ -178,15 +180,12 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 	case gcn.GcnDataFormat16_16_16_16:
 		switch numFormat {
 		case gcn.GcnNumFormatSfloat:
-			r = float32(float16.Frombits(uint16(word0 & 0xFFFF)))
-			g = float32(float16.Frombits(uint16((word0 >> 16) & 0xFFFF)))
-			b = float32(float16.Frombits(uint16(word1 & 0xFFFF)))
-			a = float32(float16.Frombits(uint16((word1 >> 16) & 0xFFFF)))
+			r = float16.Frombits(uint16(word0)).Float32()
+			g = float16.Frombits(uint16(word0 >> 16)).Float32()
+			b = float16.Frombits(uint16(word1)).Float32()
+			a = float16.Frombits(uint16(word1 >> 16)).Float32()
 		default:
 			panic("unhandled")
-		}
-		if compSwap == 1 {
-			r, b = b, r
 		}
 	default:
 		panic("unhandled")

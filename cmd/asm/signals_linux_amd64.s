@@ -15,8 +15,9 @@ TEXT ·InitSignalsAddr(SB), NOSPLIT, $0
 // It switches to the Go stack, calls the Go exception handler with exception info and returns.
 // void signalHandlerAsm(int sig, siginfo_t *info, void *ucontext);
 //                       (DI)     (SI)             (DX)
-TEXT ·exceptionHandlerAsm(SB), NOSPLIT, $80-0
+TEXT ·exceptionHandlerAsm(SB), NOSPLIT|NOFRAME, $0-0
     NO_LOCAL_POINTERS
+    BYTE $0x48; BYTE $0x83; BYTE $0xEC; BYTE $0x58 // SUBQ $88, SP
 
     // Save Linux non-volatile registers.
     MOVQ BP, 0(SP)
@@ -34,6 +35,16 @@ TEXT ·exceptionHandlerAsm(SB), NOSPLIT, $80-0
     // Save Thread Context Pointer into DX.
     CALL ·GetTLSContext(SB)
     MOVQ AX, DX
+
+    // Distinguish host and guest faults; jump to host handler.
+    TESTQ DX, DX
+    JE host_fault
+    MOVQ 64(SP), AX
+    MOVQ 160(AX), AX
+    CMPQ AX, CTX_GUEST_STACK_LOW(DX)
+    JB host_fault
+    CMPQ AX, CTX_GUEST_STACK_HIGH(DX)
+    JAE host_fault
 
     // Save Linux stack.
     MOVQ SP, CTX_SYSTEM_SP(DX)
@@ -78,4 +89,19 @@ TEXT ·exceptionHandlerAsm(SB), NOSPLIT, $80-0
     MOVQ 0(SP), BP
 
     // Return to Linux.
+    BYTE $0x48; BYTE $0x83; BYTE $0xC4; BYTE $0x58 // ADDQ $88, SP
     RET
+
+host_fault:
+    MOVQ ·HostExceptionHandlerAddr(SB), AX
+    MOVQ 48(SP), DI
+    MOVQ 56(SP), SI
+    MOVQ 64(SP), DX
+    MOVQ 40(SP), R15
+    MOVQ 32(SP), R14
+    MOVQ 24(SP), R13
+    MOVQ 16(SP), R12
+    MOVQ 8(SP), BX
+    MOVQ 0(SP), BP
+    BYTE $0x48; BYTE $0x83; BYTE $0xC4; BYTE $0x58 // ADDQ $88, SP
+    JMP AX

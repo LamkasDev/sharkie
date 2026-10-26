@@ -19,8 +19,6 @@ func (t *GpuTranslator) bindColorTarget(frame uint64, mode uint32, target gpu.Li
 	if format == vk.FormatUndefined || descriptor.Width == 0 || descriptor.Height == 0 {
 		return nil, nil
 	}
-	// Metadata elimination must not create a new alias and upload stale guest
-	// bytes over a surface already rendered in this frame.
 	if mode == reg.CbModeEliminateFastClear {
 		if surface := t.GetSurfaceByAddress(descriptor.BaseAddress); surface != nil && surface.ContentValid && surface.FrameUsed == frame {
 			return surface, nil
@@ -75,11 +73,8 @@ func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPi
 			continue
 		}
 		target := bind.ColorTargets[slot]
-		loadOp := vk.AttachmentLoadOpLoad
-		if surface.FrameUsed < frame {
-			loadOp = vk.AttachmentLoadOpClear
-			surface.FrameUsed = frame
-		}
+		loadOp := colorAttachmentLoadOp(surface, frame)
+		t.LogDebug("  Color Attachment %d: LoadOp=%d, Address=0x%X", slot, loadOp, surface.Address)
 		clearValue := vk.ClearValue{}
 		clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1, target.Info.Format(), target.Info.NumberType(), target.Info.CompSwap()))
 		surface.ImageView.Image.BarrierColorAttachment(t.commandBuffer)
@@ -90,6 +85,17 @@ func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPi
 	}
 
 	return attachments
+}
+
+func colorAttachmentLoadOp(surface *vulkan.VulkanSurface, frame uint64) vk.AttachmentLoadOp {
+	loadOp := vk.AttachmentLoadOpLoad
+	if !surface.ContentValid {
+		loadOp = vk.AttachmentLoadOpClear
+		surface.ContentValid = true
+	}
+	surface.FrameUsed = frame
+
+	return loadOp
 }
 
 func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDescriptor {
@@ -122,6 +128,31 @@ func colorBlendAttachments(bind *gpu.LiverpoolBindPipeline) (attachments [8]vk.P
 		attachments[slot] = vkGcn.TranslateBlendControl(target.BlendControl, target.Info.BlendBypass())
 	}
 	return
+}
+
+func colorExportSwapMask(bind *gpu.LiverpoolBindPipeline) uint32 {
+	var mask uint32
+	for slot, target := range bind.ColorTargets {
+		if vkGcn.ColorExportRedBlueSwap(target.Info.Format(), target.Info.CompSwap()) {
+			mask |= 1 << uint(slot)
+		}
+	}
+
+	return mask
+}
+
+func colorTargetWriteMask(mask reg.CbTargetMask, swaps uint32) reg.CbTargetMask {
+	value := uint32(mask)
+	for slot := range uint32(8) {
+		if swaps&(1<<slot) != 0 {
+			shift := slot * 4
+			channels := value >> shift & 15
+			channels = channels&10 | (channels&1)<<2 | (channels&4)>>2
+			value = value&^(15<<shift) | channels<<shift
+		}
+	}
+
+	return reg.CbTargetMask(value)
 }
 
 func colorFormats(surfaces [8]*vulkan.VulkanSurface) (formats [8]vk.Format) {

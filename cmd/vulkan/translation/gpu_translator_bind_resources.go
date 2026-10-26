@@ -209,7 +209,7 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 			// The compare function is always present in a GCN sampler.
 			// Depth-reference instructions require comparison-enabled samplers.
 			op := instr.Details.(*gcnSpec.MimgDetails).Op
-			comparison := op == gcnSpec.MimgOpSampleC || op == gcnSpec.MimgOpSampleCLz
+			comparison := op == gcnSpec.MimgOpSampleC || op == gcnSpec.MimgOpSampleCLz || op == gcnSpec.MimgOpSampleCO || op == gcnSpec.MimgOpSampleCLzO
 			sampler, err = t.GetSampler(*access.Sampler, comparison)
 			if err != nil {
 				return nil, nil, vk.NullDescriptorSet, vk.NullDescriptorSet, err

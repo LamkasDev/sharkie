@@ -24,6 +24,9 @@ func EmitFormatUnpackHelper(b *SpvBuilder, ctx *SpirvBlockContext, bindingIndex 
 
 	translatedAddress := ctx.TranslateAddress(b, bindingIndex, offset)
 	inRange := b.EmitLogicalNot(typeBool, outOfRange)
+	isMapped := b.EmitINotEqual(typeBool, translatedAddress, ctx.GetConstId(ConstId64Uint0))
+	inRange = b.EmitLogicalAnd(typeBool, inRange, isMapped)
+	inRange = b.EmitLogicalAnd(typeBool, inRange, ctx.IsExecLaneActive(b))
 
 	isTypedLoad := false
 	switch op {

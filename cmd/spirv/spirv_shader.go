@@ -26,6 +26,15 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 
 	// Capabilities.
 	b.EmitCapability(spec.SpvCapShader)
+	if shader.Stage == GcnShaderStageVertex {
+		vertex := ctx.(SpirvVertexShaderContext)
+		if vertex.ClipDistEnable != 0 {
+			b.EmitCapability(spec.SpvCapClipDistance)
+		}
+		if vertex.CullDistEnable != 0 {
+			b.EmitCapability(spec.SpvCapCullDistance)
+		}
+	}
 	b.EmitCapability(spec.SpvCapInt8)
 	b.EmitCapability(spec.SpvCapInt16)
 	b.EmitCapability(spec.SpvCapInt64)
@@ -283,6 +292,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 
 	interfaceIds := []SpirvId{typeSubgroupLocalInvocationId}
 	var typePosOut, typeFragDepthOut SpirvId
+	var idClipDist, idCullDist SpirvId
 	var idColorOuts [8]SpirvId
 	var idParamOuts [32]SpirvId
 	var idParamIns [32]SpirvId
@@ -303,7 +313,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 			idCount := b.EmitConstantUint(typeUint, count)
 			typeArray := b.EmitTypeArray(typeFloat, idCount)
 			typePtrArray := b.EmitTypePointer(spec.SpvStorageOutput, typeArray)
-			idClipDist := b.EmitVariable(typePtrArray, spec.SpvStorageOutput)
+			idClipDist = b.EmitVariable(typePtrArray, spec.SpvStorageOutput)
 			b.EmitName(idClipDist, "clip_distance")
 			b.EmitDecorate(idClipDist, spec.SpvDecorationBuiltIn, spec.SpvBuiltInClipDistance)
 			interfaceIds = append(interfaceIds, idClipDist)
@@ -314,7 +324,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 			idCount := b.EmitConstantUint(typeUint, count)
 			typeArray := b.EmitTypeArray(typeFloat, idCount)
 			typePtrArray := b.EmitTypePointer(spec.SpvStorageOutput, typeArray)
-			idCullDist := b.EmitVariable(typePtrArray, spec.SpvStorageOutput)
+			idCullDist = b.EmitVariable(typePtrArray, spec.SpvStorageOutput)
 			b.EmitName(idCullDist, "cull_distance")
 			b.EmitDecorate(idCullDist, spec.SpvDecorationBuiltIn, spec.SpvBuiltInCullDistance)
 			interfaceIds = append(interfaceIds, idCullDist)
@@ -470,11 +480,17 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		b.EmitDeferredLocalVariable(typePtrFnBool, idIsValidPixel)
 	}
 
-	// Emit LDS scratchpad variable (32kB = 8192 Dwords).
+	// Fragment LDS spills reserve 256 bytes per value (one dword for each
+	// of 64 lanes). Each invocation owns its value, so use private slots.
+	// Compute and other stages retain their shared 32 KiB scratchpad.
 	var idLdsArray SpirvId
-	typeLdsArray := b.EmitTypeArray(typeUint, b.EmitConstantUint(typeUint, 8192))
-	typePtrLdsArray := b.EmitTypePointer(spec.SpvStorageWorkgroup, typeLdsArray)
-	idLdsArray = b.EmitVariable(typePtrLdsArray, spec.SpvStorageWorkgroup)
+	ldsStorage, ldsCount := spec.SpvStorageWorkgroup, WorkgroupLdsBytes/4
+	if shader.Stage == GcnShaderStageFragment {
+		ldsStorage, ldsCount = spec.SpvStoragePrivate, 256
+	}
+	typeLdsArray := b.EmitTypeArray(typeUint, b.EmitConstantUint(typeUint, ldsCount))
+	typePtrLdsArray := b.EmitTypePointer(ldsStorage, typeLdsArray)
+	idLdsArray = b.EmitVariable(typePtrLdsArray, ldsStorage)
 	b.EmitName(idLdsArray, "lds_array")
 
 	// GCN special registers.
@@ -642,6 +658,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		BlockContextIdPtrPsbV3Uint: {Id: typePtrPsbV3Uint, Name: "ptr_psb_v3_uint_t"},
 		BlockContextIdPtrPsbV4Uint: {Id: typePtrPsbV4Uint, Name: "ptr_psb_v4_uint_t"},
 		BlockContextIdPtrFnUint:    {Id: typePtrFnUint, Name: "ptr_fn_uint_t"},
+		BlockContextIdPtrOutFloat:  {Id: idPtrOutF, Name: "ptr_out_float_t"},
 		BlockContextIdPtrImageUint: {Id: typePtrImageUint, Name: "ptr_image_uint_t"},
 		BlockContextIdPtrImageInt:  {Id: typePtrImageInt, Name: "ptr_image_int_t"},
 
@@ -659,8 +676,10 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		BlockContextIdLdsArray:                  {Id: idLdsArray, Name: "lds_array"},
 
 		// Pipeline outputs.
-		BlockContextIdPosOut:       {Id: typePosOut, Name: "pos_out_t"},
-		BlockContextIdFragDepthOut: {Id: typeFragDepthOut, Name: "frag_depth_out_t"},
+		BlockContextIdPosOut:          {Id: typePosOut, Name: "pos_out_t"},
+		BlockContextIdClipDistanceOut: {Id: idClipDist, Name: "clip_distance_out"},
+		BlockContextIdCullDistanceOut: {Id: idCullDist, Name: "cull_distance_out"},
+		BlockContextIdFragDepthOut:    {Id: typeFragDepthOut, Name: "frag_depth_out_t"},
 	}
 	for i, id := range idColorOuts {
 		ids[BlockContextIdColorOut0+SpirvId(i)] = SpirvUsedId{Id: id, Name: fmt.Sprintf("color_out_%d", i)}
