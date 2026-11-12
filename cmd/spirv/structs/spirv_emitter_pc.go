@@ -19,6 +19,11 @@ type PushConstants struct {
 	VpYOffset float32
 }
 
+// TODO: review
+// The low bits of VteControl retain the guest viewport enables. Fragment
+// exports use its reserved high byte for per-target red/blue exchanges.
+const FragmentColorSwapShift = uint32(24)
+
 const PushConstantsSize = uint32(unsafe.Sizeof(PushConstants{}))
 
 func init() {

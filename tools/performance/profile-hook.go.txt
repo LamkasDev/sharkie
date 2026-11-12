@@ -1,0 +1,29 @@
+package main
+
+import (
+	"encoding/json"
+	"log"
+	"net"
+	"net/http"
+	_ "net/http/pprof"
+	"os"
+
+	"github.com/LamkasDev/sharkie/cmd/app"
+)
+
+func init() {
+	port := os.Getenv("SHARKIE_PROFILE_PORT")
+	if port == "" {
+		port = "6067"
+	}
+	http.HandleFunc("/metrics", func(w http.ResponseWriter, r *http.Request) {
+		a := app.GlobalApplication
+		if a == nil || a.Renderer == nil || a.Renderer.Overlay == nil {
+			http.Error(w, "starting", http.StatusServiceUnavailable)
+			return
+		}
+		o := a.Renderer.Overlay
+		json.NewEncoder(w).Encode(map[string]any{"frames": o.FrameCount.Load(), "fps": o.Framerate.Load()})
+	})
+	go func() { log.Print(http.ListenAndServe(net.JoinHostPort("127.0.0.1", port), nil)) }()
+}

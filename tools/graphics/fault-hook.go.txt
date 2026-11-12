@@ -1,0 +1,240 @@
+package translation
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
+	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
+	"github.com/LamkasDev/sharkie/cmd/logger"
+	"github.com/LamkasDev/sharkie/cmd/spirv"
+	"github.com/LamkasDev/sharkie/cmd/spirv/common"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
+)
+
+type faultBinding struct {
+	Shader      string
+	PC          uintptr
+	Instruction string
+	Slot        uint32
+	Kind        string
+	Type        common.SpirvShaderResourceType
+	GuestBase   uintptr
+	DeviceBase  uint64
+	Descriptor  any
+	Resolved    bool
+}
+type faultBindingBatch struct {
+	Marker            int
+	TranslationOffset uint32
+	Bindings          []faultBinding
+}
+type faultTraceState struct {
+	Frame         uint64
+	Batches       []faultBindingBatch
+	SnapshotIndex int
+	ScalarLoads   []faultScalarLoad
+	Failed        bool
+	Requested     bool
+}
+
+type faultScalarLoad struct {
+	Marker int
+	PC uintptr
+	Base, Offset uintptr
+	Destination uint32
+	Words []uint32
+}
+
+var faultTraces sync.Map
+
+func compileFaultShader(shader *gcn.GcnShader, context common.SpirvShaderContext) (*spirv.SpirvShader, error) {
+	defer func() {
+		if failure := recover(); failure != nil {
+			dir := filepath.Join("gpu_fault", "shaders")
+			if err := os.MkdirAll(dir, 0700); err != nil { panic(err) }
+			path := filepath.Join(dir, fmt.Sprintf("failed_%X_%s.json", shader.Address, shader.Stage))
+			saveFaultJSON(path, struct { Shader any; Context any; Failure string }{shader, context, fmt.Sprint(failure)})
+			logger.Printf("Saved failing shader to %s\n", path)
+			panic(failure)
+		}
+	}()
+	return spirv.NewSpirvShader(shader, context)
+}
+
+func (t *GpuTranslator) faultTrace() *faultTraceState {
+	value, _ := faultTraces.LoadOrStore(t, &faultTraceState{})
+	state := value.(*faultTraceState)
+	if state.Frame != t.currentGuestFrame {
+		state.Frame = t.currentGuestFrame
+		clear(state.Batches)
+		state.Batches = state.Batches[:0]
+		state.SnapshotIndex = 0
+		state.Failed = false
+		state.Requested = false
+		clear(state.ScalarLoads)
+		state.ScalarLoads = state.ScalarLoads[:0]
+	}
+	return state
+}
+
+// Copy the actual scalar-memory inputs while guest mappings still exist. This
+// lets an offline investigation distinguish an empty table from failed CPU
+// interpretation, including loads with register-based offsets.
+func (t *GpuTranslator) recordFaultScalar(instr *gcnSpec.Instruction, base, offset uintptr, words []uint32) {
+	state := t.faultTrace()
+	state.ScalarLoads = append(state.ScalarLoads, faultScalarLoad{
+		Marker: len(t.failureProgressLabels), PC: instr.DwordOffset,
+		Base: base, Offset: offset, Destination: instr.Details.(*gcnSpec.SmrdDetails).Dst,
+		Words: append([]uint32(nil), words...),
+	})
+}
+
+func saveFaultJSON(path string, value any) {
+	data, err := json.MarshalIndent(value, "", "  ")
+	if err == nil {
+		err = os.WriteFile(path+".tmp", data, 0600)
+	}
+	if err == nil {
+		err = os.Rename(path+".tmp", path)
+	}
+	if err != nil {
+		panic(fmt.Errorf("GPU fault recording %s: %w", path, err))
+	}
+}
+
+func (t *GpuTranslator) recordFaultShader(shader *spirv.SpirvShader, key common.SpirvShaderKey, context common.SpirvShaderContext) {
+	dir := filepath.Join("gpu_fault", "shaders")
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		panic(err)
+	}
+	name := fmt.Sprintf("%X_%X_%s", key.Address, key.ContextHash, shader.GcnShader.Stage)
+	saveFaultJSON(filepath.Join(dir, name+".json"), struct {
+		Shader  any
+		Context any
+		Layout  any
+	}{shader.GcnShader, context, faultLayoutList(shader)})
+	if err := os.WriteFile(filepath.Join(dir, name+".spv"), common.SpvWordsToBytes(shader.Code), 0600); err != nil {
+		panic(err)
+	}
+}
+
+func faultLayoutList(shader *spirv.SpirvShader) []faultBinding {
+	var out []faultBinding
+	for instr, binding := range shader.StaticLayout {
+		out = append(out, faultBinding{PC: instr.DwordOffset, Instruction: instr.String(), Slot: binding.BindingIndex, Kind: fmt.Sprint(binding.Kind)})
+	}
+	return out
+}
+
+func (t *GpuTranslator) recordFaultBindings(scratch *resourceBindingScratch, addresses []uint64) {
+	state := t.faultTrace()
+	batch := faultBindingBatch{Marker: len(t.failureProgressLabels), TranslationOffset: t.addressTranslationOffset}
+	shaders := []*spirv.SpirvShader{t.activeVertexShader, t.activeFragmentShader, t.activeGeometryShader, t.activeComputeShader}
+	for instr, binding := range scratch.layouts {
+		record := faultBinding{PC: instr.DwordOffset, Instruction: instr.String(), Slot: binding.BindingIndex, Kind: fmt.Sprint(binding.Kind), Type: binding.Type}
+		for _, shader := range shaders {
+			if shader == nil {
+				continue
+			}
+			if _, ok := shader.StaticLayout[instr]; ok {
+				record.Shader = fmt.Sprintf("%X_%s", shader.GcnShader.Address, shader.GcnShader.Stage)
+				break
+			}
+		}
+		switch binding.Type {
+		case common.SpirvShaderResourceTypeBuffer:
+			access, ok := scratch.buffersByInstr[instr]
+			record.Resolved = ok
+			descriptor := access.Descriptor
+			record.GuestBase, record.DeviceBase, record.Descriptor = descriptor.BaseAddress, addresses[binding.BindingIndex], descriptor
+		case common.SpirvShaderResourceTypeMemory:
+			access, ok := scratch.memoryByInstr[instr]
+			record.Resolved = ok
+			record.GuestBase = access.BaseAddress
+			record.DeviceBase = addresses[binding.BindingIndex]
+		case common.SpirvShaderResourceTypeImage:
+			access, ok := scratch.imagesByInstr[instr]
+			record.Resolved = ok
+			record.GuestBase, record.Descriptor = access.Descriptor.BaseAddress, access
+		}
+		batch.Bindings = append(batch.Bindings, record)
+	}
+	state.Batches = append(state.Batches, batch)
+	if os.Getenv("SHARKIE_GPU_FAULT_STOP_UNMAPPED") == "1" {
+		for _, record := range batch.Bindings {
+			if strings.HasSuffix(record.Shader, "_FS") && record.DeviceBase == 0 && record.Type == common.SpirvShaderResourceTypeBuffer {
+				t.recordFaultSubmission(&vulkan.VulkanCommandBuffer{})
+				panic(fmt.Sprintf("GPU fault probe stopped before submission: %s PC=0x%X binding=%d guest=0x%X -> device=0; see gpu_fault/pending-submission.json", record.Shader, record.PC, record.Slot, record.GuestBase))
+			}
+		}
+	}
+}
+
+type faultStream struct {
+	Name      string
+	Commands  []gpu.LiverpoolCommand
+	Draws     []gpu.LiverpoolDraw
+	Pipelines []gpu.LiverpoolBindPipeline
+	UserData  map[uint32]any
+}
+
+func (t *GpuTranslator) recordFaultSubmission(buffer *vulkan.VulkanCommandBuffer) {
+	if buffer.HostOnly {
+		return
+	}
+	state := t.faultTrace()
+	if os.Getenv("SHARKIE_GPU_FAULT_FINAL_ONLY") == "1" && !state.Failed && !state.Requested && os.Getenv("SHARKIE_GPU_FAULT_STOP_UNMAPPED") != "1" {
+		return
+	}
+	state.SnapshotIndex++
+	var streams []faultStream
+	for _, stream := range t.failureStreams {
+		out := faultStream{Name: stream.Name, Commands: stream.Commands, Draws: stream.Draws, Pipelines: stream.Pipelines, UserData: map[uint32]any{}}
+		for _, resources := range stream.BindResources {
+			if data, ok := gpu.GetUserDataSnapshot(resources.UserDataHash); ok {
+				out.UserData[resources.UserDataHash] = data
+			}
+		}
+		streams = append(streams, out)
+	}
+	type faultRange struct {
+		DeviceAddress uint64
+		Length        uint64
+		Buffer        string
+	}
+	ranges := map[uintptr]faultRange{}
+	t.directAllocationsMutex.Lock()
+	for base, allocation := range t.directAllocations {
+		ranges[base] = faultRange{allocation.DeviceAddress, allocation.Length, fmt.Sprint(allocation.Buffer)}
+	}
+	t.directAllocationsMutex.Unlock()
+	if err := os.MkdirAll("gpu_fault", 0700); err != nil {
+		panic(err)
+	}
+	saveFaultJSON(filepath.Join("gpu_fault", "pending-submission.json"), struct {
+		State   *faultTraceState
+		Markers []string
+		Streams []faultStream
+		Ranges  map[uintptr]faultRange
+	}{state, t.failureProgressLabels, streams, ranges})
+}
+
+func (t *GpuTranslator) recordFaultResult(err error) {
+	if err == nil {
+		return
+	}
+	t.faultTrace().Failed = true
+	t.recordFaultSubmission(&vulkan.VulkanCommandBuffer{})
+	logger.Printf("GPU fault: preserved bindings and shaders under gpu_fault/ (frame %d)\n", t.currentGuestFrame)
+}
+
+func (t *GpuTranslator) recordRequestedFaultSubmission() {
+	t.faultTrace().Requested = true
+	t.recordFaultSubmission(&vulkan.VulkanCommandBuffer{})
+}

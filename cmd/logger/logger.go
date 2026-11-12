@@ -5,7 +5,7 @@ import (
 	"os"
 )
 
-const LogToFile = true
+const LogToFile = false
 
 const (
 	// Logs mutexes, conditions, semaphores, etc.

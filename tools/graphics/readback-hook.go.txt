@@ -1,0 +1,108 @@
+package translation
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"unsafe"
+
+	"github.com/LamkasDev/sharkie/cmd/logger"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
+	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
+	"github.com/LamkasDev/sharkie/cmd/spirv/common"
+	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
+	vk "github.com/goki/vulkan"
+)
+
+type nativeReadbackState struct { remaining, index int }
+var nativeReadbackStates sync.Map
+
+// File-triggered and bounded: do not read back images during ordinary play.
+// Called after successful submission while the translator work mutex is held.
+func (t *GpuTranslator) recordNativeReadbacks() {
+	v, _ := nativeReadbackStates.LoadOrStore(t, &nativeReadbackState{})
+	state := v.(*nativeReadbackState)
+	if data, err := os.ReadFile("gpu_fault/readback-request"); err == nil {
+		n, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err != nil { n = 12 }
+		state.remaining = min(max(n, 1), 24)
+		_ = os.Remove("gpu_fault/readback-request")
+	}
+	if state.remaining == 0 { return }
+	state.remaining--
+	state.index++
+	dir := filepath.Join("gpu_probe", fmt.Sprintf("%02d_work_%d", state.index, t.currentGuestFrame))
+	if err := os.MkdirAll(dir, 0700); err != nil { panic(err) }
+	t.faultTrace().Requested = true
+	t.recordFaultSubmission(&vulkan.VulkanCommandBuffer{})
+	if data, err := os.ReadFile("gpu_fault/pending-submission.json"); err == nil {
+		if err := os.WriteFile(filepath.Join(dir,"submission.json"), data, 0600); err != nil { panic(err) }
+	}
+	t.faultTrace().Requested = false
+	// Capture small compute clear patterns and a bounded sample of the particle
+	// backing after the fence, to distinguish buffer writes from image uploads.
+	backing := map[uintptr][]uint32{}
+	for _, batch := range t.faultTrace().Batches {
+		for _, binding := range batch.Bindings {
+			if !strings.HasSuffix(binding.Shader,"_CS") || binding.Type != common.SpirvShaderResourceTypeBuffer || binding.DeviceBase == 0 { continue }
+			descriptor, ok := binding.Descriptor.(spirvStructs.BufferDescriptor)
+			if !ok || descriptor.Stride != 4 { continue }
+			count := descriptor.NumRecords
+			if descriptor.BaseAddress == 0x30090c0000 { count = min(count,256) } else if count > 16 { continue }
+			if count == 0 { continue }
+			if address := t.TranslateToHostAddress(descriptor.BaseAddress); address != 0 {
+				backing[descriptor.BaseAddress] = append([]uint32(nil),unsafe.Slice((*uint32)(unsafe.Pointer(address)),count)...)
+			}
+		}
+	}
+	saveFaultJSON(filepath.Join(dir,"compute-backing.json"),backing)
+	// Dark Souls' full-resolution world attachments, scene copies and output.
+	for _, address := range []uintptr{0x30053f0000, 0x3005f70000, 0x3006f70000, 0x3007770000, 0x30080b8000, 0x3000008000, 0x30090c0000, 0x300b770000} {
+		surface := t.GetSurfaceByAddress(address)
+		if surface == nil || surface.ImageView == nil { continue }
+		img := surface.ImageView.Image
+		width, height := uint32(img.FirstDescriptor.Width), uint32(img.FirstDescriptor.Height)
+		if width == 0 || height == 0 || uint64(width)*uint64(height) > 4096*4096 { continue }
+		_, bpp := vkGcn.TranslateGcnFormat(img.FirstDescriptor.DataFormat, img.FirstDescriptor.NumFormat, 0)
+		aspects := []vk.ImageAspectFlags{vk.ImageAspectFlags(vk.ImageAspectColorBit)}
+		if vulkan.IsDepthFormat(img.ImageFormat) {
+			aspects = []vk.ImageAspectFlags{vk.ImageAspectFlags(vk.ImageAspectDepthBit), vk.ImageAspectFlags(vk.ImageAspectStencilBit)}
+		}
+		for _, aspect := range aspects {
+			bytesPerPixel := bpp
+			if aspect == vk.ImageAspectFlags(vk.ImageAspectDepthBit) { bytesPerPixel = 4 }
+			if aspect == vk.ImageAspectFlags(vk.ImageAspectStencilBit) { bytesPerPixel = 1 }
+			if bytesPerPixel == 0 { continue }
+			size := vk.DeviceSize(uint64(width)*uint64(height)*uint64(bytesPerPixel))
+			staging, err := t.handles.StagingBufferPool.Get(t.handles,size)
+			if err != nil { panic(err) }
+			layout, access, stage := img.ImageLayout, img.ImageAccess, img.ImageStage
+			err = vulkan.RunWithCommandBuffer(t.handles.GraphicsQueue,t.handles,func(buffer *vulkan.VulkanCommandBuffer) {
+				img.BarrierTransferSrc(buffer)
+				vk.CmdCopyImageToBuffer(buffer.CommandBuffer,img.Image,vk.ImageLayoutTransferSrcOptimal,staging.Buffer,1,[]vk.BufferImageCopy{{
+					ImageSubresource: vk.ImageSubresourceLayers{AspectMask:aspect,LayerCount:1},
+					ImageExtent:vk.Extent3D{Width:width,Height:height,Depth:1},
+				}})
+				vk.CmdPipelineBarrier(buffer.CommandBuffer,vk.PipelineStageFlags(vk.PipelineStageTransferBit),vk.PipelineStageFlags(vk.PipelineStageHostBit),0,1,[]vk.MemoryBarrier{{
+					SType:vk.StructureTypeMemoryBarrier,SrcAccessMask:vk.AccessFlags(vk.AccessTransferWriteBit),DstAccessMask:vk.AccessFlags(vk.AccessHostReadBit),
+				}},0,nil,0,nil)
+				vulkan.ImageBarrier(buffer,img,layout,access,stage,img.ImageAspect)
+			},t.currentGuestFrame)
+			if err != nil { panic(err) }
+			prefix := filepath.Join(dir,fmt.Sprintf("%X_aspect_%d",address,aspect))
+			data := t.handles.MapMemory(staging.Memory,size)
+			err = os.WriteFile(prefix+".bin",data,0600)
+			vk.UnmapMemory(t.handles.Device,staging.Memory)
+			t.handles.StagingBufferPool.Put(staging)
+			if err != nil { panic(err) }
+			saveFaultJSON(prefix+".json",struct {
+				Address uintptr; Width,Height uint32; Format vk.Format; BytesPerPixel uint32; Aspect vk.ImageAspectFlags
+				DepthValid,StencilValid,ColorValid bool
+			}{address,width,height,img.ImageFormat,bytesPerPixel,aspect,surface.DepthContentValid,surface.StencilContentValid,surface.ContentValid})
+		}
+	}
+	logger.Printf("GPU probe: saved native attachment readbacks to %s (%d submissions remaining)\n",dir,state.remaining)
+}

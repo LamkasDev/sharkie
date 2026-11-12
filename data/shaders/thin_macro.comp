@@ -1,0 +1,72 @@
+// SPDX-FileCopyrightText: Copyright 2025 shadPS4 Emulator Project
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Adapted from video_core/host_shaders/tiling.comp's thin 2D address equations.
+#version 450
+
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer Input { uint in_data[]; };
+layout(std430, binding = 1) writeonly buffer Output { uint out_data[]; };
+layout(push_constant) uniform image_info {
+    uint num_levels;
+    uint pitch;
+    uint height;
+    uint c0;
+    uint c1;
+    uint is_retile;
+    uint sizes[16]; // [0]: depth, [1]: bytes per texel (4, 8 or 16).
+} info;
+
+uint bit(uint value, uint index) { return (value >> index) & 1u; }
+
+// Tile mode 14: thin 2D, one sample, P8_32x32_16x16, bank width/height 1.
+// Unlike the old macro LUTs, these tiles have no four-slice thickness.
+uint tiledByte(uvec3 p, uint bpp) {
+    uint pixel = bit(p.x,0) | (bit(p.y,0)<<1) | (bit(p.x,1)<<2)
+               | (bit(p.y,1)<<3) | (bit(p.x,2)<<4) | (bit(p.y,2)<<5);
+    uint pipe = (bit(p.x,3)^bit(p.y,3)^bit(p.x,4))
+              | ((bit(p.x,4)^bit(p.y,4))<<1)
+              | ((bit(p.x,5)^bit(p.y,5))<<2);
+
+    // Single-sample 32/64-bit pixels use macro modes 2/3 (16 banks,
+    // aspect 2); 128-bit pixels use mode 4 (8 banks, aspect 1).
+    uint banks = bpp == 16u ? 8u : 16u;
+    uint bankBits = bpp == 16u ? 3u : 4u;
+    uint macroWidth = bpp == 16u ? 64u : 128u;
+    uint tx = p.x / 64u;
+    uint ty = p.y / 8u;
+    uint bank;
+    if (banks == 16u) {
+        bank = (bit(tx,0)^bit(ty,3)) | ((bit(tx,1)^bit(ty,2)^bit(ty,3))<<1)
+             | ((bit(tx,2)^bit(ty,1))<<2) | ((bit(tx,3)^bit(ty,0))<<3);
+    } else {
+        bank = (bit(tx,0)^bit(ty,2)) | ((bit(tx,1)^bit(ty,1)^bit(ty,2))<<1)
+             | ((bit(tx,2)^bit(ty,0))<<2);
+    }
+    bank = (bank ^ ((banks/2u-1u)*p.z)) & (banks-1u);
+
+    uint microBytes = 64u * bpp;
+    uint macro = (p.y/64u)*(info.pitch/macroWidth) + p.x/macroWidth;
+    uint macroRows = (info.height+63u)/64u;
+    uint sliceBytes = (info.pitch/macroWidth)*macroRows*microBytes;
+    uint offset = p.z*sliceBytes + macro*microBytes + pixel*bpp;
+    return (offset & 255u) | (pipe<<8) | (bank<<11)
+         | ((offset>>8) << (11u+bankBits));
+}
+
+void main() {
+    uint texel = gl_GlobalInvocationID.x;
+    uint bpp = info.sizes[1];
+    if (texel >= info.pitch*info.height*info.sizes[0]) { return; }
+    uvec3 p = uvec3(texel%info.pitch, (texel/info.pitch)%info.height,
+                    texel/(info.pitch*info.height));
+    uint linear = texel*(bpp/4u);
+    uint tiled = tiledByte(p,bpp)/4u;
+    // Each invocation owns a whole pixel: no packed-word store races.
+    for (uint word=0u; word<bpp/4u; ++word) {
+        if (info.is_retile == 0u) {
+            out_data[linear+word] = in_data[tiled+word];
+        } else {
+            out_data[tiled+word] = in_data[linear+word];
+        }
+    }
+}

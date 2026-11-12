@@ -2,7 +2,6 @@ package translation
 
 import (
 	"github.com/LamkasDev/cimgui-go-vulkan/imgui"
-	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vk "github.com/goki/vulkan"
@@ -26,7 +25,7 @@ func (t *GpuTranslator) GetSurface(descriptor spirvStructs.ImageDescriptor, comp
 	surface, ok := t.surfaces[descriptor.BaseAddress]
 	if ok && surface.ImageView.Image == image {
 		t.surfacesMutex.Unlock()
-		return surface, nil
+		return surface, t.syncSurfaceBacking(surface)
 	}
 
 	if ok {
@@ -61,10 +60,17 @@ func (t *GpuTranslator) GetSurface(descriptor spirvStructs.ImageDescriptor, comp
 	t.surfaces[descriptor.BaseAddress] = surface
 	t.surfacesMutex.Unlock()
 
-	if surface.ImageView.Image.ShouldUploadToVkImage(t.currentGuestFrame) {
-		if err = surface.ImageView.Image.UploadToVkImage(t.handles, t.commandBuffer, t.GetLinearBuffer, t.currentGuestFrame); err != nil {
-			logger.Printf("failed to upload image: %v\n", err)
-		}
+	return surface, t.syncSurfaceBacking(surface)
+}
+
+// TODO: review
+func (t *GpuTranslator) syncSurfaceBacking(surface *vulkan.VulkanSurface) error {
+	// Buffer-store compute shaders can clear a render target through its guest
+	// backing. Surface texture uploads are normally skipped, but these writes
+	// must reach the attachment before another draw loads or blends with it.
+	image := surface.ImageView.Image
+	if vulkan.IsDepthFormat(image.ImageFormat) || !image.HasSync(vulkan.ImageSyncCpuModified) {
+		return nil
 	}
 	t.EndRenderPass()
 	if err := image.UploadToVkImage(t.handles, t.commandBuffer, t.GetLinearBuffer, t.currentGuestFrame); err != nil {

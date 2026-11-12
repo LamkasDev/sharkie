@@ -1,6 +1,8 @@
 package gpu
 
 import (
+	"unsafe"
+
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
 )
@@ -127,7 +129,12 @@ func (l *Liverpool) handleWriteConstRam(stream *LiverpoolCommandStream, payload 
 		)
 		return
 	}
-	offset := int(payload[0] & 0xFFFF)
+	offsetBytes := int(payload[0] & 0xFFFF)
+	if offsetBytes&3 != 0 {
+		logger.Printf("[PM4-%s] unaligned constant RAM write offset 0x%X.\n", stream.Name, offsetBytes)
+		return
+	}
+	offset := offsetBytes / 4
 	data := payload[1:]
 	if offset+len(data) > LiverpoolConstRamSize {
 		logger.Printf("[%s] failed write const ram outside bounds (offset=%s, size=%s).\n",
@@ -140,7 +147,7 @@ func (l *Liverpool) handleWriteConstRam(stream *LiverpoolCommandStream, payload 
 
 	// Write data.
 	l.StateMutex.Lock()
-	copy(l.DrawState.ConstRam[offset:], data)
+	copy(l.ConstRam[offset:], data)
 	l.StateMutex.Unlock()
 
 	if LogPM4Packets {
@@ -150,4 +157,27 @@ func (l *Liverpool) handleWriteConstRam(stream *LiverpoolCommandStream, payload 
 			color.Yellow.Sprintf("0x%X", offset),
 		)
 	}
+}
+
+func (l *Liverpool) handleDumpConstRam(stream *LiverpoolCommandStream, payload []uint32) {
+	if len(payload) < 4 {
+		logger.Printf("[PM4-%s] constant RAM dump payload too short.\n", stream.Name)
+		return
+	}
+	offsetBytes := payload[0] & 0xFFFF
+	count := payload[1] & 0x7FFF
+	offset := offsetBytes / 4
+	address := uintptr(uint64(payload[2]) | uint64(payload[3])<<32)
+	if offsetBytes&3 != 0 || uint64(offset)+uint64(count) > uint64(len(l.ConstRam)) || address&3 != 0 || (count != 0 && address == 0) {
+		logger.Printf("[PM4-%s] invalid constant RAM dump offset=0x%X count=%d destination=0x%X.\n", stream.Name, offsetBytes, count, address)
+		return
+	}
+	if count == 0 {
+		return
+	}
+
+	// CE publication must precede descriptor resolution for the matching draw.
+	// Guest writes also go through the existing tracked-page invalidation path.
+	destination := unsafe.Slice((*uint32)(unsafe.Pointer(address)), int(count))
+	copy(destination, l.ConstRam[offset:offset+count])
 }
