@@ -1,5 +1,20 @@
+# Build output
 /build
-/.venv
+
+# Local-only scratch space (reference repos, experiments, notes)
+/temp
+
+# Secrets
+.env
+
+# IDE / tooling
 /.idea
-sharkie.prof
-sharkie.log
+/.vscode
+/.venv
+__pycache__/
+*.pyc
+
+# Runtime artifacts
+imgui.ini
+*.prof
+*.log

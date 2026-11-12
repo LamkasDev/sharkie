@@ -28,8 +28,8 @@ require (
 	github.com/xo/terminfo v0.0.0-20220910002029-abceb7e1c41e // indirect
 )
 
-replace github.com/langhuihui/gomem => ./temp/gomem
+replace github.com/langhuihui/gomem => ./third_party/gomem
 
-replace github.com/LamkasDev/cimgui-go-vulkan => ./temp/cimgui-go-vulkan
+replace github.com/LamkasDev/cimgui-go-vulkan => ./third_party/cimgui-go-vulkan
 
-replace github.com/goki/vulkan => ./temp/vulkan
+replace github.com/goki/vulkan => ./third_party/vulkan

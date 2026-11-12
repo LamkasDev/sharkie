@@ -1,0 +1,12 @@
+[submodule "third_party/gomem"]
+	path = third_party/gomem
+	url = https://github.com/LamkasDev/gomem.git
+[submodule "third_party/vulkan"]
+	path = third_party/vulkan
+	url = https://github.com/LamkasDev/vulkan.git
+[submodule "third_party/cimgui-go-vulkan"]
+	path = third_party/cimgui-go-vulkan
+	url = https://github.com/LamkasDev/cimgui-go-vulkan.git
+[submodule "third_party/PSArcInterface"]
+	path = third_party/PSArcInterface
+	url = https://github.com/LamkasDev/PSArcInterface.git
