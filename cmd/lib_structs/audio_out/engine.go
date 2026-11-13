@@ -48,6 +48,16 @@ func (ae *AudioOutputEngine) CreateHandle() *AudioOutHandle {
 	return handle
 }
 
+// RemoveHandle unregisters a handle and returns it, or nil if it didn't exist.
+func (ae *AudioOutputEngine) RemoveHandle(id uint32) *AudioOutHandle {
+	ae.Lock.Lock()
+	defer ae.Lock.Unlock()
+	handle := ae.Handles[id]
+	delete(ae.Handles, id)
+
+	return handle
+}
+
 func (ae *AudioOutputEngine) GetHandle(id uint32) *AudioOutHandle {
 	ae.Lock.RLock()
 	defer ae.Lock.RUnlock()

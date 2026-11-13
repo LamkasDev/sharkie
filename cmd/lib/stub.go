@@ -3,6 +3,7 @@ package lib
 import (
 	"github.com/LamkasDev/sharkie/cmd/elf"
 	"github.com/LamkasDev/sharkie/cmd/emu"
+	"github.com/LamkasDev/sharkie/cmd/lib/ajm"
 	"github.com/LamkasDev/sharkie/cmd/lib/app_content"
 	"github.com/LamkasDev/sharkie/cmd/lib/audio_in"
 	"github.com/LamkasDev/sharkie/cmd/lib/audio_out"
@@ -58,6 +59,7 @@ func RegisterStubs() {
 	elf.RegisterStub("", "__sharkie_generic_stub", GenericStub)
 
 	app_content.RegisterAppContentStubs()
+	ajm.RegisterAjmStubs()
 	audio_in.RegisterAudioInStubs()
 	audio_out.RegisterAudioOutStubs()
 	av_player.RegisterAvPlayerStubs()

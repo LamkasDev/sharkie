@@ -1,8 +1,6 @@
 package audio_out
 
 import (
-	"io"
-
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/audio_out"
 	"github.com/LamkasDev/sharkie/cmd/logger"
@@ -37,13 +35,8 @@ func libSceAudioOut_sceAudioOutOpen(userId int32, portType AudioOutPortType, ind
 	}
 	handle.Channels = channels
 
-	// Create oto player.
-	if GlobalAudioOutputEngine.Context != nil {
-		pr, pw := io.Pipe()
-		handle.PipeWriter = pw
-		handle.Player = GlobalAudioOutputEngine.Context.NewPlayer(pr)
-		handle.Player.Play()
-	}
+	// Create paced output stream.
+	handle.Stream = NewAudioOutStream(GlobalAudioOutputEngine.Context, length, sampleFreq)
 
 	logger.Printf("%-132s %s returned %s (userId=%s, portType=%s, index=%s, length=%s, sampleFreq=%s, param=%s).\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
@@ -56,7 +49,26 @@ func libSceAudioOut_sceAudioOutOpen(userId int32, portType AudioOutPortType, ind
 		color.Yellow.Sprintf("0x%X", sampleFreq),
 		color.Yellow.Sprintf("0x%X", param),
 	)
+
 	return uintptr(handle.Id)
+}
+
+// __int64 __fastcall sceAudioOutClose(int a1)
+func libSceAudioOut_sceAudioOutClose(handleId uint32) uintptr {
+	handle := GlobalAudioOutputEngine.RemoveHandle(handleId)
+	if handle == nil {
+		logger.Printf("%-132s %s failed due to invalid handle.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceAudioOutClose"),
+		)
+
+		return 0x802F0001
+	}
+	if handle.Stream != nil {
+		handle.Stream.Close()
+	}
+
+	return 0
 }
 
 // 0x0000000000000820

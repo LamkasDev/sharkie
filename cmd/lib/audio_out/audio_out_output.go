@@ -11,6 +11,7 @@ import (
 	"github.com/gookit/color"
 )
 
+// handleAudioOutput converts a guest buffer to S16 stereo and submits it, blocking like hardware.
 func handleAudioOutput(handleId uint32, ptr uintptr) (int32, int32) {
 	handle := GlobalAudioOutputEngine.GetHandle(handleId)
 	if handle == nil {
@@ -18,9 +19,15 @@ func handleAudioOutput(handleId uint32, ptr uintptr) (int32, int32) {
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("handleAudioOutput"),
 		)
+
 		return -1, 0
 	}
-	if handle.PipeWriter == nil || ptr == 0 {
+	if handle.Stream == nil {
+		return 0, 0
+	}
+	if ptr == 0 {
+		// A NULL buffer waits for the previous output to be consumed.
+		handle.Stream.Submit(nil)
 		return 0, 0
 	}
 	info := handle.Format.ToAudioOutFormatInfo()
@@ -44,6 +51,7 @@ func handleAudioOutput(handleId uint32, ptr uintptr) (int32, int32) {
 		for i := range handle.Length {
 			fBits := binary.LittleEndian.Uint32(pcmData[i*4 : i*4+4])
 			f := math.Float32frombits(fBits)
+
 			// Clamp to [-1, 1]
 			if f > 1.0 {
 				f = 1.0
@@ -59,6 +67,7 @@ func handleAudioOutput(handleId uint32, ptr uintptr) (int32, int32) {
 		for i := range handle.Length * 2 {
 			fBits := binary.LittleEndian.Uint32(pcmData[i*4:])
 			f := math.Float32frombits(fBits)
+
 			// Clamp to [-1, 1].
 			if f > 1.0 {
 				f = 1.0
@@ -98,7 +107,10 @@ func handleAudioOutput(handleId uint32, ptr uintptr) (int32, int32) {
 		panic("unsupported audio output format")
 	}
 
-	handle.PipeWriter.Write(outData)
+	if !handle.Stream.Submit(outData) {
+		return -1, 0
+	}
+
 	return int32(handle.Length), int32(info.Channels)
 }
 

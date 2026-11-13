@@ -1,11 +1,5 @@
 package audio_out
 
-import (
-	"io"
-
-	"github.com/ebitengine/oto/v3"
-)
-
 type AudioOutPortType int32
 
 const (
@@ -90,6 +84,5 @@ type AudioOutHandle struct {
 	Format     AudioOutParamFormat
 	Channels   int
 
-	PipeWriter *io.PipeWriter
-	Player     *oto.Player
+	Stream *AudioOutStream
 }
