@@ -19,3 +19,9 @@ type NpId struct {
 	Opt      [8]byte
 	Reserved [8]byte
 }
+
+type NpParentalControlInfo struct {
+	ContentRestriction              bool
+	ChatRestriction                 bool
+	UserGeneratedContentRestriction bool
+}

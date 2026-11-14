@@ -37,6 +37,7 @@ func (l *Liverpool) SetupPM4Handlers() {
 	l.PM4Handlers[PM4_IT_INDEX_BASE] = l.handleIndexBase
 	l.PM4Handlers[PM4_IT_INDEX_TYPE] = l.handleIndexType
 	l.PM4Handlers[PM4_IT_INDEX_BUFFER_SIZE] = l.handleIndexBufferSize
+	l.PM4Handlers[PM4_IT_EVENT_WRITE] = l.handleEventWrite
 	l.PM4Handlers[PM4_IT_EVENT_WRITE_EOP] = l.handleEventWriteEop
 	l.PM4Handlers[PM4_IT_EVENT_WRITE_EOS] = l.handleEventWriteEos
 	l.PM4Handlers[PM4_IT_WAIT_ON_DE_COUNTER_DIFF] = l.handleWaitOnDeCounterDiff
@@ -302,6 +303,17 @@ func (l *Liverpool) handleEventWriteEop(stream *LiverpoolCommandStream, payload 
 		data = []uint32{0, 0}
 	}
 	l.handleEventWriteEopEos(stream, "eop", payload[1], payload[2], data)
+}
+
+// handleEventWrite ignores flush/sync events; submissions already execute in order.
+func (l *Liverpool) handleEventWrite(stream *LiverpoolCommandStream, payload []uint32) {
+	// Longer forms write occlusion or pipeline statistics to memory.
+	if len(payload) > 1 {
+		logger.Printf("[%s] unsupported event write type %s.\n",
+			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)),
+			color.Yellow.Sprintf("0x%X", payload[0]&0x3F),
+		)
+	}
 }
 
 func (l *Liverpool) handleEventWriteEos(stream *LiverpoolCommandStream, payload []uint32) {

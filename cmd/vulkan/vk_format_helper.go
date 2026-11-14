@@ -44,3 +44,14 @@ func GetFormatAspectFlags(format vk.Format) vk.ImageAspectFlags {
 
 	return vk.ImageAspectFlags(vk.ImageAspectDepthBit | vk.ImageAspectStencilBit)
 }
+
+// IsBgraFormat reports whether an 8-bit four-channel format stores blue in its first byte.
+func IsBgraFormat(format vk.Format) bool {
+	switch format {
+	case vk.FormatB8g8r8a8Unorm, vk.FormatB8g8r8a8Snorm, vk.FormatB8g8r8a8Uscaled,
+		vk.FormatB8g8r8a8Sscaled, vk.FormatB8g8r8a8Uint, vk.FormatB8g8r8a8Sint, vk.FormatB8g8r8a8Srgb:
+		return true
+	default:
+		return false
+	}
+}

@@ -575,6 +575,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), (*PadData)(unsafe.Pointer(ctx.SI)), ctx.DX))
 		}
+	case func(uint32, *int32) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), (*int32)(unsafe.Pointer(ctx.SI))))
+		}
 	case func(uint32, *uint32) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), (*uint32)(unsafe.Pointer(ctx.SI))))
@@ -685,6 +689,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 	case func(uint32, uintptr, *VideoOutBufferAttribute) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), ctx.SI, (*VideoOutBufferAttribute)(unsafe.Pointer(ctx.DX))))
+		}
+	case func(uint32, uintptr, *int8, *NpParentalControlInfo) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), ctx.SI, (*int8)(unsafe.Pointer(ctx.DX)), (*NpParentalControlInfo)(unsafe.Pointer(ctx.CX))))
 		}
 	case func(uint32, uintptr, uint32, int32, uintptr, *uint32) uintptr:
 		return func(ctx *asm.RegContext) uintptr {

@@ -24,6 +24,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/ipmi"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/libc"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/net"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/np_manager"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/np_trophy"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/np_web_api"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/pad"
@@ -114,6 +115,7 @@ func SetupEmulatorGuest(gameNameOrPath string) error {
 
 	net.SetupNetConnectionInstance()
 	http.SetupHttpHandler()
+	np_manager.SetupNpManager()
 	np_trophy.SetupTrophyManager()
 	np_web_api.SetupWebApiManager()
 

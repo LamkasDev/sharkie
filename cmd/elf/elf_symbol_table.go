@@ -58,19 +58,10 @@ func (e *Elf) ResolveSymbolInfo(s *ElfSymbol, stShndx uint16) {
 	}
 	s.NidBase = symbol.ExtractNidBase(s.OriginalName)
 
-	// A NID string with indices is minimum 15 chars: [11 NID] [1 sep] [1 lib] [1 sep] [1 mod].
-	if len(s.OriginalName) >= 15 {
-		sep1 := s.OriginalName[11]
-		sep2 := s.OriginalName[13]
-		if sep1 == '#' && sep2 == '#' {
-			libIDEncoded := s.OriginalName[12]
-			modIDEncoded := s.OriginalName[14]
-
-			s.LibraryIndex = symbol.DecodeNidChar(libIDEncoded)
-			s.ModuleIndex = symbol.DecodeNidChar(modIDEncoded)
-		} else if stShndx != 0 {
-			s.LibraryIndex = stShndx
-		}
+	// A NID string is [11 NID]#[lib]#[mod]; indices of 64+ take several characters.
+	if libraryIndex, moduleIndex, ok := symbol.ParseNidSuffix(s.OriginalName); ok {
+		s.LibraryIndex = libraryIndex
+		s.ModuleIndex = moduleIndex
 	} else if stShndx != 0 {
 		// For non-NID imports/exports, stShndx is the direct index.
 		s.LibraryIndex = stShndx

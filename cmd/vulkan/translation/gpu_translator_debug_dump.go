@@ -260,8 +260,8 @@ func (t *GpuTranslator) RecordDrawDebug(frame uint64, draw *gpu.LiverpoolDraw, p
 		return
 	}
 	t.LogDebug("--- DRAW CALL ---")
-	t.LogDebug("  Indices: Count=%d, InstanceCount=%d, PrimType=%d (%s), Indexed=%t, IndexOffset=%d, IndexBase=0x%016X",
-		draw.IndexCount, draw.InstanceCount, draw.PrimType, PrimTypeName(draw.PrimType), draw.IsIndexed, draw.IndexOffset, draw.IndexBase)
+	t.LogDebug("  Indices: Count=%d, InstanceCount=%d, PrimType=%d (%s), Indexed=%t, IndexOffset=%d, VertexOffset=%d, IndexBase=0x%016X",
+		draw.IndexCount, draw.InstanceCount, draw.PrimType, PrimTypeName(draw.PrimType), draw.IsIndexed, draw.IndexOffset, draw.VertexOffset, draw.IndexBase)
 	t.LogDebug("  Shaders: VS=0x%016X, FS=0x%016X, GS=0x%016X",
 		t.activeVertexShaderKey.Address, t.activeFragmentShaderKey.Address, t.activeGeometryShaderKey.Address)
 	t.LogDebug("  PushConstants: VpXScale=%f, VpXOffset=%f, VpYScale=%f, VpYOffset=%f, ClipControl=0x%08X (ClipDisable=%t)",

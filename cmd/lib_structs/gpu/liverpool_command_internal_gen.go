@@ -238,8 +238,8 @@ func (z *LiverpoolDrawInternal) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *LiverpoolDrawInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 21
-	o = append(o, 0xde, 0x0, 0x15)
+	// map header, size 22
+	o = append(o, 0xde, 0x0, 0x16)
 	o = hsp.AppendUint32(o, z.DbDepthClearValue)
 	o = hsp.AppendUint64(o, uint64(z.DbRenderControl))
 	o = hsp.AppendUint32(o, z.DbStencilClearValue)
@@ -259,6 +259,7 @@ func (z *LiverpoolDrawInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.AppendUint32(o, z.PixelShRsrc2)
 	o = hsp.AppendUint32(o, z.PrimType)
 	o = hsp.AppendUint32(o, z.UserDataHash)
+	o = hsp.AppendUint32(o, z.VertexOffset)
 	o = hsp.AppendUint32(o, z.VertexShRsrc1)
 	o = hsp.AppendUint32(o, z.VertexShRsrc2)
 	return
@@ -266,7 +267,7 @@ func (z *LiverpoolDrawInternal) AppendHash(b []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *LiverpoolDrawInternal) Msgsize() (s int) {
-	s = 3 + 18 + hsp.Uint32Size + hsp.Uint64Size + 20 + hsp.Uint32Size + 12 + hsp.Uint32Size + 12 + hsp.Uint32Size + 16 + hsp.Uint32Size + 16 + hsp.Uint32Size + 12 + hsp.Uint32Size + 12 + hsp.Uint32Size + hsp.Uint64Size + 11 + hsp.Uint32Size + 12 + hsp.Uint32Size + 10 + hsp.Uint32Size + 14 + hsp.Uint32Size + 10 + hsp.BoolSize + 13 + hsp.Uint32Size + 13 + hsp.Uint32Size + 9 + hsp.Uint32Size + 13 + hsp.Uint32Size + 14 + hsp.Uint32Size + 14 + hsp.Uint32Size
+	s = 3 + 13 + hsp.Uint32Size + 18 + hsp.Uint32Size + hsp.Uint64Size + 20 + hsp.Uint32Size + 12 + hsp.Uint32Size + 12 + hsp.Uint32Size + 16 + hsp.Uint32Size + 16 + hsp.Uint32Size + 12 + hsp.Uint32Size + 12 + hsp.Uint32Size + hsp.Uint64Size + 11 + hsp.Uint32Size + 12 + hsp.Uint32Size + 10 + hsp.Uint32Size + 14 + hsp.Uint32Size + 10 + hsp.BoolSize + 13 + hsp.Uint32Size + 13 + hsp.Uint32Size + 9 + hsp.Uint32Size + 13 + hsp.Uint32Size + 14 + hsp.Uint32Size + 14 + hsp.Uint32Size
 	return
 }
 

@@ -258,6 +258,8 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 			IndexCount:  l.DrawState.IndexCount,
 			IndexOffset: l.DrawState.IndexOffset,
 
+			VertexOffset: l.Registers.Context[GREG_MM_VGT_INDX_OFFSET],
+
 			VertexShRsrc1:   l.Registers.Shader[GREG_MM_SPI_SHADER_PGM_RSRC1_VS],
 			VertexShRsrc2:   l.Registers.Shader[GREG_MM_SPI_SHADER_PGM_RSRC2_VS],
 			PixelShRsrc1:    l.Registers.Shader[GREG_MM_SPI_SHADER_PGM_RSRC1_PS],

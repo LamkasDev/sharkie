@@ -184,7 +184,9 @@ func (m *ModuleManager) GetCallSiteText() string {
 // GetCallSiteTextShort returns short-text indicating the return address call site.
 func (m *ModuleManager) GetCallSiteTextShort() string {
 	threadContext := asm.GetCurrentThreadContext()
-
+	if threadContext.GlobalStubContext == 0 {
+		return "no stub call site"
+	}
 	ctx := (*asm.RegContext)(unsafe.Pointer(threadContext.GlobalStubContext))
 	returnAddrPtr := uintptr(unsafe.Pointer(ctx)) + asm.RegContextSize
 	returnAddr := *(*uintptr)(unsafe.Pointer(returnAddrPtr))

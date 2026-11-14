@@ -163,6 +163,9 @@ type LiverpoolDrawInternal struct {
 	IndexCount  uint32
 	IndexOffset uint32
 
+	// VGT_INDX_OFFSET, added to every vertex index (indexed or auto).
+	VertexOffset uint32
+
 	// Shader resources.
 	VertexShRsrc1, VertexShRsrc2     uint32
 	PixelShRsrc1, PixelShRsrc2       uint32

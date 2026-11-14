@@ -121,3 +121,26 @@ func libSceNpManager_sceNpGetNpId(userId UserId, idPtr *NpId) uintptr {
 	}
 	return 0
 }
+
+// 0x0000000000019A80
+// __int64 __fastcall sceNpGetParentalControlInfo(unsigned int, __int64, __int64, __int64, __m128 _XMM0)
+func libSceNpManager_sceNpGetParentalControlInfo(requestId uint32, onlineIdPtr uintptr, agePtr *int8, infoPtr *NpParentalControlInfo) uintptr {
+	if agePtr == nil || infoPtr == nil {
+		logger.Printf("%-132s %s failed due to invalid output pointers.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceNpGetParentalControlInfo"),
+		)
+		return 0x80550003
+	}
+	*agePtr = 18
+	*infoPtr = NpParentalControlInfo{}
+	if logger.LogMisc {
+		logger.Printf("%-132s %s returned unrestricted info (request %s).\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceNpGetParentalControlInfo"),
+			color.Yellow.Sprintf("0x%X", requestId),
+		)
+	}
+
+	return 0
+}

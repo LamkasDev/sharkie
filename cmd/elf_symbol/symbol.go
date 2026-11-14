@@ -41,12 +41,8 @@ func LoadSymbolMap(path string) {
 func ExtractNidBase(mangled string) string {
 	// A valid NID with suffixes (hash#lib#mod or hash_lib_mod) is at least 15 characters.
 	// We check the 11th and 13th indices (0-based) to see if they are matching separators.
-	if len(mangled) >= 15 {
-		sep1 := mangled[11]
-		sep2 := mangled[13]
-		if sep1 == '#' && sep2 == '#' {
-			return mangled[:11]
-		}
+	if _, _, ok := ParseNidSuffix(mangled); ok {
+		return mangled[:11]
 	}
 
 	// Fallback for strings that might only have a single # suffix.
@@ -69,9 +65,37 @@ func MangledToReadable(mangled string) string {
 	return mangled
 }
 
-// DecodeNidChar returns index of encoded NID character.
-func DecodeNidChar(c byte) uint16 {
-	return uint16(strings.IndexByte(nidEncoding, c))
+// DecodeNidIndex decodes a big-endian base64 NID library or module index.
+// Indices of 64 and above use several characters (e.g. "Bb" is 91).
+func DecodeNidIndex(encoded string) (uint16, bool) {
+	if encoded == "" {
+		return 0, false
+	}
+	value := uint16(0)
+	for i := 0; i < len(encoded); i++ {
+		digit := strings.IndexByte(nidEncoding, encoded[i])
+		if digit < 0 {
+			return 0, false
+		}
+		value = value<<6 | uint16(digit)
+	}
+
+	return value, true
+}
+
+// ParseNidSuffix decodes the library and module indices of a "hash#lib#mod" NID.
+func ParseNidSuffix(mangled string) (libraryIndex uint16, moduleIndex uint16, ok bool) {
+	if len(mangled) < 15 || mangled[11] != '#' {
+		return 0, 0, false
+	}
+	libraryEncoded, moduleEncoded, found := strings.Cut(mangled[12:], "#")
+	if !found {
+		return 0, 0, false
+	}
+	libraryIndex, libraryOk := DecodeNidIndex(libraryEncoded)
+	moduleIndex, moduleOk := DecodeNidIndex(moduleEncoded)
+
+	return libraryIndex, moduleIndex, libraryOk && moduleOk
 }
 
 // ReadableToMangled returns the mangled symbol (hash) for a readable name.

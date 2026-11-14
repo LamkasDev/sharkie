@@ -76,7 +76,7 @@ func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPi
 		loadOp := colorAttachmentLoadOp(surface, frame)
 		t.LogDebug("  Color Attachment %d: LoadOp=%d, Address=0x%X", slot, loadOp, surface.Address)
 		clearValue := vk.ClearValue{}
-		clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1, target.Info.Format(), target.Info.NumberType(), target.Info.CompSwap()))
+		clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1, target.Info.Format(), target.Info.NumberType(), clearColorCompSwap(target, surface)))
 		surface.ImageView.Image.BarrierColorAttachment(t.commandBuffer)
 		attachments[slot] = vk.RenderingAttachmentInfo{
 			SType: vk.StructureTypeRenderingAttachmentInfo, ImageView: views[slot],
@@ -130,15 +130,35 @@ func colorBlendAttachments(bind *gpu.LiverpoolBindPipeline) (attachments [8]vk.P
 	return
 }
 
-func colorExportSwapMask(bind *gpu.LiverpoolBindPipeline) uint32 {
+// colorExportSwapMask returns the targets whose exports exchange red and blue to keep guest byte order.
+func colorExportSwapMask(bind *gpu.LiverpoolBindPipeline, surfaces [8]*vulkan.VulkanSurface) uint32 {
 	var mask uint32
 	for slot, target := range bind.ColorTargets {
-		if vkGcn.ColorExportRedBlueSwap(target.Info.Format(), target.Info.CompSwap()) {
+		swap := vkGcn.ColorExportRedBlueSwap(target.Info.Format(), target.Info.CompSwap())
+
+		// An 8_8_8_8 address shares one image across swap modes, so compare
+		// the guest's channel order with the backing image's actual order.
+		if target.Info.Format() == gcn.GcnDataFormat8_8_8_8 && surfaces[slot] != nil {
+			swap = (target.Info.CompSwap() == 1) != vulkan.IsBgraFormat(surfaces[slot].ImageView.Image.ImageFormat)
+		}
+		if swap {
 			mask |= 1 << uint(slot)
 		}
 	}
 
 	return mask
+}
+
+// clearColorCompSwap returns the swap mode matching how the surface image stores the clear word.
+func clearColorCompSwap(target gpu.LiverpoolColorTarget, surface *vulkan.VulkanSurface) uint32 {
+	if target.Info.Format() != gcn.GcnDataFormat8_8_8_8 {
+		return target.Info.CompSwap()
+	}
+	if vulkan.IsBgraFormat(surface.ImageView.Image.ImageFormat) {
+		return 1
+	}
+
+	return 0
 }
 
 func colorTargetWriteMask(mask reg.CbTargetMask, swaps uint32) reg.CbTargetMask {
