@@ -119,7 +119,7 @@ func (l *Liverpool) GetShader(stage GcnShaderStage, address uintptr) *GcnShader 
 	l.ShadersMutex.Lock()
 	shader, ok := l.LoadedShaders[address]
 	l.ShadersMutex.Unlock()
-	if ok {
+	if ok && shader.MatchesMemory(stage) {
 		return shader
 	}
 

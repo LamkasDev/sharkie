@@ -9,6 +9,7 @@ import (
 
 type SpirvShaderKey struct {
 	Address     uintptr
+	CodeHash    uint64
 	ContextHash uint64
 }
 

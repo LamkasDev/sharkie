@@ -18,7 +18,8 @@ import (
 
 func (t *GpuTranslator) GetShaderWithContext(gcnShader *gcn.GcnShader, context common.SpirvShaderContext) (*spirv.SpirvShader, common.SpirvShaderKey) {
 	key := common.SpirvShaderKey{
-		Address: gcnShader.Address,
+		Address:  gcnShader.Address,
+		CodeHash: gcnShader.CodeHash,
 	}
 	switch c := context.(type) {
 	case common.SpirvComputeShaderContext:

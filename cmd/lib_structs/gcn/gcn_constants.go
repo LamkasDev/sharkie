@@ -59,7 +59,19 @@ const (
 	GcnDataFormatBC6 = 40
 	GcnDataFormatBC7 = 41
 
-	GcnDataFormatFmask8_1 = 47
+	GcnDataFormatFmask8S2F1   = 44
+	GcnDataFormatFmask8S4F1   = 45
+	GcnDataFormatFmask8S8F1   = 46
+	GcnDataFormatFmask8S2F2   = 47
+	GcnDataFormatFmask8S4F2   = 48
+	GcnDataFormatFmask8S4F4   = 49
+	GcnDataFormatFmask16S16F1 = 50
+	GcnDataFormatFmask16S8F2  = 51
+	GcnDataFormatFmask32S16F2 = 52
+	GcnDataFormatFmask32S8F4  = 53
+	GcnDataFormatFmask32S8F8  = 54
+	GcnDataFormatFmask64S16F4 = 55
+	GcnDataFormatFmask64S16F8 = 56
 )
 
 const (

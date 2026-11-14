@@ -69,6 +69,7 @@ type LiverpoolBindPipelineInternal struct {
 	DbHeight          uint16
 	DbZInfo           reg.DbZInfo
 	DbDepthClearValue uint32
+	DbHtileDataBase   reg.GpuMemoryBase
 
 	// Stencil buffer control.
 	DbStencilControl    reg.DbStencilControl
@@ -198,6 +199,10 @@ type LiverpoolDmaCopyInternal struct {
 	SrcAddress uintptr
 	DstAddress uintptr
 	Count      uint32
+
+	// IsFill writes FillValue to every destination dword instead of copying.
+	IsFill    bool
+	FillValue uint32
 }
 
 type LiverpoolWaitRegMemoryInternal struct {

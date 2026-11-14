@@ -118,6 +118,9 @@ func (t *GpuTranslator) resolveResourcesIns(shader *gcn.GcnShader, instr *gcnSpe
 				if fetchShader != nil {
 					fetchInstructions := ParseFetchShaderInstructions(fetchShader)
 					for _, fetchInstr := range fetchInstructions {
+						if fetchInstr.Encoding == gcnSpec.EncSOP1 && fetchInstr.Details.(*gcnSpec.ScalarDetails).Op == gcnSpec.Sop1OpSwappcB64 {
+							continue
+						}
 						imageAccesses, bufferAccesses, memoryAccesses = t.resolveResourcesIns(shader, fetchInstr, registers, imageAccesses, bufferAccesses, memoryAccesses)
 					}
 				}

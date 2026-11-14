@@ -11,6 +11,7 @@ import (
 
 	"github.com/LamkasDev/cimgui-go-vulkan/backend"
 	glfwvulkanbackend "github.com/LamkasDev/cimgui-go-vulkan/backend/glfwvulkan-backend"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/reg"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/irq"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
@@ -36,6 +37,9 @@ type GpuTranslator struct {
 	// Vulkan surfaces mirroring guest framebuffers.
 	surfacesMutex sync.Mutex
 	surfaces      map[uintptr]*vulkan.VulkanSurface
+
+	// Render targets by the address of their HTILE/CMASK metadata.
+	metadataSurfaces map[uintptr]metadataSurface
 
 	// Pipeline layout shared across all draws.
 	pipelineLayout vk.PipelineLayout
@@ -117,6 +121,7 @@ type GpuTranslator struct {
 	activePrimType                  uint32
 	activeCbMode                    uint32
 	activeColorExportSwapMask       uint32
+	activeColorTargetMask           reg.CbTargetMask
 	activeClearWord0                uint32
 	activeClearWord1                uint32
 	activeCbFormat                  uint32
@@ -162,8 +167,9 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		handles:            handles,
 		backend:            bknd,
 
-		surfacesMutex: sync.Mutex{},
-		surfaces:      map[uintptr]*vulkan.VulkanSurface{},
+		surfacesMutex:    sync.Mutex{},
+		surfaces:         map[uintptr]*vulkan.VulkanSurface{},
+		metadataSurfaces: map[uintptr]metadataSurface{},
 
 		shadersMutex:       sync.Mutex{},
 		shaders:            map[common.SpirvShaderKey]*spirv.SpirvShader{},

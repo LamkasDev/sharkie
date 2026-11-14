@@ -267,7 +267,48 @@ func EmitSOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		res := b.EmitShiftLeftLogical(typeUint, mask, offset)
 
 		ctx.StoreRegisterPointer(b, details.Dst, res)
+	case gcnSpec.Sop2OpOrB32, gcnSpec.Sop2OpXorB32, gcnSpec.Sop2OpAndn2B32, gcnSpec.Sop2OpOrn2B32,
+		gcnSpec.Sop2OpNandB32, gcnSpec.Sop2OpNorB32, gcnSpec.Sop2OpXnorB32:
+		val0 := ctx.GetOperandUintValue(b, details.Src0, instr.Literal)
+		val1 := ctx.GetOperandUintValue(b, details.Src1, instr.Literal)
+		res := emitScalarBitwise(b, typeUint, details.Op, val0, val1)
+		ctx.StoreRegisterPointer(b, details.Dst, res)
+
+		// SCC = 1 if result is non-zero.
+		emitSccUpdateNonZero(b, ctx, res)
+	case gcnSpec.Sop2OpNandB64, gcnSpec.Sop2OpXnorB64:
+		val0Lo, val0Hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
+		val1Lo, val1Hi := ctx.GetOperand64Value(b, details.Src1, instr.Literal)
+		resLo := emitScalarBitwise(b, typeUint, details.Op, val0Lo, val1Lo)
+		resHi := emitScalarBitwise(b, typeUint, details.Op, val0Hi, val1Hi)
+		ctx.StoreRegisterPointer(b, details.Dst, resLo)
+		ctx.StoreRegisterPointer(b, details.Dst+1, resHi)
+
+		// SCC = 1 if result is non-zero.
+		emitSccUpdateNonZero64(b, ctx, resLo, resHi)
 	default:
 		panic(fmt.Sprintf("unknown sop2 op %s", gcnSpec.Mnemotics[gcnSpec.EncSOP2][details.Op]))
+	}
+}
+
+// emitScalarBitwise emits one 32-bit half of a scalar bitwise SOP2 operation.
+func emitScalarBitwise(b *SpvBuilder, typeUint SpirvId, op uint32, val0, val1 SpirvId) SpirvId {
+	switch op {
+	case gcnSpec.Sop2OpOrB32:
+		return b.EmitBitwiseOr(typeUint, val0, val1)
+	case gcnSpec.Sop2OpXorB32:
+		return b.EmitBitwiseXor(typeUint, val0, val1)
+	case gcnSpec.Sop2OpAndn2B32:
+		return b.EmitBitwiseAnd(typeUint, val0, b.EmitNot(typeUint, val1))
+	case gcnSpec.Sop2OpOrn2B32:
+		return b.EmitBitwiseOr(typeUint, val0, b.EmitNot(typeUint, val1))
+	case gcnSpec.Sop2OpNandB32, gcnSpec.Sop2OpNandB64:
+		return b.EmitNot(typeUint, b.EmitBitwiseAnd(typeUint, val0, val1))
+	case gcnSpec.Sop2OpNorB32:
+		return b.EmitNot(typeUint, b.EmitBitwiseOr(typeUint, val0, val1))
+	case gcnSpec.Sop2OpXnorB32, gcnSpec.Sop2OpXnorB64:
+		return b.EmitNot(typeUint, b.EmitBitwiseXor(typeUint, val0, val1))
+	default:
+		panic(fmt.Sprintf("unknown scalar bitwise op %d", op))
 	}
 }

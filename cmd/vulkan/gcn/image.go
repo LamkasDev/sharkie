@@ -361,10 +361,22 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 		case gcn.GcnNumFormatSrgb:
 			return vk.FormatBc7SrgbBlock, 16
 		}
-	case gcn.GcnDataFormatFmask8_1:
-		switch numFormat {
-		case gcn.GcnNumFormatUint:
+	case gcn.GcnDataFormatFmask8S2F1, gcn.GcnDataFormatFmask8S4F1, gcn.GcnDataFormatFmask8S8F1,
+		gcn.GcnDataFormatFmask8S2F2, gcn.GcnDataFormatFmask8S4F2, gcn.GcnDataFormatFmask8S4F4:
+		if numFormat == gcn.GcnNumFormatUint {
 			return vk.FormatR8Uint, 1
+		}
+	case gcn.GcnDataFormatFmask16S16F1, gcn.GcnDataFormatFmask16S8F2:
+		if numFormat == gcn.GcnNumFormatUint {
+			return vk.FormatR16Uint, 2
+		}
+	case gcn.GcnDataFormatFmask32S16F2, gcn.GcnDataFormatFmask32S8F4, gcn.GcnDataFormatFmask32S8F8:
+		if numFormat == gcn.GcnNumFormatUint {
+			return vk.FormatR32Uint, 4
+		}
+	case gcn.GcnDataFormatFmask64S16F4, gcn.GcnDataFormatFmask64S16F8:
+		if numFormat == gcn.GcnNumFormatUint {
+			return vk.FormatR32g32Uint, 8
 		}
 	}
 

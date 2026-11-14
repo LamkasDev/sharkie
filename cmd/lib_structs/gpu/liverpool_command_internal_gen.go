@@ -33,8 +33,8 @@ func (z *LiverpoolBindPipelineInternal) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *LiverpoolBindPipelineInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 39
-	o = append(o, 0xde, 0x0, 0x27)
+	// map header, size 40
+	o = append(o, 0xde, 0x0, 0x28)
 	o = hsp.AppendUint64(o, uint64(z.CbShaderMask))
 	o = hsp.AppendArrayHeader(o, uint32(8))
 	for za0001 := range z.ColorTargets {
@@ -51,6 +51,7 @@ func (z *LiverpoolBindPipelineInternal) AppendHash(b []byte) (o []byte, err erro
 	o = hsp.AppendUint64(o, uint64(z.DbDepthControl))
 	o = hsp.AppendUint64(o, uint64(z.DbDepthSize))
 	o = hsp.AppendUint16(o, z.DbHeight)
+	o = hsp.AppendUint64(o, uint64(z.DbHtileDataBase))
 	o = hsp.AppendUint64(o, uint64(z.DbRenderControl))
 	o = hsp.AppendUint64(o, uint64(z.DbShaderControl))
 	o = hsp.AppendUint32(o, z.DbStencilClearValue)
@@ -96,7 +97,7 @@ func (z *LiverpoolBindPipelineInternal) Msgsize() (s int) {
 	for za0001 := range z.ColorTargets {
 		s += z.ColorTargets[za0001].Msgsize()
 	}
-	s += 18 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 20 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 8 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 22 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 16 + hsp.ArrayHeaderSize + (int(32) * (hsp.Uint32Size)) + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 13 + hsp.Uint32Size + hsp.Uint64Size
+	s += 16 + hsp.Uint64Size + 18 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 20 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 8 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 22 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 9 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size + 16 + hsp.ArrayHeaderSize + (int(32) * (hsp.Uint32Size)) + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 13 + hsp.Uint32Size + hsp.Uint64Size
 	return
 }
 
@@ -158,13 +159,14 @@ func (z *LiverpoolColorTarget) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *LiverpoolColorTarget) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 11
-	o = append(o, 0x8b)
+	// map header, size 12
+	o = append(o, 0x8c)
 	o = hsp.AppendUint64(o, uint64(z.Attrib))
 	o = hsp.AppendUint64(o, uint64(z.Base))
 	o = hsp.AppendUint64(o, uint64(z.BlendControl))
 	o = hsp.AppendUint32(o, z.ClearWord0)
 	o = hsp.AppendUint32(o, z.ClearWord1)
+	o = hsp.AppendUint64(o, uint64(z.Cmask))
 	o = hsp.AppendUint16(o, z.Height)
 	o = hsp.AppendUint64(o, uint64(z.Info))
 	o = hsp.AppendUint64(o, uint64(z.Pitch))
@@ -176,7 +178,7 @@ func (z *LiverpoolColorTarget) AppendHash(b []byte) (o []byte, err error) {
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *LiverpoolColorTarget) Msgsize() (s int) {
-	s = 1 + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 11 + hsp.Uint32Size + 11 + hsp.Uint32Size + 7 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 6 + hsp.Uint32Size + hsp.Uint64Size + 6 + hsp.Uint16Size
+	s = 1 + hsp.Uint64Size + hsp.Uint64Size + hsp.Uint64Size + 11 + hsp.Uint32Size + 11 + hsp.Uint32Size + 6 + hsp.Uint64Size + 7 + hsp.Uint16Size + hsp.Uint64Size + hsp.Uint64Size + 6 + hsp.Uint32Size + hsp.Uint64Size + 6 + hsp.Uint16Size
 	return
 }
 
@@ -216,17 +218,19 @@ func (z *LiverpoolDmaCopyInternal) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *LiverpoolDmaCopyInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 3
-	o = append(o, 0x83)
+	// map header, size 5
+	o = append(o, 0x85)
 	o = hsp.AppendUint32(o, z.Count)
 	o = hsp.AppendUint64(o, uint64(z.DstAddress))
+	o = hsp.AppendUint32(o, z.FillValue)
+	o = hsp.AppendBool(o, z.IsFill)
 	o = hsp.AppendUint64(o, uint64(z.SrcAddress))
 	return
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *LiverpoolDmaCopyInternal) Msgsize() (s int) {
-	s = 1 + 6 + hsp.Uint32Size + hsp.Uint64Size + hsp.Uint64Size
+	s = 1 + 6 + hsp.Uint32Size + hsp.Uint64Size + 10 + hsp.Uint32Size + 7 + hsp.BoolSize + hsp.Uint64Size
 	return
 }
 

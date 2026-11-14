@@ -2,12 +2,15 @@ package gcn
 
 import (
 	"fmt"
+	"hash/fnv"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
 )
+
+const GcnShaderPrefixDwords = 8
 
 type GcnShaderStage uint8
 
@@ -45,8 +48,11 @@ func (stage GcnShaderStage) String() string {
 }
 
 type GcnShader struct {
-	Stage       GcnShaderStage
-	Address     uintptr
+	Stage    GcnShaderStage
+	Address  uintptr
+	CodeHash uint64
+	Prefix   [GcnShaderPrefixDwords]uint32
+
 	DwordLength uint64
 	Cfg         GcnShaderCfg
 }
@@ -80,8 +86,36 @@ func NewGcnShader(stage GcnShaderStage, address uintptr) (*GcnShader, error) {
 	if shader.Cfg, err = NewGcnShaderCfg(instructions); err != nil {
 		return shader, err
 	}
+	shader.CodeHash, shader.Prefix = readShaderIdentity(address, shader.DwordLength)
 
 	return shader, nil
+}
+
+// readShaderIdentity hashes a shader's code and copies its leading dwords.
+func readShaderIdentity(address uintptr, dwordLength uint64) (uint64, [GcnShaderPrefixDwords]uint32) {
+	var prefix [GcnShaderPrefixDwords]uint32
+	code := unsafe.Slice((*uint32)(unsafe.Pointer(address)), dwordLength)
+	copy(prefix[:], code)
+	hash := fnv.New64a()
+	hash.Write(unsafe.Slice((*byte)(unsafe.Pointer(address)), dwordLength*4))
+
+	return hash.Sum64(), prefix
+}
+
+// MatchesMemory reports whether the guest still holds this shader's code at its address.
+func (shader *GcnShader) MatchesMemory(stage GcnShaderStage) bool {
+	if shader.Stage != stage {
+		return false
+	}
+	count := min(uint64(GcnShaderPrefixDwords), shader.DwordLength)
+	code := unsafe.Slice((*uint32)(unsafe.Pointer(shader.Address)), count)
+	for i, word := range code {
+		if word != shader.Prefix[i] {
+			return false
+		}
+	}
+
+	return true
 }
 
 func readShaderInstructions(stage GcnShaderStage, read func(uintptr) uint32) ([]spec.Instruction, bool, error) {

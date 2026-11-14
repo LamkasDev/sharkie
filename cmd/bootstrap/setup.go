@@ -83,6 +83,10 @@ func SetupEmulatorGuest(gameNameOrPath string) error {
 		filepath.Join(config.GameDirectory, "Image0", "Media", "Plugins"),
 		config.GetLibDir(),
 	}
+	emu.GlobalModuleManager.GameModulePaths = []string{
+		filepath.Join(config.GameDirectory, "Image0"),
+		filepath.Join(config.GameDirectory, "Image0", "Media", "Plugins"),
+	}
 
 	// Log any interesting info.
 	logger.Printf("hi from %s :3\n", color.Blue.Sprint("sharkie"))

@@ -156,6 +156,8 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 			DbHeight: uint16(l.Registers.DbDepthExtent >> 16),
 			DbZInfo:  reg.DbZInfo(l.Registers.Context[GREG_MM_DB_Z_INFO]),
 
+			DbHtileDataBase: reg.GpuMemoryBase(l.Registers.Context[GREG_MM_DB_HTILE_DATA_BASE]),
+
 			DbStencilControl:    reg.DbStencilControl(l.Registers.Context[GREG_MM_DB_STENCIL_CONTROL]),
 			DbStencilRefMask:    reg.DbStencilrefmask(l.Registers.Context[GREG_MM_DB_STENCILREFMASK]),
 			DbStencilRefMaskBf:  reg.DbStencilrefmaskBf(l.Registers.Context[GREG_MM_DB_STENCILREFMASK_BF]),

@@ -102,16 +102,17 @@ func (z *SpirvShaderKey) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *SpirvShaderKey) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 2
-	o = append(o, 0x82)
+	// map header, size 3
+	o = append(o, 0x83)
 	o = hsp.AppendUint64(o, uint64(z.Address))
+	o = hsp.AppendUint64(o, z.CodeHash)
 	o = hsp.AppendUint64(o, z.ContextHash)
 	return
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *SpirvShaderKey) Msgsize() (s int) {
-	s = 1 + hsp.Uint64Size + 12 + hsp.Uint64Size
+	s = 1 + 8 + hsp.Uint64Size + 9 + hsp.Uint64Size + 12 + hsp.Uint64Size
 	return
 }
 

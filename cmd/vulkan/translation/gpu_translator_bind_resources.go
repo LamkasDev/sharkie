@@ -76,6 +76,7 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	}
 	if bind.ComputeShader != nil {
 		bind.ComputeContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, bind.ComputeShader, userData[:]))
+		t.handleMetadataClears(bind.ComputeShader, scratch.buffers)
 		csSpirv, csKey := t.GetShaderWithContext(bind.ComputeShader, bind.ComputeContext)
 		t.activeComputeShader = csSpirv
 		t.activeComputeShaderKey = csKey

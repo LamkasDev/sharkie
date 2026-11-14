@@ -45,9 +45,30 @@ func EmitVOPC(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
 		cond = b.EmitFOrdGreaterThanEqual(typeBool, val0, val1)
 	case gcnSpec.VopcOpCmpNgeF32, gcnSpec.VopcOpCmpxNgeF32:
+		// The negated compares are true when either operand is NaN.
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
-		cond = b.EmitFOrdLessThan(typeBool, val0, val1)
+		cond = b.EmitFUnordLessThan(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpNgtF32, gcnSpec.VopcOpCmpxNgtF32:
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		cond = b.EmitFUnordLessThanEqual(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpNleF32, gcnSpec.VopcOpCmpxNleF32:
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		cond = b.EmitFUnordGreaterThan(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpNlgF32, gcnSpec.VopcOpCmpxNlgF32:
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		cond = b.EmitFUnordEqual(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpLgF32, gcnSpec.VopcOpCmpxLgF32:
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		cond = b.EmitFOrdNotEqual(typeBool, val0, val1)
+	case gcnSpec.VopcOpCmpFF32, gcnSpec.VopcOpCmpxFF32:
+		cond = b.EmitConstantFalse(typeBool)
+	case gcnSpec.VopcOpCmpTruF32, gcnSpec.VopcOpCmpxTruF32:
+		cond = b.EmitConstantTrue(typeBool)
 	case gcnSpec.VopcOpCmpNltF32, gcnSpec.VopcOpCmpxNltF32:
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)

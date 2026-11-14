@@ -101,7 +101,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		case gcn.GcnNumFormatUnorm:
 			r = float32(word0&0xFF) / 255.0
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	case gcn.GcnDataFormat16:
 		switch numFormat {
@@ -110,14 +110,14 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		case gcn.GcnNumFormatSfloat:
 			r = float16.Frombits(uint16(word0)).Float32()
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	case gcn.GcnDataFormat32:
 		switch numFormat {
 		case gcn.GcnNumFormatSfloat:
 			r = math.Float32frombits(word0)
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	case gcn.GcnDataFormat16_16:
 		switch numFormat {
@@ -125,7 +125,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 			r = float16.Frombits(uint16(word0)).Float32()
 			g = float16.Frombits(uint16(word0 >> 16)).Float32()
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	case gcn.GcnDataFormat10_11_11:
 		switch numFormat {
@@ -133,7 +133,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 			// TODO: fix this.
 			_ = "todo"
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	case gcn.GcnDataFormat11_11_10:
 		switch numFormat {
@@ -141,7 +141,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 			// TODO: fix this.
 			_ = "todo"
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	case gcn.GcnDataFormat2_10_10_10:
 		switch numFormat {
@@ -151,7 +151,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 			b = float32((word0>>12)&0x3FF) / 255.0
 			a = float32((word0>>22)&0x3FF) / 255.0
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 		if compSwap == 1 {
 			r, b = b, r
@@ -169,7 +169,7 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 			b = float32((word0 >> 16) & 0xFF)
 			a = float32((word0 >> 24) & 0xFF)
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 		if compSwap == 1 {
 			r, b = b, r
@@ -184,11 +184,21 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 			g = float16.Frombits(uint16(word0 >> 16)).Float32()
 			b = float16.Frombits(uint16(word1)).Float32()
 			a = float16.Frombits(uint16(word1 >> 16)).Float32()
+		case gcn.GcnNumFormatUnorm:
+			r = float32(word0&0xFFFF) / 65535.0
+			g = float32(word0>>16) / 65535.0
+			b = float32(word1&0xFFFF) / 65535.0
+			a = float32(word1>>16) / 65535.0
+		case gcn.GcnNumFormatSnorm:
+			r = max(float32(int16(word0))/32767.0, -1)
+			g = max(float32(int16(word0>>16))/32767.0, -1)
+			b = max(float32(int16(word1))/32767.0, -1)
+			a = max(float32(int16(word1>>16))/32767.0, -1)
 		default:
-			panic("unhandled")
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
 	default:
-		panic("unhandled")
+		panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 	}
 
 	return []float32{r, g, b, a}

@@ -92,6 +92,24 @@ func (l *Liverpool) handleDmaData(stream *LiverpoolCommandStream, payload []uint
 	if dstAddrLow == 0x3022C { // Not sure what this is, shadps4 skips it too.
 		return
 	}
+
+	// SRC_SEL 2 fills with the source dword. DST_SEL 1 targets GDS, which is
+	// not emulated yet (games use it for append/consume counters).
+	srcSel := (payload[0] >> 29) & 0x3
+	dstSel := (payload[0] >> 20) & 0x3
+	if dstSel == 1 {
+		return
+	}
+	if dstSel != 0 {
+		logger.Printf("[%s] unsupported dma data destination select %d.\n",
+			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)), dstSel,
+		)
+		return
+	}
+	if srcSel == 2 && dstAddr != 0 {
+		l.recordDmaCopy(stream, LiverpoolDmaCopyInternal{DstAddress: dstAddr, Count: count, IsFill: true, FillValue: payload[1]})
+		return
+	}
 	if srcAddr == 0 || dstAddr == 0 {
 		logger.Printf("[%s] failed dma data invalid address.\n",
 			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)),
@@ -99,18 +117,7 @@ func (l *Liverpool) handleDmaData(stream *LiverpoolCommandStream, payload []uint
 		return
 	}
 
-	// Construct DMA copy.
-	dmaCopy := LiverpoolDmaCopy{
-		LiverpoolDmaCopyInternal: LiverpoolDmaCopyInternal{
-			SrcAddress: srcAddr,
-			DstAddress: dstAddr,
-			Count:      count,
-		},
-	}
-
-	// Add to command stream.
-	stream.DmaCopies = append(stream.DmaCopies, dmaCopy)
-	stream.Commands = append(stream.Commands, LiverpoolCommand{Type: LiverpoolCommandTypeDmaCopy, Index: uint32(len(stream.DmaCopies) - 1)})
+	l.recordDmaCopy(stream, LiverpoolDmaCopyInternal{SrcAddress: srcAddr, DstAddress: dstAddr, Count: count})
 
 	if LogPM4Packets {
 		logger.Printf("[%s] copied %s bytes from %s to %s\n",
@@ -120,6 +127,12 @@ func (l *Liverpool) handleDmaData(stream *LiverpoolCommandStream, payload []uint
 			color.Yellow.Sprintf("0x%X", dstAddr),
 		)
 	}
+}
+
+// recordDmaCopy appends a DMA copy or fill to the command stream.
+func (l *Liverpool) recordDmaCopy(stream *LiverpoolCommandStream, dmaCopy LiverpoolDmaCopyInternal) {
+	stream.DmaCopies = append(stream.DmaCopies, LiverpoolDmaCopy{LiverpoolDmaCopyInternal: dmaCopy})
+	stream.Commands = append(stream.Commands, LiverpoolCommand{Type: LiverpoolCommandTypeDmaCopy, Index: uint32(len(stream.DmaCopies) - 1)})
 }
 
 func (l *Liverpool) handleWriteConstRam(stream *LiverpoolCommandStream, payload []uint32) {

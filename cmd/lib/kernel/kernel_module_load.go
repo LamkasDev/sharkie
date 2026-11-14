@@ -1,6 +1,7 @@
 package kernel
 
 import (
+	"github.com/LamkasDev/sharkie/cmd/elf"
 	"strings"
 
 	"github.com/LamkasDev/sharkie/cmd/emu"
@@ -38,11 +39,22 @@ func libKernel_sys_sceKernelLoadStartModule(namePtr Cstring, argc, argvPtr uintp
 		}
 	}
 	if module := emu.GlobalModuleManager.GetModule(moduleNameOrPath); module != nil {
+		// Dependency walks link game plugins without starting them.
+		if !module.Initialized {
+			logger.Printf("%-132s %s starting already loaded module %s.\n",
+				emu.GlobalModuleManager.GetCallSiteText(),
+				color.Magenta.Sprint("sceKernelLoadStartModule"),
+				color.Blue.Sprint(moduleNameOrPath),
+			)
+			startModule(module, argc, argvPtr, resultPtr)
+			return uintptr(module.ModuleIndex)
+		}
 		logger.Printf("%-132s %s skipping already loaded module %s.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sceKernelLoadStartModule"),
 			color.Blue.Sprint(moduleNameOrPath),
 		)
+
 		return uintptr(module.ModuleIndex)
 	}
 	logger.Printf("%-132s %s loading %s.\n",
@@ -61,7 +73,13 @@ func libKernel_sys_sceKernelLoadStartModule(namePtr Cstring, argc, argvPtr uintp
 		)
 		return 0
 	}
+	startModule(mod, argc, argvPtr, resultPtr)
 
+	return uintptr(mod.ModuleIndex)
+}
+
+// startModule runs a module's initializers with the caller's arguments and stores the result.
+func startModule(mod *elf.Elf, argc, argvPtr uintptr, resultPtr *int32) {
 	// Initialize the module and its dependencies synchronously using CallAndWait.
 	param := uintptr(0)
 	if mod.ProcessParamSection != nil {
@@ -73,6 +91,4 @@ func libKernel_sys_sceKernelLoadStartModule(namePtr Cstring, argc, argvPtr uintp
 	if resultPtr != nil {
 		*resultPtr = int32(ret)
 	}
-
-	return uintptr(mod.ModuleIndex)
 }

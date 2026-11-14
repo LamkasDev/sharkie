@@ -15,6 +15,7 @@ type LiverpoolColorTarget struct {
 	Attrib                 reg.CbColorAttrib
 	BlendControl           reg.CbBlendControl
 	ClearWord0, ClearWord1 uint32
+	Cmask                  reg.GpuMemoryBase
 }
 
 func (l *Liverpool) colorTargets() (targets [8]LiverpoolColorTarget) {
@@ -34,6 +35,7 @@ func (l *Liverpool) colorTargets() (targets [8]LiverpoolColorTarget) {
 			BlendControl: reg.CbBlendControl(context[GREG_MM_CB_BLEND0_CONTROL+uint32(slot)]),
 			ClearWord0:   context[GREG_MM_CB_COLOR0_CLEAR_WORD0+offset],
 			ClearWord1:   context[GREG_MM_CB_COLOR0_CLEAR_WORD1+offset],
+			Cmask:        reg.GpuMemoryBase(context[GREG_MM_CB_COLOR0_CMASK+offset]),
 		}
 	}
 	return

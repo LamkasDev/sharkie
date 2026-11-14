@@ -10,7 +10,7 @@ import (
 )
 
 // handleColorMetadata handles passes that must not execute their placeholder shaders
-// A fast-clear elimination after rendering preserves those pixels; before rendering it materializes the same clear as the first attachment load.
+// A fast-clear elimination after color writes preserves those pixels; before any it materializes the clear.
 func (t *GpuTranslator) handleColorMetadata(frame uint64, bind *gpu.LiverpoolBindPipeline) bool {
 	switch bind.RtColorControl.Mode() {
 	case reg.CbModeFmaskDecompress:
@@ -18,7 +18,7 @@ func (t *GpuTranslator) handleColorMetadata(frame uint64, bind *gpu.LiverpoolBin
 	case reg.CbModeEliminateFastClear:
 		for slot, surface := range t.activeColorSurfaces {
 			target := bind.ColorTargets[slot]
-			if surface == nil || !target.Info.FastClear() || (surface.ContentValid && surface.FrameUsed == frame) {
+			if surface == nil || !target.Info.FastClear() || (surface.ContentValid && surface.ColorFrameWritten == frame) {
 				continue
 			}
 			t.EndRenderPass()
@@ -37,6 +37,7 @@ func (t *GpuTranslator) handleColorMetadata(frame uint64, bind *gpu.LiverpoolBin
 			image.MarkGpuModified(frame)
 			surface.ContentValid = true
 			surface.FrameUsed = frame
+			surface.ColorFrameWritten = frame
 		}
 		return true
 	default:

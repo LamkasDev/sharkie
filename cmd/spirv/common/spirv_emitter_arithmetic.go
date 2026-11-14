@@ -296,6 +296,34 @@ func (b *SpvBuilder) EmitFOrdGreaterThanEqual(resultType, op1, op2 SpirvId) Spir
 	return id
 }
 
+// EmitFOrdNotEqual emits OpFOrdNotEqual and returns the result ID.
+func (b *SpvBuilder) EmitFOrdNotEqual(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpFOrdNotEqual, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
+// EmitFUnordLessThan emits OpFUnordLessThan and returns the result ID.
+func (b *SpvBuilder) EmitFUnordLessThan(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpFUnordLessThan, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
+// EmitFUnordGreaterThan emits OpFUnordGreaterThan and returns the result ID.
+func (b *SpvBuilder) EmitFUnordGreaterThan(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpFUnordGreaterThan, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
+// EmitFUnordLessThanEqual emits OpFUnordLessThanEqual and returns the result ID.
+func (b *SpvBuilder) EmitFUnordLessThanEqual(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpFUnordLessThanEqual, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
 // EmitFUnordGreaterThanEqual emits OpFUnordGreaterThanEqual and returns the result ID.
 func (b *SpvBuilder) EmitFUnordGreaterThanEqual(resultType, op1, op2 SpirvId) SpirvId {
 	id := b.AllocId()

@@ -63,6 +63,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		dbHeight = 0
 	}
 	t.activeDepthSurface = depthSurface
+	t.trackDepthHtile(bind, depthSurface)
 
 	// Bind target 0 separately because it supplies the primary pipeline extent.
 	colorSurface, err := t.bindPrimaryColorTarget(frame, bind)
@@ -79,6 +80,8 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		panic(err)
 	}
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, t.activeColorSurfaces)
+	t.activeColorTargetMask = bind.RtTargetMask
+	t.trackColorCmasks(bind)
 	if rtWidth == 0 || rtHeight == 0 {
 		t.EndRenderPass()
 		t.activePipeline = vk.NullPipeline

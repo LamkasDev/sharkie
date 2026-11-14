@@ -156,11 +156,15 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 		vk.CmdDraw(t.commandBuffer.CommandBuffer, draw.IndexCount, draw.InstanceCount, draw.VertexOffset, 0)
 	}
 
-	// Mark surface as modified.
-	for _, surface := range t.activeColorSurfaces {
+	// Mark surface as modified. Masked-out targets (e.g. stencil-only
+	// passes) keep their pixels, so they do not count as color writes.
+	for slot, surface := range t.activeColorSurfaces {
 		if surface != nil {
 			surface.ContentValid = true
 			surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+			if uint32(t.activeColorTargetMask)>>(slot*4)&0xF != 0 {
+				surface.ColorFrameWritten = frame
+			}
 		}
 	}
 	if t.activeDepthSurface != nil {

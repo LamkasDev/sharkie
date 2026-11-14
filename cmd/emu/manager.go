@@ -6,6 +6,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"unsafe"
@@ -20,7 +21,8 @@ var GlobalModuleManager = NewModuleManager()
 
 // ModuleManager keeps track of loaded modules.
 type ModuleManager struct {
-	LinkPaths []string
+	LinkPaths       []string
+	GameModulePaths []string
 
 	CurrentModule *elf.Elf
 	Modules       []*elf.Elf
@@ -40,6 +42,11 @@ func NewModuleManager() *ModuleManager {
 	}
 
 	return mm
+}
+
+// IsGameModule reports whether a module was loaded from a game-owned module directory.
+func (m *ModuleManager) IsGameModule(module *elf.Elf) bool {
+	return slices.Contains(m.GameModulePaths, filepath.Dir(module.Path))
 }
 
 func stripExtension(name string) string {

@@ -194,9 +194,12 @@ func (m *ModuleManager) RunModuleInitializers(thread *Thread, module *elf.Elf, f
 		if !force && !IsBootModule(neededName) {
 			continue
 		}
-		if dependency := m.ModulesMap[neededName]; dependency != nil {
-			m.RunModuleInitializers(thread, dependency, true, false)
+		// Game-owned plugins are started by the game with its own arguments.
+		dependency := m.ModulesMap[neededName]
+		if dependency == nil || (m.IsGameModule(dependency) && !IsBootModule(neededName)) {
+			continue
 		}
+		m.RunModuleInitializers(thread, dependency, true, false)
 	}
 
 	if skipOwnInit {
