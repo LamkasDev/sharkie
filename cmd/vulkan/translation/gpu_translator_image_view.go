@@ -10,6 +10,9 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
+// GetImageView returns the cached view for a descriptor, recreating it when
+// its image changed, and uploads pending guest writes to a cached view's
+// image. It also reports whether the view or its image was (re)created.
 func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, compSwap uint32, readOnly bool) (*vulkan.VulkanImageView, error, bool) {
 	hash := descriptor.Hash()
 	format, _ := vkGcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, 0)
@@ -74,6 +77,8 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 	return view, nil, recreated
 }
 
+// canSampleDepthAlias reports whether a read-only float descriptor can
+// sample a Z32 depth image directly.
 func canSampleDepthAlias(image *vulkan.VulkanImage, descriptor spirvStructs.ImageDescriptor, format vk.Format) bool {
 	return format == vk.FormatR32Sfloat &&
 		image.FirstDescriptor.NumFormat == gcn.GcnNumFormatConvertToDepthPls && image.FirstDescriptor.DataFormat == 3 && // DB Z_32_FLOAT
@@ -83,10 +88,10 @@ func canSampleDepthAlias(image *vulkan.VulkanImage, descriptor spirvStructs.Imag
 		descriptor.InferredType() == image.FirstDescriptor.InferredType()
 }
 
-// FORCE_DEGAMMA overrides the texture's number format for sampling. Use an
-// sRGB image so Vulkan decodes RGB before filtering and component selection,
-// while leaving alpha linear. Fetches, stores and render targets keep their
-// original descriptors.
+// sampledImageDescriptor applies the sampler's FORCE_DEGAMMA to a sampled
+// texture's descriptor. An sRGB image makes Vulkan decode RGB before
+// filtering and component selection, while leaving alpha linear. Fetches,
+// stores and render targets keep their original descriptors.
 func sampledImageDescriptor(descriptor spirvStructs.ImageDescriptor, sampler *spirvStructs.SamplerDescriptor) spirvStructs.ImageDescriptor {
 	if sampler == nil || !sampler.ForceDegamma {
 		return descriptor

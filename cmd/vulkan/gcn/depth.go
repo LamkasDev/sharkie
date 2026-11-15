@@ -87,27 +87,49 @@ func stencilReference(compare, mask, testValue, opValue, fail, pass, depthFail u
 	return testValue
 }
 
+// Depth and stencil compare functions (FRAG_*/REF_*).
+const (
+	CompareOpNever          = 0
+	CompareOpLess           = 1
+	CompareOpEqual          = 2
+	CompareOpLessOrEqual    = 3
+	CompareOpGreater        = 4
+	CompareOpNotEqual       = 5
+	CompareOpGreaterOrEqual = 6
+	CompareOpAlways         = 7
+)
+
+var compareOps = [...]struct {
+	name string
+	op   vk.CompareOp
+}{
+	CompareOpNever:          {"NEVER", vk.CompareOpNever},
+	CompareOpLess:           {"LESS", vk.CompareOpLess},
+	CompareOpEqual:          {"EQUAL", vk.CompareOpEqual},
+	CompareOpLessOrEqual:    {"LEQUAL", vk.CompareOpLessOrEqual},
+	CompareOpGreater:        {"GREATER", vk.CompareOpGreater},
+	CompareOpNotEqual:       {"NOTEQUAL", vk.CompareOpNotEqual},
+	CompareOpGreaterOrEqual: {"GEQUAL", vk.CompareOpGreaterOrEqual},
+	CompareOpAlways:         {"ALWAYS", vk.CompareOpAlways},
+}
+
+// TranslateCompareOp maps a compare function to Vulkan, treating unknown
+// values as ALWAYS.
 func TranslateCompareOp(op uint32) vk.CompareOp {
-	switch op {
-	case 0: // FRAG_NEVER / REF_NEVER
-		return vk.CompareOpNever
-	case 1: // FRAG_LESS / REF_LESS
-		return vk.CompareOpLess
-	case 2: // FRAG_EQUAL / REF_EQUAL
-		return vk.CompareOpEqual
-	case 3: // FRAG_LEQUAL / REF_LEQUAL
-		return vk.CompareOpLessOrEqual
-	case 4: // FRAG_GREATER / REF_GREATER
-		return vk.CompareOpGreater
-	case 5: // FRAG_NOTEQUAL / REF_NOTEQUAL
-		return vk.CompareOpNotEqual
-	case 6: // FRAG_GEQUAL / REF_GEQUAL
-		return vk.CompareOpGreaterOrEqual
-	case 7: // FRAG_ALWAYS / REF_ALWAYS
-		return vk.CompareOpAlways
-	default:
-		return vk.CompareOpAlways
+	if op < uint32(len(compareOps)) {
+		return compareOps[op].op
 	}
+
+	return vk.CompareOpAlways
+}
+
+// CompareOpName returns the register name of a compare function for logs.
+func CompareOpName(op uint32) string {
+	if op < uint32(len(compareOps)) {
+		return compareOps[op].name
+	}
+
+	return fmt.Sprintf("UNKNOWN(%d)", op)
 }
 
 func TranslateStencilOp(op uint32) vk.StencilOp {

@@ -1,56 +1,100 @@
 package gcn
 
-import vk "github.com/goki/vulkan"
+import (
+	"fmt"
 
+	vk "github.com/goki/vulkan"
+)
+
+// VGT_PRIMITIVE_TYPE values.
+const (
+	PrimTypeNone          = 0
+	PrimTypePointList     = 1
+	PrimTypeLineList      = 2
+	PrimTypeLineStrip     = 3
+	PrimTypeTriList       = 4
+	PrimTypeTriFan        = 5
+	PrimTypeTriStrip      = 6
+	PrimTypePatch         = 9
+	PrimTypeLineListAdj   = 10
+	PrimTypeLineStripAdj  = 11
+	PrimTypeTriListAdj    = 12
+	PrimTypeTriStripAdj   = 13
+	PrimTypeTriWithWFlags = 16
+	PrimTypeRectList      = 17
+	PrimTypeLineLoop      = 18
+	PrimTypeQuadList      = 19
+)
+
+var primTypeNames = map[uint32]string{
+	PrimTypePointList:     "POINTLIST",
+	PrimTypeLineList:      "LINELIST",
+	PrimTypeLineStrip:     "LINESTRIP",
+	PrimTypeTriList:       "TRILIST",
+	PrimTypeTriFan:        "TRIFAN",
+	PrimTypeTriStrip:      "TRISTRIP",
+	PrimTypePatch:         "PATCH",
+	PrimTypeLineListAdj:   "LINELIST_ADJ",
+	PrimTypeLineStripAdj:  "LINESTRIP_ADJ",
+	PrimTypeTriListAdj:    "TRILIST_ADJ",
+	PrimTypeTriStripAdj:   "TRISTRIP_ADJ",
+	PrimTypeTriWithWFlags: "TRI_WITH_WFLAGS",
+	PrimTypeRectList:      "RECTLIST",
+	PrimTypeLineLoop:      "LINELOOP",
+	PrimTypeQuadList:      "QUADLIST",
+}
+
+// PrimTypeName returns the register name of a primitive type for logs.
+func PrimTypeName(primType uint32) string {
+	if name, ok := primTypeNames[primType]; ok {
+		return name
+	}
+
+	return fmt.Sprintf("UNKNOWN(%d)", primType)
+}
+
+// TranslateTopology maps a primitive type to the Vulkan topology that draws
+// it, panicking on types with no emulation.
 func TranslateTopology(primType uint32) vk.PrimitiveTopology {
 	switch primType {
-	case 0: // NONE
-		panic("unsupported")
-	case 1: // POINTLIST
+	case PrimTypePointList:
 		return vk.PrimitiveTopologyPointList
-	case 2: // LINELIST
+	case PrimTypeLineList:
 		return vk.PrimitiveTopologyLineList
-	case 3: // LINESTRIP
+	case PrimTypeLineStrip:
 		return vk.PrimitiveTopologyLineStrip
-	case 4: // TRILIST
+	case PrimTypeTriList, PrimTypeTriWithWFlags:
 		return vk.PrimitiveTopologyTriangleList
-	case 5: // TRIFAN
+	case PrimTypeTriFan:
 		return vk.PrimitiveTopologyTriangleFan
-	case 6: // TRISTRIP
+	case PrimTypeTriStrip:
 		return vk.PrimitiveTopologyTriangleStrip
-	case 9, 17, 19: // PATCH + RECTLIST + QUADLIST - emulated via tessellation
+	case PrimTypePatch, PrimTypeRectList, PrimTypeQuadList:
+		// Rect and quad lists are emulated via tessellation.
 		return vk.PrimitiveTopologyPatchList
-	case 10: // LINELIST_ADJ
+	case PrimTypeLineListAdj:
 		return vk.PrimitiveTopologyLineListWithAdjacency
-	case 11: // LINESTRIP_ADJ
+	case PrimTypeLineStripAdj:
 		return vk.PrimitiveTopologyLineStripWithAdjacency
-	case 12: // TRILIST_ADJ
+	case PrimTypeTriListAdj:
 		return vk.PrimitiveTopologyTriangleListWithAdjacency
-	case 13: // TRISTRIP_ADJ
+	case PrimTypeTriStripAdj:
 		return vk.PrimitiveTopologyTriangleStripWithAdjacency
-	case 16: // TRI_WITH_WFLAGS
-		return vk.PrimitiveTopologyTriangleList
-	case 18: // LINELOOP
-		panic("unsupported")
-	case 20: // QUADSTRIP
-		panic("unsupported")
-	case 21: // POLYGON
-		panic("unsupported")
-	case 22: // 2D_COPY_RECT_LIST_V0
-		panic("unsupported")
-	case 23: // 2D_COPY_RECT_LIST_V1
-		panic("unsupported")
-	case 24: // 2D_COPY_RECT_LIST_V2
-		panic("unsupported")
-	case 25: // 2D_COPY_RECT_LIST_V3
-		panic("unsupported")
-	case 26: // 2D_FILL_RECT_LIST
-		panic("unsupported")
-	case 27: // 2D_LINE_STRIP
-		panic("unsupported")
-	case 28: // 2D_TRI_STRIP
-		panic("unsupported")
 	default:
-		panic("unsupported")
+		// NONE, LINELOOP, QUADSTRIP, POLYGON and the 2D types.
+		panic(fmt.Sprintf("unsupported primitive type %s", PrimTypeName(primType)))
+	}
+}
+
+// TessellationPatchPoints returns the patch size of a primitive type emulated
+// through tessellation, or zero when it needs none.
+func TessellationPatchPoints(primType uint32) uint32 {
+	switch primType {
+	case PrimTypeRectList:
+		return 3
+	case PrimTypeQuadList:
+		return 4
+	default:
+		return 0
 	}
 }

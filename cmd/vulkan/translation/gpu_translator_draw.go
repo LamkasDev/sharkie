@@ -2,7 +2,6 @@ package translation
 
 import (
 	"math"
-	"time"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/reg"
@@ -10,16 +9,13 @@ import (
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
+	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
 	"github.com/gookit/color"
 )
 
-var startTime time.Time
-
-func init() {
-	startTime = time.Now()
-}
-
+// Draw records a draw into the open render pass and marks its targets
+// GPU-modified. Metadata passes and draws without a bound pipeline are skipped.
 func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 	// These packets operate on compression metadata, not shader exports.
 	// Vulkan render targets already hold the expanded color data.
@@ -31,115 +27,11 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 		return
 	}
 
-	// Get buffer addresses.
-	t.userDataBuffersMutex.Lock()
-	userDataOffset := t.userDataOffsets[draw.UserDataHash]
-	t.userDataBuffersMutex.Unlock()
-
-	// Perform depth/stencil clears before rendering the draw
 	if draw.DbRenderControl.DepthClearEnable() || draw.DbRenderControl.StencilClearEnable() {
-		var aspectMask vk.ImageAspectFlags
-		if draw.DbRenderControl.DepthClearEnable() {
-			aspectMask |= vk.ImageAspectFlags(vk.ImageAspectDepthBit)
-		}
-		if draw.DbRenderControl.StencilClearEnable() {
-			aspectMask |= vk.ImageAspectFlags(vk.ImageAspectStencilBit)
-		}
-		clearValue := vk.ClearValue{}
-		clearValue.SetDepthStencil(math.Float32frombits(draw.DbDepthClearValue), draw.DbStencilClearValue)
-		clearAttachments := []vk.ClearAttachment{{
-			AspectMask: aspectMask,
-			ClearValue: clearValue,
-		}}
-
-		var clearWidth, clearHeight uint32
-		if t.activeDepthSurface != nil {
-			clearWidth = uint32(t.activeDepthSurface.ImageView.Image.FirstDescriptor.Width)
-			clearHeight = uint32(t.activeDepthSurface.ImageView.Image.FirstDescriptor.Height)
-		}
-		if t.activeSurface != nil {
-			colorWidth := uint32(t.activeSurface.ImageView.Image.FirstDescriptor.Width)
-			colorHeight := uint32(t.activeSurface.ImageView.Image.FirstDescriptor.Height)
-			if t.activeDepthSurface == nil {
-				clearWidth, clearHeight = colorWidth, colorHeight
-			}
-			clearWidth, clearHeight = min(clearWidth, colorWidth), min(clearHeight, colorHeight)
-		}
-		clearRects := []vk.ClearRect{{
-			Rect: vk.Rect2D{
-				Extent: vk.Extent2D{
-					Width:  clearWidth,
-					Height: clearHeight,
-				},
-			},
-			BaseArrayLayer: 0,
-			LayerCount:     1,
-		}}
-		vk.CmdClearAttachments(t.commandBuffer.CommandBuffer, 1, clearAttachments, 1, clearRects)
+		t.clearDepthStencil(draw)
 	}
-
-	// Push constants to vertex shader.
-	clipControl := t.activeClipControl
-	if draw.PrimType == 17 {
-		clipControl |= 1 << 16
-	}
-	pushDataVs := spirvStructs.PushConstants{
-		UserDataAddress:         t.userDataBufferAddress + uint64(userDataOffset),
-		OnionMemoryBaseAddress:  GlobalAllocator.DeviceAddress,
-		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
-		UserSgprCount:           gpu.DecodeUserSgprCount(draw.VertexShRsrc2),
-		VteControl:              t.activeVteControl,
-		ClipControl:             clipControl,
-		VpXScale:                1.0,
-		VpXOffset:               0.0,
-		VpYScale:                1.0,
-		VpYOffset:               0.0,
-	}
-	if t.activeDynamicState != nil {
-		if t.activeDynamicState.PaClVteCntl.VpXScaleEnable() {
-			pushDataVs.VpXScale = t.activeDynamicState.VpXScale
-		}
-		if t.activeDynamicState.PaClVteCntl.VpXOffsetEnable() {
-			pushDataVs.VpXOffset = t.activeDynamicState.VpXOffset
-		}
-		if t.activeDynamicState.PaClVteCntl.VpYScaleEnable() {
-			pushDataVs.VpYScale = t.activeDynamicState.VpYScale
-		}
-		if t.activeDynamicState.PaClVteCntl.VpYOffsetEnable() {
-			pushDataVs.VpYOffset = t.activeDynamicState.VpYOffset
-		}
-	}
-	vk.CmdPushConstants(
-		t.commandBuffer.CommandBuffer, t.pipelineLayout,
-		vk.ShaderStageFlags(vk.ShaderStageVertexBit|vk.ShaderStageComputeBit), 0,
-		spirvStructs.PushConstantsSize, unsafe.Pointer(&pushDataVs),
-	)
-	t.RecordDrawDebug(frame, draw, pushDataVs)
-
-	// Push constants to fragment shader; its high control bits carry per-target export remaps.
-	fragmentControl := t.activeVteControl |
-		t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift |
-		t.activeColorExportAlphaMask<<spirvStructs.FragmentColorAlphaToRedShift
-	pushDataFs := spirvStructs.PushConstants{
-		UserDataAddress:         t.userDataBufferAddress + uint64(userDataOffset),
-		OnionMemoryBaseAddress:  GlobalAllocator.DeviceAddress,
-		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
-		UserSgprCount:           gpu.DecodeUserSgprCount(draw.PixelShRsrc2),
-		ShaderRsrc2:             draw.PixelShRsrc2,
-		VteControl:              fragmentControl,
-		ClipControl:             clipControl,
-		VpXScale:                pushDataVs.VpXScale,
-		VpXOffset:               pushDataVs.VpXOffset,
-		VpYScale:                pushDataVs.VpYScale,
-		VpYOffset:               pushDataVs.VpYOffset,
-	}
-	vk.CmdPushConstants(
-		t.commandBuffer.CommandBuffer, t.pipelineLayout,
-		vk.ShaderStageFlags(vk.ShaderStageFragmentBit), spirvStructs.PushConstantsSize,
-		spirvStructs.PushConstantsSize, unsafe.Pointer(&pushDataFs),
-	)
-
-	// Draw.
+	pushVs := t.pushDrawConstants(draw)
+	t.RecordDrawDebug(frame, draw, pushVs)
 	if logger.LogRenderer {
 		logger.Printf("[%s] Drawing %s vertices (userData=%s, topology=%s, indexed=%s).\n",
 			color.Blue.Sprintf("Frame %d", frame),
@@ -149,34 +41,120 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 			color.Green.Sprint(draw.IsIndexed),
 		)
 	}
-	if draw.IsIndexed {
-		targetBuffer, relativeOffset, err := t.GetLinearBuffer(draw.IndexBase)
-		if err != nil {
-			panic(err)
-		}
-		indexType := vk.IndexTypeUint16
-		if draw.IndexType == 1 {
-			indexType = vk.IndexTypeUint32
-		}
-		vk.CmdBindIndexBuffer(t.commandBuffer.CommandBuffer, targetBuffer, vk.DeviceSize(relativeOffset), indexType)
-		vk.CmdDrawIndexed(t.commandBuffer.CommandBuffer, draw.IndexCount, draw.InstanceCount, draw.IndexOffset, int32(draw.VertexOffset), 0)
-	} else {
-		vk.CmdDraw(t.commandBuffer.CommandBuffer, draw.IndexCount, draw.InstanceCount, draw.VertexOffset, 0)
+	t.recordDraw(draw)
+	t.markDrawTargetsWritten(frame)
+}
+
+// clearDepthStencil clears the depth and/or stencil aspects a draw requests
+// over the area shared by the depth target and color target 0.
+func (t *GpuTranslator) clearDepthStencil(draw *gpu.LiverpoolDraw) {
+	var aspectMask vk.ImageAspectFlags
+	if draw.DbRenderControl.DepthClearEnable() {
+		aspectMask |= vk.ImageAspectFlags(vk.ImageAspectDepthBit)
+	}
+	if draw.DbRenderControl.StencilClearEnable() {
+		aspectMask |= vk.ImageAspectFlags(vk.ImageAspectStencilBit)
+	}
+	clearValue := vk.ClearValue{}
+	clearValue.SetDepthStencil(math.Float32frombits(draw.DbDepthClearValue), draw.DbStencilClearValue)
+
+	width, height := intersectSurfaceExtent(0, 0, t.activeDepthSurface)
+	width, height = intersectSurfaceExtent(width, height, t.activeSurface)
+	vk.CmdClearAttachments(t.commandBuffer.CommandBuffer,
+		1, []vk.ClearAttachment{{AspectMask: aspectMask, ClearValue: clearValue}},
+		1, []vk.ClearRect{{
+			Rect:       vk.Rect2D{Extent: vk.Extent2D{Width: width, Height: height}},
+			LayerCount: 1,
+		}})
+}
+
+// pushDrawConstants pushes the vertex and fragment push constants of a draw
+// and returns the vertex ones.
+func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.PushConstants {
+	// Rect lists are drawn without clipping.
+	clipControl := t.activeClipControl
+	if draw.PrimType == vkGcn.PrimTypeRectList {
+		clipControl |= 1 << 16
+	}
+	transform := viewportTransform{xScale: 1, yScale: 1, zScale: 1}
+	if t.activeDynamicState != nil {
+		transform = enabledViewportTransform(t.activeDynamicState)
 	}
 
-	// Mark surface as modified. Masked-out targets (e.g. stencil-only
-	// passes) keep their pixels, so they do not count as color writes.
+	pushVs := t.basePushConstants(draw.UserDataHash, draw.VertexShRsrc2)
+	pushVs.VteControl = t.activeVteControl
+	pushVs.ClipControl = clipControl
+	pushVs.VpXScale, pushVs.VpXOffset = transform.xScale, transform.xOffset
+	pushVs.VpYScale, pushVs.VpYOffset = transform.yScale, transform.yOffset
+	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
+		vk.ShaderStageFlags(vk.ShaderStageVertexBit|vk.ShaderStageComputeBit),
+		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushVs))
+
+	// The fragment control word's high bits carry per-target export remaps.
+	pushFs := pushVs
+	pushFs.UserSgprCount = gpu.DecodeUserSgprCount(draw.PixelShRsrc2)
+	pushFs.ShaderRsrc2 = draw.PixelShRsrc2
+	pushFs.VteControl = t.activeVteControl |
+		t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift |
+		t.activeColorExportAlphaMask<<spirvStructs.FragmentColorAlphaToRedShift
+	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
+		vk.ShaderStageFlags(vk.ShaderStageFragmentBit),
+		spirvStructs.PushConstantsSize, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushFs))
+
+	return pushVs
+}
+
+// recordDraw records the draw command, binding the index buffer of indexed draws.
+func (t *GpuTranslator) recordDraw(draw *gpu.LiverpoolDraw) {
+	if !draw.IsIndexed {
+		vk.CmdDraw(t.commandBuffer.CommandBuffer, draw.IndexCount, draw.InstanceCount, draw.VertexOffset, 0)
+		return
+	}
+
+	buffer, offset, err := t.GetLinearBuffer(draw.IndexBase)
+	if err != nil {
+		panic(err)
+	}
+	indexType := vk.IndexTypeUint16
+	if draw.IndexType == 1 {
+		indexType = vk.IndexTypeUint32
+	}
+	vk.CmdBindIndexBuffer(t.commandBuffer.CommandBuffer, buffer, vk.DeviceSize(offset), indexType)
+	vk.CmdDrawIndexed(t.commandBuffer.CommandBuffer, draw.IndexCount, draw.InstanceCount, draw.IndexOffset, int32(draw.VertexOffset), 0)
+}
+
+// markDrawTargetsWritten marks the bound targets valid and GPU-modified.
+func (t *GpuTranslator) markDrawTargetsWritten(frame uint64) {
+	// Masked-out targets (e.g. stencil-only passes) keep their pixels, so
+	// they do not count as color writes.
 	for slot, surface := range t.activeColorSurfaces {
-		if surface != nil {
-			surface.ContentValid = true
-			surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
-			if uint32(t.activeColorTargetMask)>>(slot*4)&0xF != 0 {
-				surface.ColorFrameWritten = frame
-			}
+		if surface == nil {
+			continue
+		}
+		surface.ContentValid = true
+		surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+		if targetMaskEnabled(t.activeColorTargetMask, slot) {
+			surface.ColorFrameWritten = frame
 		}
 	}
 	if t.activeDepthSurface != nil {
 		t.activeDepthSurface.ContentValid = true
 		t.activeDepthSurface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+	}
+}
+
+// basePushConstants returns the push constants every stage shares: the
+// user data snapshot and memory bases, and the stage's user SGPR count.
+func (t *GpuTranslator) basePushConstants(userDataHash uint32, shRsrc2 uint32) spirvStructs.PushConstants {
+	t.userDataBuffersMutex.Lock()
+	userDataOffset := t.userDataOffsets[userDataHash]
+	t.userDataBuffersMutex.Unlock()
+
+	return spirvStructs.PushConstants{
+		UserDataAddress:         t.userDataBufferAddress + uint64(userDataOffset),
+		OnionMemoryBaseAddress:  GlobalAllocator.DeviceAddress,
+		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
+		UserSgprCount:           gpu.DecodeUserSgprCount(shRsrc2),
+		ShaderRsrc2:             shRsrc2,
 	}
 }

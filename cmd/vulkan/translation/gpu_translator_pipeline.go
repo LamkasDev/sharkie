@@ -2,15 +2,10 @@ package translation
 
 import (
 	"fmt"
-	"math"
 
-	gcn2 "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/reg"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	"github.com/LamkasDev/sharkie/cmd/logger"
-	spirvCommon "github.com/LamkasDev/sharkie/cmd/spirv/common"
-
-	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
@@ -28,104 +23,31 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	t.activePipeline = vk.NullPipeline
 }
 
-// renderingKey identifies the attachments and area of an open render pass.
-type renderingKey struct {
-	colorViews    [8]vk.ImageView
-	depthView     vk.ImageView
-	width, height uint32
-}
-
-// attachmentsInitialized reports whether every target already holds valid
-// content, so continuing a render pass skips no load-op clear.
-func attachmentsInitialized(bind *gpu.LiverpoolBindPipeline, colors [8]*vulkan.VulkanSurface, depth *vulkan.VulkanSurface) bool {
-	for _, surface := range colors {
-		if surface != nil && !surface.ContentValid {
-			return false
-		}
-	}
-	if depth == nil {
-		return true
-	}
-	needsDepth := bind.DbDepthControl.ZEnable() || bind.DbDepthControl.ZWriteEnable() || bind.DbRenderControl.DepthClearEnable()
-	needsStencil := bind.DbDepthControl.StencilEnable() || bind.DbRenderControl.StencilClearEnable()
-
-	return (!needsDepth || depth.DepthContentValid) && (!needsStencil || depth.StencilContentValid)
-}
-
+// bindPipeline binds targets and the pipeline, continuing the open render
+// pass when possible. It returns false when draws must be skipped.
 func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) bool {
 	t.activeCbMode = bind.RtColorControl.Mode()
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, [8]*vulkan.VulkanSurface{})
 	t.activeColorExportAlphaMask = colorExportAlphaMask(bind)
-	rtAddress := bind.ColorTargets[0].Base.Address()
-	dbAddress := bind.DbZWriteBase.Address()
 	if t.activeCbMode == reg.CbModeFmaskDecompress {
 		return false
 	}
 
-	// Handle depth surface.
-	var dbWidth, dbHeight uint32
-	var depthSurface *vulkan.VulkanSurface
-	depthTestEnable := bind.DbDepthControl.ZEnable()
-	depthWriteEnable := bind.DbDepthControl.ZWriteEnable()
-	stencilTestEnable := bind.DbDepthControl.StencilEnable()
-	depthFormat, _ := vkGcn.TranslateGcnFormat(uint8(bind.DbZInfo.Format()), gcn2.GcnNumFormatConvertToDepthPls, 0)
-	if dbAddress != 0 && depthFormat != vk.FormatUndefined && (depthTestEnable || depthWriteEnable || stencilTestEnable) {
-		dbWidth = uint32(bind.DbWidth)
-		if dbWidth == 0 {
-			dbWidth = (bind.DbDepthSize.PitchTileMax() + 1) * 8
-		}
-		dbHeight = uint32(bind.DbHeight)
-		if dbHeight == 0 {
-			dbHeight = (bind.DbDepthSize.HeightTileMax() + 1) * 8
-		}
-
-		var err error
-		depthSurface, err = t.GetSurface(spirvStructs.ImageDescriptor{
-			BaseAddress: dbAddress,
-			Width:       uint16(dbWidth),
-			Height:      uint16(dbHeight),
-			DataFormat:  uint8(bind.DbZInfo.Format()), NumFormat: gcn2.GcnNumFormatConvertToDepthPls,
-			DstSelX: 4, DstSelY: 5, DstSelZ: 6, DstSelW: 7,
-			Depth: 1, Pitch: uint16(dbWidth),
-		}, 0)
-		if err != nil {
-			return false
-		}
-		dbWidth = uint32(depthSurface.ImageView.Image.FirstDescriptor.Width)
-		dbHeight = uint32(depthSurface.ImageView.Image.FirstDescriptor.Height)
-	} else {
-		dbAddress = 0
-		dbWidth = 0
-		dbHeight = 0
-	}
-	t.activeDepthSurface = depthSurface
-	t.trackDepthHtile(bind, depthSurface)
-
-	// Bind target 0 separately because it supplies the primary pipeline extent.
-	colorSurface, err := t.bindPrimaryColorTarget(frame, bind)
+	// Bind targets; the render area is their common extent.
+	depthSurface, err := t.bindDepthTarget(bind)
 	if err != nil {
 		return false
 	}
-	rtWidth, rtHeight := dbWidth, dbHeight
-	if colorSurface != nil {
-		rtWidth = uint32(colorSurface.ImageView.Image.FirstDescriptor.Width)
-		rtHeight = uint32(colorSurface.ImageView.Image.FirstDescriptor.Height)
-	}
-	rtWidth, rtHeight, err = t.bindSecondaryColorTargets(frame, bind, rtWidth, rtHeight)
+	t.activeDepthSurface = depthSurface
+	t.trackDepthHtile(bind, depthSurface)
+	width, height, err := t.bindColorTargets(frame, bind)
 	if err != nil {
-		panic(err)
+		return false
 	}
-	if depthSurface != nil {
-		rtWidth, rtHeight = min(rtWidth, dbWidth), min(rtHeight, dbHeight)
-	}
-
-	// Handle metadata surfaces and masks.
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, t.activeColorSurfaces)
 	t.activeColorTargetMask = bind.RtTargetMask
 	t.trackColorCmasks(bind)
-	if rtWidth == 0 || rtHeight == 0 {
-		t.EndRenderPass()
-		t.activePipeline = vk.NullPipeline
+	if width == 0 || height == 0 {
 		return false
 	}
 	t.activePrimType = bind.PrimType
@@ -133,93 +55,85 @@ func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		return false
 	}
 
-	// Get or create framebuffer.
-	fbRequest := vulkan.FramebufferRequest{
-		FramebufferKey: vulkan.FramebufferKey{
-			DepthGpuAddress: dbAddress,
-			ColorFormats:    colorFormats(t.activeColorSurfaces),
-			Width:           rtWidth,
-			Height:          rtHeight,
-		},
+	// Get the framebuffer and pipeline.
+	var depthAddress uintptr
+	if t.activeDepthSurface != nil {
+		depthAddress = t.activeDepthSurface.Address
 	}
-	for slot, surface := range t.activeColorSurfaces {
-		if surface != nil {
-			fbRequest.ImageViews[slot] = surface.ImageView
-			fbRequest.GpuAddresses[slot] = surface.Address
-		}
+	fb, err := t.GetFramebuffer(t.activeFramebufferRequest(depthAddress, width, height))
+	if err != nil {
+		return false
 	}
-	if depthSurface != nil {
-		fbRequest.DepthFormat = depthSurface.ImageView.Image.ImageFormat
-		fbRequest.DepthImageView = depthSurface.ImageView
+	request := vulkan.GraphicsPipelineRequest{
+		DepthFormat:         fb.DepthFormat,
+		GraphicsPipelineKey: t.graphicsPipelineKey(bind, depthAddress, width, height, fb.ColorFormats),
 	}
-	fb, err := t.GetFramebuffer(fbRequest)
+	if err = t.setGraphicsShaderModules(&request, bind.PrimType); err != nil {
+		return false
+	}
+	pipeline, err := t.GetPipeline(request)
 	if err != nil {
 		return false
 	}
 
-	// Gather shaders.
-	var vsModule, psModule vk.ShaderModule
-	var vertexShaderKey, fragmentShaderKey spirvCommon.SpirvShaderKey
-	if t.activeVertexShader != nil {
-		vsModule, err = t.GetShaderModule(t.activeVertexShaderKey, t.activeVertexShader)
-		if err != nil {
-			return false
-		}
-		vertexShaderKey = t.activeVertexShaderKey
+	// Draw into the open render pass or start a new one.
+	key := renderingKey{colorViews: fb.ColorViews, depthView: fb.DepthView, width: width, height: height}
+	if t.continueRenderPass(frame, bind, key, vulkan.ColorAttachmentCount(fb.ColorFormats), pipeline) {
+		return true
 	}
-	if t.activeFragmentShader != nil {
-		psModule, err = t.GetShaderModule(t.activeFragmentShaderKey, t.activeFragmentShader)
-		if err != nil {
-			return false
-		}
-		fragmentShaderKey = t.activeFragmentShaderKey
-	}
-	var tcsModule, tesModule, gsModule vk.ShaderModule
-	if bind.PrimType == 17 { // RECTLIST
-		tcsModule, err = t.GetRectlistTescShader()
-		if err != nil {
-			return false
-		}
-		tesModule, err = t.GetRectlistTeseShader()
-		if err != nil {
-			return false
-		}
-	} else if bind.PrimType == 19 { // QUADLIST
-		tcsModule, err = t.GetQuadlistTescShader()
-		if err != nil {
-			return false
-		}
-		tesModule, err = t.GetRectlistTeseShader()
-		if err != nil {
-			return false
-		}
-	} else if t.activeGeometryShader != nil {
-		gsModule, err = t.GetShaderModule(t.activeGeometryShaderKey, t.activeGeometryShader)
-		if err != nil {
-			return false
-		}
+	t.beginRenderPass(frame, bind, fb, key, pipeline)
+	if logger.LogRenderer {
+		logger.Printf("[%s] Bound pipeline (vertex=%s, fragment=%s, rtAddress=0x%X, rtPitch=%d, rtSize=%dx%d).\n",
+			color.Blue.Sprintf("Frame %d", frame),
+			color.Yellow.Sprintf("0x%X", t.activeVertexShader.key.Address),
+			color.Yellow.Sprintf("0x%X", t.activeFragmentShader.key.Address),
+			bind.ColorTargets[0].Base.Address(), bind.ColorTargets[0].Pitch, width, height,
+		)
 	}
 
-	// Translate pipeline parameters.
-	logicOpEnable := vk.Bool32(vk.False)
-	logicOp := vk.LogicOpCopy
-	if !bind.ColorTargets[0].BlendControl.Enable() { // 0 means blending disabled.
-		if !bind.ColorTargets[0].BlendControl.DisableRop3() { // 1 means ROP3 disabled.
-			rop3 := bind.RtColorControl.Rop3()
-			logicOpEnable = vk.Bool32(vk.True)
-			logicOp = vkGcn.TranslateLogicOp(rop3)
+	return true
+}
+
+// setGraphicsShaderModules fills the request's stage modules from the bound
+// shaders, emulating rect and quad lists with tessellation shaders.
+func (t *GpuTranslator) setGraphicsShaderModules(request *vulkan.GraphicsPipelineRequest, primType uint32) error {
+	var err error
+	if request.VertexModule, err = t.boundShaderModule(t.activeVertexShader); err != nil {
+		return err
+	}
+	if request.FragmentModule, err = t.boundShaderModule(t.activeFragmentShader); err != nil {
+		return err
+	}
+	switch primType {
+	case vkGcn.PrimTypeRectList:
+		if request.TessControlModule, err = t.GetRectlistTescShader(); err != nil {
+			return err
 		}
+		request.TessEvalModule, err = t.GetRectlistTeseShader()
+	case vkGcn.PrimTypeQuadList:
+		if request.TessControlModule, err = t.GetQuadlistTescShader(); err != nil {
+			return err
+		}
+		request.TessEvalModule, err = t.GetRectlistTeseShader()
+	default:
+		request.GeometryModule, err = t.boundShaderModule(t.activeGeometryShader)
 	}
 
-	// Get pipeline.
-	key := vulkan.GraphicsPipelineKey{
-		VertexShaderKey:     vertexShaderKey,
-		FragmentShaderKey:   fragmentShaderKey,
-		RenderTargetAddress: rtAddress,
-		DepthTargetAddress:  dbAddress,
+	return err
+}
 
-		Width:    rtWidth,
-		Height:   rtHeight,
+// graphicsPipelineKey collects the pipeline state of a bind.
+func (t *GpuTranslator) graphicsPipelineKey(bind *gpu.LiverpoolBindPipeline, depthAddress uintptr, width, height uint32, colorFormats [8]vk.Format) vulkan.GraphicsPipelineKey {
+	logicOpEnable, logicOp := colorLogicOp(bind)
+
+	return vulkan.GraphicsPipelineKey{
+		VertexShaderKey:     t.activeVertexShader.key,
+		FragmentShaderKey:   t.activeFragmentShader.key,
+		RenderTargetAddress: bind.ColorTargets[0].Base.Address(),
+		DepthTargetAddress:  depthAddress,
+
+		Width:    width,
+		Height:   height,
 		PrimType: bind.PrimType,
 
 		PaSuScModeCntl:            bind.PaSuScModeCntl,
@@ -244,165 +158,66 @@ func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		PaSuPolyOffsetBackOffset:  bind.PaSuPolyOffsetBackOffset,
 		DbRenderControl:           bind.DbRenderControl,
 		BlendAttachments:          colorBlendAttachments(bind),
-		ColorFormats:              fb.ColorFormats,
+		ColorFormats:              colorFormats,
 		DepthStencilState:         vkGcn.TranslateDepthControl(bind.DbDepthControl, bind.DbStencilControl, bind.DbStencilRefMask, bind.DbStencilRefMaskBf, bind.DbRenderControl),
 		LogicOpEnable:             logicOpEnable,
 		LogicOp:                   logicOp,
 	}
-	pipeline, err := t.GetPipeline(vulkan.GraphicsPipelineRequest{
-		VertexModule:        vsModule,
-		TessControlModule:   tcsModule,
-		TessEvalModule:      tesModule,
-		GeometryModule:      gsModule,
-		FragmentModule:      psModule,
-		DepthFormat:         fb.DepthFormat,
-		GraphicsPipelineKey: key,
-	})
-	if err != nil {
-		return false
-	}
-
-	// Keep drawing in the open render pass when the attachments are unchanged
-	// and need no load-op clears; restarting it per draw forces barriers.
-	passKey := renderingKey{colorViews: fb.ColorViews, depthView: fb.DepthView, width: rtWidth, height: rtHeight}
-	if t.insideRenderPass && passKey == t.activeRenderingKey && attachmentsInitialized(bind, t.activeColorSurfaces, depthSurface) {
-		t.markColorAttachmentsUsed(frame, vulkan.ColorAttachmentCount(fb.ColorFormats))
-		if depthSurface != nil {
-			depthStencilLoadOps(depthSurface, frame, bind.DbDepthControl, bind.DbRenderControl)
-		}
-		if pipeline != t.activePipeline {
-			vk.CmdBindPipeline(t.commandBuffer.CommandBuffer, vk.PipelineBindPointGraphics, pipeline)
-			t.activePipeline = pipeline
-		}
-
-		return true
-	}
-	t.EndRenderPass()
-
-	// Prepare rendering info.
-	renderingInfo := &vk.RenderingInfo{
-		SType:      vk.StructureTypeRenderingInfo,
-		RenderArea: vk.Rect2D{Extent: vk.Extent2D{Width: rtWidth, Height: rtHeight}},
-		LayerCount: 1,
-	}
-
-	renderingInfo.ColorAttachmentCount = vulkan.ColorAttachmentCount(fb.ColorFormats)
-	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews, renderingInfo.ColorAttachmentCount)
-
-	var depthAttachments []vk.RenderingAttachmentInfo
-	var stencilAttachments []vk.RenderingAttachmentInfo
-	if depthSurface != nil {
-		depthSurface.ImageView.Image.BarrierDepthStencilAttachment(t.commandBuffer)
-		depthLoad, stencilLoad := depthStencilLoadOps(depthSurface, frame, bind.DbDepthControl, bind.DbRenderControl)
-		t.LogDebug("  Depth/stencil attachment: depthLoad=%d stencilLoad=%d depthValid=%t stencilValid=%t", depthLoad, stencilLoad, depthSurface.DepthContentValid, depthSurface.StencilContentValid)
-
-		clearDepth := vk.ClearValue{}
-		clearDepthVal := math.Float32frombits(bind.DbDepthClearValue)
-		if bind.DbDepthClearValue == 0 && bind.DbDepthControl.Zfunc() != 4 && bind.DbDepthControl.Zfunc() != 6 {
-			clearDepthVal = 1.0
-		}
-		clearDepth.SetDepthStencil(clearDepthVal, bind.DbStencilClearValue)
-
-		depthAttachments = append(depthAttachments, vk.RenderingAttachmentInfo{
-			SType:       vk.StructureTypeRenderingAttachmentInfo,
-			ImageView:   fb.DepthView,
-			ImageLayout: vk.ImageLayoutDepthStencilAttachmentOptimal,
-			LoadOp:      depthLoad,
-			StoreOp:     vk.AttachmentStoreOpStore,
-			ClearValue:  clearDepth,
-		})
-		stencilAttachment := depthAttachments[0]
-		stencilAttachment.LoadOp = stencilLoad
-		stencilAttachments = append(stencilAttachments, stencilAttachment)
-
-		renderingInfo.PDepthAttachment = depthAttachments
-		renderingInfo.PStencilAttachment = stencilAttachments
-	}
-
-	// Start rendering and bind pipeline.
-	vulkan.CmdBeginRendering(t.handles.Instance, t.commandBuffer.CommandBuffer, renderingInfo)
-	vk.CmdBindPipeline(t.commandBuffer.CommandBuffer, vk.PipelineBindPointGraphics, pipeline)
-
-	t.insideRenderPass = true
-	t.activeRenderingKey = passKey
-	t.activePipeline = pipeline
-
-	if logger.LogRenderer {
-		logger.Printf("[%s] Bound pipeline (vertex=%s, fragment=%s, rtAddress=0x%X, rtPitch=%d, rtSize=%dx%d).\n",
-			color.Blue.Sprintf("Frame %d", frame),
-			color.Yellow.Sprintf("0x%X", vertexShaderKey.Address),
-			color.Yellow.Sprintf("0x%X", fragmentShaderKey.Address),
-			rtAddress, bind.ColorTargets[0].Pitch, rtWidth, rtHeight,
-		)
-	}
-
-	return true
 }
 
-func (t *GpuTranslator) BindComputePipeline(frame uint64, bind *gpu.LiverpoolBindComputePipeline) {
-	// Gather shaders.
-	var csModule vk.ShaderModule
-	var err error
-	if t.activeComputeShader != nil {
-		csModule, err = t.GetShaderModule(t.activeComputeShaderKey, t.activeComputeShader)
-		if err != nil {
-			panic(err)
-		}
+// colorLogicOp returns the ROP3 logic op, which applies only while target 0
+// has blending disabled and ROP3 enabled.
+func colorLogicOp(bind *gpu.LiverpoolBindPipeline) (vk.Bool32, vk.LogicOp) {
+	blend := bind.ColorTargets[0].BlendControl
+	if blend.Enable() || blend.DisableRop3() {
+		return vk.False, vk.LogicOpCopy
 	}
 
-	// Get pipeline.
+	return vk.True, vkGcn.TranslateLogicOp(bind.RtColorControl.Rop3())
+}
+
+// BindComputePipeline binds the compute pipeline of the bound compute shader.
+func (t *GpuTranslator) BindComputePipeline(frame uint64, bind *gpu.LiverpoolBindComputePipeline) {
+	module, err := t.boundShaderModule(t.activeComputeShader)
+	if err != nil {
+		panic(err)
+	}
 	pipeline, err := t.GetComputePipeline(vulkan.ComputePipelineRequest{
-		ComputeModule: csModule,
+		ComputeModule: module,
 		ComputePipelineKey: vulkan.ComputePipelineKey{
-			ComputeModuleAddress: t.activeComputeShader.GcnShader.Address,
+			ComputeModuleAddress: t.activeComputeShader.shader.GcnShader.Address,
 		},
 	})
 	if err != nil {
 		panic(err)
 	}
-
-	// Bind pipeline.
 	vk.CmdBindPipeline(t.commandBuffer.CommandBuffer, vk.PipelineBindPointCompute, pipeline)
 }
 
+// GetPipeline returns the cached graphics pipeline for a request, creating it on first use.
 func (t *GpuTranslator) GetPipeline(request vulkan.GraphicsPipelineRequest) (vk.Pipeline, error) {
-	// Get already created pipeline.
-	t.pipelinesMutex.Lock()
-	pipeline, ok := t.pipelines[request.GraphicsPipelineKey]
-	t.pipelinesMutex.Unlock()
-	if ok {
+	if pipeline, ok := t.pipelines.get(request.GraphicsPipelineKey); ok {
 		return pipeline, nil
 	}
-
-	// Create the pipeline.
 	pipeline, err := vulkan.CreateGraphicsPipeline(t.handles, request, t.pipelineLayout, vk.NullPipelineCache)
 	if err != nil {
 		return vk.NullPipeline, fmt.Errorf("createGraphicsPipeline: %w", err)
 	}
-	t.pipelinesMutex.Lock()
-	t.pipelines[request.GraphicsPipelineKey] = pipeline
-	t.pipelinesMutex.Unlock()
+	t.pipelines.put(request.GraphicsPipelineKey, pipeline)
 
 	return pipeline, nil
 }
 
+// GetComputePipeline returns the cached compute pipeline for a request, creating it on first use.
 func (t *GpuTranslator) GetComputePipeline(request vulkan.ComputePipelineRequest) (vk.Pipeline, error) {
-	// Get already created pipeline.
-	t.computePipelinesMutex.Lock()
-	pipeline, ok := t.computePipelines[request.ComputePipelineKey]
-	t.computePipelinesMutex.Unlock()
-	if ok {
+	if pipeline, ok := t.computePipelines.get(request.ComputePipelineKey); ok {
 		return pipeline, nil
 	}
-
-	// Create the pipeline.
 	pipeline, err := vulkan.CreateComputePipeline(t.handles, request, t.pipelineLayout, vk.NullPipelineCache)
 	if err != nil {
 		return vk.NullPipeline, fmt.Errorf("createComputePipeline: %w", err)
 	}
-	t.computePipelinesMutex.Lock()
-	t.computePipelines[request.ComputePipelineKey] = pipeline
-	t.computePipelinesMutex.Unlock()
+	t.computePipelines.put(request.ComputePipelineKey, pipeline)
 
 	return pipeline, nil
 }

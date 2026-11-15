@@ -1,38 +1,16 @@
 package translation
 
 import (
-	"runtime"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/irq"
-	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
-	"github.com/LamkasDev/sharkie/cmd/structs"
 	"github.com/gookit/color"
 )
 
-func (t *GpuTranslator) memorySyncWorker() {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
-
-	logger.Printf("memory sync worker started.\n")
-	for {
-		req := structs.WaitForSyncRequest()
-		if req.Addr == 0 {
-			continue
-		}
-		if req.IsWrite {
-			// logger.Printf("write at 0x%X.\n", req.Addr)
-			t.InvalidateMemory(req.Addr, SystemPageSize)
-		} else {
-			// logger.Printf("read at 0x%X.\n", req.Addr)
-			t.ReadMemory(req.Addr, SystemPageSize)
-		}
-		structs.CompleteSyncRequest()
-	}
-}
-
+// WriteData defers a guest memory write (and its EOP interrupt) until the
+// current command buffer completes.
 func (t *GpuTranslator) WriteData(command *gpu.LiverpoolWriteData) {
 	frame := t.currentGuestFrame
 	t.commandBuffer.OnComplete = append(t.commandBuffer.OnComplete, func() {
@@ -53,6 +31,8 @@ func (t *GpuTranslator) WriteData(command *gpu.LiverpoolWriteData) {
 	})
 }
 
+// WaitRegMemory starts a new command buffer that is submitted only once the
+// guest memory condition holds.
 func (t *GpuTranslator) WaitRegMemory(command *gpu.LiverpoolWaitRegMemory) {
 	// Earlier recorded writes have not been published yet. Test the wait at
 	// submission time after those command buffers complete, even if guest

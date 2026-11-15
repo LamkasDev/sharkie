@@ -7,33 +7,32 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
+// samplerKey identifies a sampler by its S# and comparison mode.
 type samplerKey struct {
 	descriptor uint64
 	comparison bool
 }
 
+// GetSampler returns the cached sampler for an S#, creating it on first use.
 func (t *GpuTranslator) GetSampler(descriptor spirvStructs.SamplerDescriptor, comparison bool) (vk.Sampler, error) {
 	key := samplerKey{descriptor: descriptor.Hash(), comparison: comparison}
 
-	// Get already created sampler.
-	t.samplersMutex.Lock()
-	defer t.samplersMutex.Unlock()
-	if sampler, ok := t.samplers[key]; ok {
+	if sampler, ok := t.samplers.get(key); ok {
 		return sampler, nil
 	}
 	info := samplerCreateInfo(descriptor, comparison)
 	var sampler vk.Sampler
-	result := vk.CreateSampler(t.handles.Device, &info, nil, &sampler)
-	if err := vulkan.NewError(result); err != nil {
+	if err := vulkan.NewError(vk.CreateSampler(t.handles.Device, &info, nil, &sampler)); err != nil {
 		return vk.NullSampler, err
 	}
-	t.samplers[key] = sampler
+	t.samplers.put(key, sampler)
 
 	return sampler, nil
 }
 
+// samplerCreateInfo translates an S# into sampler parameters; comparison
+// enables its depth compare function.
 func samplerCreateInfo(descriptor spirvStructs.SamplerDescriptor, comparison bool) vk.SamplerCreateInfo {
-	// Prepare parameters for sampler.
 	anisotropyEnable := vk.Bool32(vk.False)
 	if descriptor.MaxAnisoRatio > 0 {
 		anisotropyEnable = vk.True

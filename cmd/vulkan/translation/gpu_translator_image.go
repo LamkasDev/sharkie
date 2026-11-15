@@ -7,14 +7,17 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 )
 
+// GetImageByAddress returns the image group at a guest address, or nil.
 func (t *GpuTranslator) GetImageByAddress(address uintptr) *vulkan.VulkanImageGroup {
 	t.imageGroupsMutex.Lock()
-	group, _ := t.imageGroups[address]
+	group := t.imageGroups[address]
 	t.imageGroupsMutex.Unlock()
 
 	return group
 }
 
+// GetImage returns the image for a descriptor from the image group at its
+// address, registering or expanding the group's guest memory tracking.
 func (t *GpuTranslator) GetImage(descriptor spirvStructs.ImageDescriptor, compSwap uint32, isSurface bool) (*vulkan.VulkanImage, error, bool) {
 	t.imageGroupsMutex.Lock()
 	group, ok := t.imageGroups[descriptor.BaseAddress]
@@ -51,6 +54,7 @@ func (t *GpuTranslator) GetImage(descriptor spirvStructs.ImageDescriptor, compSw
 	return image, nil, created
 }
 
+// IsOwnedSurfaceImageView reports whether a surface owns an image view.
 func (t *GpuTranslator) IsOwnedSurfaceImageView(view *vulkan.VulkanImageView) bool {
 	t.surfacesMutex.Lock()
 	defer t.surfacesMutex.Unlock()

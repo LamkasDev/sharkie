@@ -8,48 +8,35 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 )
 
+// ResolvedBufferAccess is a MUBUF/MTBUF instruction with the V# it accesses.
 type ResolvedBufferAccess struct {
 	Instruction *gcnSpec.Instruction
 	Kind        BufferAccessKind
 	Descriptor  spirvStructs.BufferDescriptor
 }
 
-func resolveMUBUF(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) ResolvedBufferAccess {
-	details := instr.Details.(*gcnSpec.MubufDetails)
-	start := int(details.Srsrc * 4)
-
-	var bufferDwords [4]uint32
-	for j := range 4 {
-		bufferDwords[j] = registers[start+j]
+// resolveBufferAccess reads the V# of a MUBUF or MTBUF instruction.
+func resolveBufferAccess(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) ResolvedBufferAccess {
+	var srsrc uint32
+	var kind BufferAccessKind
+	switch details := instr.Details.(type) {
+	case *gcnSpec.MubufDetails:
+		srsrc, kind = details.Srsrc, spirv.MubufAccessKind(details.Op)
+	case *gcnSpec.MtbufDetails:
+		srsrc, kind = details.Srsrc, spirv.MtbufAccessKind(details.Op)
 	}
-	descriptor := spirvStructs.NewBufferDescriptor(bufferDwords[:])
+	start := int(srsrc * 4)
 
 	return ResolvedBufferAccess{
 		Instruction: instr,
-		Kind:        spirv.MubufAccessKind(details.Op),
-		Descriptor:  descriptor,
+		Kind:        kind,
+		Descriptor:  spirvStructs.NewBufferDescriptor(registers[start : start+4]),
 	}
 }
 
-func resolveMTBUF(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) ResolvedBufferAccess {
-	details := instr.Details.(*gcnSpec.MtbufDetails)
-	start := int(details.Srsrc * 4)
-
-	var bufferDwords [4]uint32
-	for j := range 4 {
-		bufferDwords[j] = registers[start+j]
-	}
-	descriptor := spirvStructs.NewBufferDescriptor(bufferDwords[:])
-
-	return ResolvedBufferAccess{
-		Instruction: instr,
-		Kind:        spirv.MtbufAccessKind(details.Op),
-		Descriptor:  descriptor,
-	}
-}
-
-// ResolveBufferTargets returns images that are read/written to.
-func (t *GpuTranslator) ResolveBufferTargets(accesses []ResolvedBufferAccess, kind BufferAccessKind) ([]*vulkan.VulkanImage, error) {
+// ResolveBufferTargets returns the images sharing memory with buffers
+// accessed by the given kind, each once.
+func (t *GpuTranslator) ResolveBufferTargets(accesses []ResolvedBufferAccess, kind BufferAccessKind) []*vulkan.VulkanImage {
 	seen := map[uintptr]struct{}{}
 	var images []*vulkan.VulkanImage
 	for _, access := range accesses {
@@ -69,5 +56,5 @@ func (t *GpuTranslator) ResolveBufferTargets(accesses []ResolvedBufferAccess, ki
 		images = append(images, group.LeadingImage)
 	}
 
-	return images, nil
+	return images
 }

@@ -8,6 +8,8 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 )
 
+// ResolvedImageAccess is a MIMG instruction with the T# (and S# for
+// samples) it accesses.
 type ResolvedImageAccess struct {
 	Instruction *gcnSpec.Instruction
 	Kind        ImageAccessKind
@@ -15,36 +17,24 @@ type ResolvedImageAccess struct {
 	Sampler     *spirvStructs.SamplerDescriptor
 }
 
+// resolveMIMG reads the T# of a MIMG instruction, and its S# when it samples.
 func resolveMIMG(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) ResolvedImageAccess {
 	details := instr.Details.(*gcnSpec.MimgDetails)
 	start := int(details.Srsrc * 4)
-	kind := spirv.MimgAccessKind(details.Op)
-
-	var imageDwords [8]uint32
-	for i := range 8 {
-		imageDwords[i] = registers[start+i]
-	}
-	descriptor := spirvStructs.NewImageDescriptor(imageDwords[:])
-
-	var samplerDescriptor *spirvStructs.SamplerDescriptor
-	var samplerDwords [4]uint32
-	if kind == ImageAccessSample {
-		samplerStart := int(details.Ssamp * 4)
-		for i := range 4 {
-			samplerDwords[i] = registers[samplerStart+i]
-		}
-		samplerDescriptor = spirvStructs.NewSamplerDescriptor(samplerDwords[:])
-	}
-
-	return ResolvedImageAccess{
+	access := ResolvedImageAccess{
 		Instruction: instr,
-		Kind:        kind,
-		Descriptor:  descriptor,
-		Sampler:     samplerDescriptor,
+		Kind:        spirv.MimgAccessKind(details.Op),
+		Descriptor:  spirvStructs.NewImageDescriptor(registers[start : start+8]),
 	}
+	if access.Kind == ImageAccessSample {
+		samplerStart := int(details.Ssamp * 4)
+		access.Sampler = spirvStructs.NewSamplerDescriptor(registers[samplerStart : samplerStart+4])
+	}
+
+	return access
 }
 
-// ResolveImageTargets returns images that are read/written/sampled from.
+// ResolveImageTargets returns the images accessed by the given kind, each once.
 func (t *GpuTranslator) ResolveImageTargets(accesses []ResolvedImageAccess, kind ImageAccessKind) ([]*vulkan.VulkanImage, error) {
 	seen := map[uintptr]struct{}{}
 	var images []*vulkan.VulkanImage

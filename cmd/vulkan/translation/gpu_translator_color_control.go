@@ -5,47 +5,62 @@ import (
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/reg"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
 )
 
-// handleColorMetadata handles passes that must not execute their placeholder shaders
-// A fast-clear elimination after color writes preserves those pixels; before any it materializes the clear.
+// handleColorMetadata performs the color passes that act on compression
+// metadata instead of running their placeholder shaders, and reports
+// whether the bind was one.
 func (t *GpuTranslator) handleColorMetadata(frame uint64, bind *gpu.LiverpoolBindPipeline) bool {
 	switch bind.RtColorControl.Mode() {
 	case reg.CbModeFmaskDecompress:
-		return true // Vulkan images are stored without guest FMASK compression.
+		// Vulkan images are stored without guest FMASK compression.
+		return true
 	case reg.CbModeResolve:
 		t.resolveColorTarget(frame, bind)
 		return true
 	case reg.CbModeEliminateFastClear:
+		// An elimination after color writes preserves those pixels; before
+		// any, it materializes the clear.
 		for slot, surface := range t.activeColorSurfaces {
 			target := bind.ColorTargets[slot]
-			if surface == nil || !target.Info.FastClear() || (surface.ContentValid && surface.ColorFrameWritten == frame) {
-				continue
+			if surface != nil && target.Info.FastClear() && !(surface.ContentValid && surface.ColorFrameWritten == frame) {
+				t.clearColorTarget(frame, surface, target)
 			}
-			t.EndRenderPass()
-			image := surface.ImageView.Image
-			image.BarrierTransferWrite(t.commandBuffer)
-			clearValue := vk.ClearValue{}
-			clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1,
-				target.Info.Format(), target.Info.NumberType(), target.Info.CompSwap()))
-			vk.CmdClearColorImage(t.commandBuffer.CommandBuffer, image.Image, vk.ImageLayoutGeneral,
-				(*vk.ClearColorValue)(unsafe.Pointer(&clearValue)), 1, []vk.ImageSubresourceRange{{
-					AspectMask: vk.ImageAspectFlags(vk.ImageAspectColorBit),
-					LevelCount: 1,
-					LayerCount: 1,
-				}})
-			image.BarrierGeneralShaderAccess(t.commandBuffer)
-			image.MarkGpuModified(frame)
-			surface.ContentValid = true
-			surface.FrameUsed = frame
-			surface.ColorFrameWritten = frame
 		}
+
 		return true
 	default:
 		return false
 	}
+}
+
+// clearColorTarget fills a color surface with its target's clear color.
+func (t *GpuTranslator) clearColorTarget(frame uint64, surface *vulkan.VulkanSurface, target gpu.LiverpoolColorTarget) {
+	t.EndRenderPass()
+	image := surface.ImageView.Image
+	image.BarrierTransferWrite(t.commandBuffer)
+	clearValue := vk.ClearValue{}
+	clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1,
+		target.Info.Format(), target.Info.NumberType(), target.Info.CompSwap()))
+	vk.CmdClearColorImage(t.commandBuffer.CommandBuffer, image.Image, vk.ImageLayoutGeneral,
+		(*vk.ClearColorValue)(unsafe.Pointer(&clearValue)), 1, []vk.ImageSubresourceRange{{
+			AspectMask: vk.ImageAspectFlags(vk.ImageAspectColorBit),
+			LevelCount: 1,
+			LayerCount: 1,
+		}})
+	image.BarrierGeneralShaderAccess(t.commandBuffer)
+	markColorWritten(frame, surface)
+}
+
+// markColorWritten marks a surface's color content valid and written this frame.
+func markColorWritten(frame uint64, surface *vulkan.VulkanSurface) {
+	surface.ImageView.Image.MarkGpuModified(frame)
+	surface.ContentValid = true
+	surface.FrameUsed = frame
+	surface.ColorFrameWritten = frame
 }
 
 // resolveColorTarget performs a CB resolve pass, copying target 0 into target 1.
@@ -69,8 +84,5 @@ func (t *GpuTranslator) resolveColorTarget(frame uint64, bind *gpu.LiverpoolBind
 		t.LogDebug("  Resolve skipped: %s", err.Error())
 		return
 	}
-	dst.ImageView.Image.MarkGpuModified(frame)
-	dst.ContentValid = true
-	dst.FrameUsed = frame
-	dst.ColorFrameWritten = frame
+	markColorWritten(frame, dst)
 }

@@ -16,6 +16,8 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
+// GetShaderWithContext returns the translated SPIR-V variant of a GCN
+// shader for a context, translating and optionally dumping it on first use.
 func (t *GpuTranslator) GetShaderWithContext(gcnShader *gcn.GcnShader, context common.SpirvShaderContext) (*spirv.SpirvShader, common.SpirvShaderKey) {
 	key := common.SpirvShaderKey{
 		Address:  gcnShader.Address,
@@ -30,16 +32,12 @@ func (t *GpuTranslator) GetShaderWithContext(gcnShader *gcn.GcnShader, context c
 		key.ContextHash = c.Hash()
 	}
 
-	// Get already loaded shader.
+	// Translation stays under the lock so each variant is translated once.
 	t.shadersMutex.Lock()
-	shader, ok := t.shaders[key]
-	t.shadersMutex.Unlock()
-	if ok {
+	defer t.shadersMutex.Unlock()
+	if shader, ok := t.shaders[key]; ok {
 		return shader, key
 	}
-
-	// Load the shader.
-	t.shadersMutex.Lock()
 	shader, err := spirv.NewSpirvShader(gcnShader, context)
 	if err != nil {
 		panic(err)
@@ -48,17 +46,50 @@ func (t *GpuTranslator) GetShaderWithContext(gcnShader *gcn.GcnShader, context c
 		panic(err)
 	}
 	t.shaders[key] = shader
-	t.shadersMutex.Unlock()
 
 	return shader, key
 }
 
-func (t *GpuTranslator) GetShaderModuleFromBytes(bytecode []uint32, name string) (vk.ShaderModule, error) {
+// bindShader translates a GCN shader for a context into a shader binding.
+func (t *GpuTranslator) bindShader(gcnShader *gcn.GcnShader, context common.SpirvShaderContext) boundShader {
+	shader, key := t.GetShaderWithContext(gcnShader, context)
+
+	return boundShader{shader: shader, key: key}
+}
+
+// boundShaderModule returns the module of a bound shader, or a null module
+// when none is bound.
+func (t *GpuTranslator) boundShaderModule(bound boundShader) (vk.ShaderModule, error) {
+	if bound.shader == nil {
+		return vk.NullShaderModule, nil
+	}
+
+	return t.GetShaderModule(bound.key, bound.shader)
+}
+
+// GetShaderModule returns the cached module of a translated shader, creating it on first use.
+func (t *GpuTranslator) GetShaderModule(key common.SpirvShaderKey, spirvShader *spirv.SpirvShader) (vk.ShaderModule, error) {
+	if module, ok := t.shaderModules.get(key); ok {
+		return module, nil
+	}
+	address := spirvShader.GcnShader.Address
+	module, err := t.createShaderModule(spirvShader.Code, fmt.Sprintf("Shader 0x%X", address))
+	if err != nil {
+		return vk.NullShaderModule, fmt.Errorf("vkCreateShaderModule 0x%X: %w", address, err)
+	}
+	t.shaderModules.put(key, module)
+
+	return module, nil
+}
+
+// createShaderModule creates a shader module from SPIR-V words and names it
+// for debuggers.
+func (t *GpuTranslator) createShaderModule(code []uint32, name string) (vk.ShaderModule, error) {
 	var module vk.ShaderModule
 	result := vk.CreateShaderModule(t.handles.Device, &vk.ShaderModuleCreateInfo{
 		SType:    vk.StructureTypeShaderModuleCreateInfo,
-		CodeSize: uint64(len(bytecode) * 4),
-		PCode:    bytecode,
+		CodeSize: uint64(len(code) * 4),
+		PCode:    code,
 	}, nil, &module)
 	if err := vulkan.NewError(result); err != nil {
 		return vk.NullShaderModule, err
@@ -68,38 +99,14 @@ func (t *GpuTranslator) GetShaderModuleFromBytes(bytecode []uint32, name string)
 	return module, nil
 }
 
-func (t *GpuTranslator) GetShaderModule(key common.SpirvShaderKey, spirvShader *spirv.SpirvShader) (vk.ShaderModule, error) {
-	// Get already created shader module.
-	t.shaderModulesMutex.Lock()
-	mod, ok := t.shaderModules[key]
-	t.shaderModulesMutex.Unlock()
-	if ok {
-		return mod, nil
-	}
-
-	// Create the shader module.
-	var module vk.ShaderModule
-	result := vk.CreateShaderModule(t.handles.Device, &vk.ShaderModuleCreateInfo{
-		SType:    vk.StructureTypeShaderModuleCreateInfo,
-		CodeSize: uint64(len(spirvShader.Code) * 4),
-		PCode:    spirvShader.Code,
-	}, nil, &module)
-	if err := vulkan.NewError(result); err != nil {
-		return vk.NullShaderModule, fmt.Errorf("vkCreateShaderModule 0x%X: %w", spirvShader.GcnShader.Address, err)
-	}
-	vulkan.SetDebugUtilsObjectName(t.handles.Instance, t.handles.Device, vk.ObjectTypeShaderModule, uint64(uintptr(unsafe.Pointer(module))), fmt.Sprintf("Shader 0x%X", spirvShader.GcnShader.Address))
-	t.shaderModulesMutex.Lock()
-	t.shaderModules[key] = module
-	t.shaderModulesMutex.Unlock()
-
-	return module, nil
-}
-
-// DumpShaderOnce prints shader byte-code to a file.
+// DumpShaderOnce writes a translated shader to the game's shader cache
+// directory and validates it with spirv-val, when shader logging is on and
+// spirv-val is installed.
 func (t *GpuTranslator) DumpShaderOnce(spirvShader *spirv.SpirvShader, context common.SpirvShaderContext) error {
 	if !logger.LogShaders {
 		return nil
 	}
+
 	// Check if tools available, otherwise skip.
 	spirvValCheckCmd := exec.Command("spirv-val", "--help")
 	if err := spirvValCheckCmd.Run(); err != nil {

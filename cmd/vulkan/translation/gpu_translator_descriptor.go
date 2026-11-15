@@ -2,186 +2,183 @@ package translation
 
 import (
 	"fmt"
-	"syscall"
-	"unsafe"
 
-	gcn2 "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vk "github.com/goki/vulkan"
 )
 
-func (t *GpuTranslator) createDummyTextures() error {
-	createDummy := func(addr uintptr, imgType uint32) (*vulkan.VulkanSurface, error) {
-		descriptor := spirvStructs.ImageDescriptor{
-			BaseAddress: addr,
-			Width:       1, Height: 1,
-			DataFormat: gcn2.GcnDataFormat8_8_8_8, NumFormat: gcn2.GcnNumFormatUnorm,
-			DstSelX: 4, DstSelY: 5, DstSelZ: 6, DstSelW: 7,
-			Depth: 1, Pitch: 1,
-			Type: uint8(imgType),
-		}
-		size := vulkan.DescriptorGuestSize(descriptor)
-		data, err := syscall.Mmap(-1, 0, int(size), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
-		if err != nil {
-			return nil, fmt.Errorf("map dummy texture memory: %w", err)
-		}
-		descriptor.BaseAddress = uintptr(unsafe.Pointer(&data[0]))
-		*(*uint32)(unsafe.Pointer(descriptor.BaseAddress)) = 0xFFFF00FF // magenta
+// imageDimension selects the image descriptor arrays matching a view type.
+type imageDimension int
 
-		// These fallback textures have host-only backing, outside the guest's
-		// direct allocations. Create their views without the guest attachment
-		// synchronization performed by GetSurface.
-		image, err, _ := t.GetImage(descriptor, 0, true)
-		if err != nil {
-			return nil, fmt.Errorf("create dummy image: %w", err)
-		}
-		surface, err := vulkan.CreateSurface(t.handles, vulkan.VulkanSurfaceRequest{Descriptor: descriptor, Image: image})
-		if err != nil {
-			return nil, fmt.Errorf("create dummy surface: %w", err)
-		}
-		surface.Address = descriptor.BaseAddress
-		t.surfacesMutex.Lock()
-		t.surfaces[descriptor.BaseAddress] = surface
-		t.surfacesMutex.Unlock()
+const (
+	imageDimension1D imageDimension = iota
+	imageDimension2D
+	imageDimension3D
+	imageDimension2DArray
+	imageDimensionCount
+)
 
-		return surface, nil
+// imageBindings holds the sampled and storage binding of each dimension.
+var imageBindings = [imageDimensionCount]struct{ sampled, storage uint32 }{
+	imageDimension1D:      {spirvStructs.ImageBindingSampledImages1D, spirvStructs.ImageBindingStorageImages1D},
+	imageDimension2D:      {spirvStructs.ImageBindingSampledImages2D, spirvStructs.ImageBindingStorageImages2D},
+	imageDimension3D:      {spirvStructs.ImageBindingSampledImages3D, spirvStructs.ImageBindingStorageImages3D},
+	imageDimension2DArray: {spirvStructs.ImageBindingSampledImages2DArray, spirvStructs.ImageBindingStorageImages2DArray},
+}
+
+// viewImageDimension returns the descriptor arrays a view binds to; views
+// without an image default to 2D.
+func viewImageDimension(view *vulkan.VulkanImageView) imageDimension {
+	if view.Image == nil {
+		return imageDimension2D
+	}
+	switch view.Image.FirstDescriptor.InferredType() {
+	case gcn.GcnImageTypeBuffer, gcn.GcnImageTypeColor1D:
+		return imageDimension1D
+	case gcn.GcnImageTypeColor3D:
+		return imageDimension3D
+	case gcn.GcnImageTypeCubeOrArray, gcn.GcnImageTypeColor1DArray, gcn.GcnImageTypeColor2DArray, gcn.GcnImageTypeColor2DMsaaArray:
+		// Cubes and arrays use 2D array views.
+		return imageDimension2DArray
+	default:
+		return imageDimension2D
+	}
+}
+
+// createDescriptorPools creates the shared pipeline layout and the global
+// and image descriptor pools, whose sets start as copies of the default set.
+func (t *GpuTranslator) createDescriptorPools() error {
+	var globalLayout, imageLayout vk.DescriptorSetLayout
+	var err error
+	t.pipelineLayout, globalLayout, imageLayout, err = vulkan.CreateStubPipelineLayout(t.handles)
+	if err != nil {
+		return fmt.Errorf("GpuTranslator: pipeline layout: %w", err)
 	}
 
-	var surfaces [4]*vulkan.VulkanSurface
-	for i, kind := range []uint32{gcn2.GcnImageTypeColor1D, gcn2.GcnImageTypeColor2D, gcn2.GcnImageTypeColor3D, gcn2.GcnImageTypeCubeOrArray} {
-		var err error
-		surfaces[i], err = createDummy(uintptr(i), kind)
-		if err != nil {
-			return fmt.Errorf("initialize fallback texture type %d: %w", kind, err)
-		}
+	t.globalDescriptorPool, err = vulkan.CreateDescriptorPool2(t.handles, globalLayout, []vk.DescriptorPoolSize{
+		{Type: vk.DescriptorTypeStorageBuffer, DescriptorCount: spirvStructs.MaxCommandsPerFrame},
+	}, spirvStructs.MaxCommandsPerFrame)
+	if err != nil {
+		return fmt.Errorf("GpuTranslator: global descriptor pool: %w", err)
 	}
-	surface1D, surface2D, surface3D, surface2DArray := surfaces[0], surfaces[1], surfaces[2], surfaces[3]
-	t.defaultSampler = surface2D.Sampler
-	t.initDescriptorSets(
-		surface2D.ImageView.ImageView,
-		surface1D.ImageView.ImageView,
-		surface3D.ImageView.ImageView,
-		surface2DArray.ImageView.ImageView,
-		surface2D.Sampler,
-	)
+	t.globalDescriptorPool.SetCopyTemplate([]vk.CopyDescriptorSet{
+		descriptorCopy(spirvStructs.GlobalBindingAddressTranslation, 1),
+	})
+
+	t.imageDescriptorPool, err = vulkan.CreateDescriptorPool2(t.handles, imageLayout, []vk.DescriptorPoolSize{
+		{Type: vk.DescriptorTypeCombinedImageSampler, DescriptorCount: spirvStructs.MaxSampleImageBindingsPerFrame},
+		{Type: vk.DescriptorTypeStorageImage, DescriptorCount: spirvStructs.MaxStorageImageBindingsPerFrame},
+	}, spirvStructs.MaxSampleImageBindingsPerFrame)
+	if err != nil {
+		return fmt.Errorf("GpuTranslator: image descriptor pool: %w", err)
+	}
+	var imageCopies []vk.CopyDescriptorSet
+	for _, bindings := range imageBindings {
+		imageCopies = append(imageCopies,
+			descriptorCopy(bindings.sampled, spirvStructs.MaxStaticBindings),
+			descriptorCopy(bindings.storage, spirvStructs.MaxStaticBindings))
+	}
+	t.imageDescriptorPool.SetCopyTemplate(imageCopies)
 
 	return nil
 }
 
-func (t *GpuTranslator) initDescriptorSets(view2D, view1D, view3D, view2DArray vk.ImageView, sampler vk.Sampler) {
-	sampledInfos1D := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	sampledInfos2D := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	storageInfos2D := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	storageInfos1D := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	storageInfos3D := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	storageInfos2DArray := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	sampledInfos3D := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	sampledInfos2DArray := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	for i := range sampledInfos2D {
-		sampledInfos1D[i] = vk.DescriptorImageInfo{Sampler: sampler, ImageView: view1D, ImageLayout: vk.ImageLayoutGeneral}
-		sampledInfos2D[i] = vk.DescriptorImageInfo{Sampler: sampler, ImageView: view2D, ImageLayout: vk.ImageLayoutGeneral}
-		storageInfos2D[i] = vk.DescriptorImageInfo{ImageView: view2D, ImageLayout: vk.ImageLayoutGeneral}
-		storageInfos1D[i] = vk.DescriptorImageInfo{ImageView: view1D, ImageLayout: vk.ImageLayoutGeneral}
-		storageInfos3D[i] = vk.DescriptorImageInfo{ImageView: view3D, ImageLayout: vk.ImageLayoutGeneral}
-		storageInfos2DArray[i] = vk.DescriptorImageInfo{ImageView: view2DArray, ImageLayout: vk.ImageLayoutGeneral}
-		sampledInfos3D[i] = vk.DescriptorImageInfo{Sampler: sampler, ImageView: view3D, ImageLayout: vk.ImageLayoutGeneral}
-		sampledInfos2DArray[i] = vk.DescriptorImageInfo{Sampler: sampler, ImageView: view2DArray, ImageLayout: vk.ImageLayoutGeneral}
+// descriptorCopy copies a whole binding array between sets of one layout.
+func descriptorCopy(binding uint32, count uint32) vk.CopyDescriptorSet {
+	return vk.CopyDescriptorSet{
+		SType:           vk.StructureTypeCopyDescriptorSet,
+		SrcBinding:      binding,
+		DstBinding:      binding,
+		DescriptorCount: count,
 	}
+}
 
+// initDescriptorSets fills every pool's default sets: the first address
+// translation block, and the fallback view of each dimension in every image slot.
+func (t *GpuTranslator) initDescriptorSets(views [imageDimensionCount]vk.ImageView, sampler vk.Sampler) {
 	for i, pool := range t.globalDescriptorPool.Pools {
-		vk.UpdateDescriptorSets(t.handles.Device, 1, []vk.WriteDescriptorSet{
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.GlobalBindingAddressTranslation,
-				DstArrayElement: 0,
-				DescriptorCount: 1,
-				DescriptorType:  vk.DescriptorTypeStorageBuffer,
-				PBufferInfo: []vk.DescriptorBufferInfo{{
-					Buffer: t.addressTranslationRing.Buffers[i%len(t.addressTranslationRing.Buffers)].Buffer,
-					Offset: 0,
-					Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockSize),
-				}},
-			},
-		}, 0, nil)
+		ring := t.addressTranslationRing.Buffers
+		vk.UpdateDescriptorSets(t.handles.Device, 1, []vk.WriteDescriptorSet{{
+			SType:           vk.StructureTypeWriteDescriptorSet,
+			DstSet:          pool.DefaultSet,
+			DstBinding:      spirvStructs.GlobalBindingAddressTranslation,
+			DescriptorCount: 1,
+			DescriptorType:  vk.DescriptorTypeStorageBuffer,
+			PBufferInfo: []vk.DescriptorBufferInfo{{
+				Buffer: ring[i%len(ring)].Buffer,
+				Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockSize),
+			}},
+		}}, 0, nil)
 	}
 
+	// Every set shares the same image infos; only the destination differs.
+	sampledInfos := make([][]vk.DescriptorImageInfo, imageDimensionCount)
+	storageInfos := make([][]vk.DescriptorImageInfo, imageDimensionCount)
+	for dimension, view := range views {
+		sampledInfos[dimension] = repeatImageInfo(vk.DescriptorImageInfo{Sampler: sampler, ImageView: view, ImageLayout: vk.ImageLayoutGeneral})
+		storageInfos[dimension] = repeatImageInfo(vk.DescriptorImageInfo{ImageView: view, ImageLayout: vk.ImageLayoutGeneral})
+	}
 	for _, pool := range t.imageDescriptorPool.Pools {
-		writes := []vk.WriteDescriptorSet{
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingSampledImages1D,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeCombinedImageSampler,
-				PImageInfo:      sampledInfos1D,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingSampledImages2D,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeCombinedImageSampler,
-				PImageInfo:      sampledInfos2D,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingStorageImages2D,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeStorageImage,
-				PImageInfo:      storageInfos2D,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingStorageImages1D,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeStorageImage,
-				PImageInfo:      storageInfos1D,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingStorageImages3D,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeStorageImage,
-				PImageInfo:      storageInfos3D,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingStorageImages2DArray,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeStorageImage,
-				PImageInfo:      storageInfos2DArray,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingSampledImages3D,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeCombinedImageSampler,
-				PImageInfo:      sampledInfos3D,
-			},
-			{
-				SType:           vk.StructureTypeWriteDescriptorSet,
-				DstSet:          pool.DefaultSet,
-				DstBinding:      spirvStructs.ImageBindingSampledImages2DArray,
-				DstArrayElement: 0,
-				DescriptorCount: spirvStructs.MaxStaticBindings,
-				DescriptorType:  vk.DescriptorTypeCombinedImageSampler,
-				PImageInfo:      sampledInfos2DArray,
-			},
+		var writes []vk.WriteDescriptorSet
+		for dimension, bindings := range imageBindings {
+			writes = append(writes,
+				imageArrayWrite(pool.DefaultSet, bindings.sampled, vk.DescriptorTypeCombinedImageSampler, sampledInfos[dimension]),
+				imageArrayWrite(pool.DefaultSet, bindings.storage, vk.DescriptorTypeStorageImage, storageInfos[dimension]))
 		}
 		vk.UpdateDescriptorSets(t.handles.Device, uint32(len(writes)), writes, 0, nil)
+	}
+}
+
+// repeatImageInfo returns one image info per static binding slot.
+func repeatImageInfo(info vk.DescriptorImageInfo) []vk.DescriptorImageInfo {
+	infos := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
+	for i := range infos {
+		infos[i] = info
+	}
+
+	return infos
+}
+
+// imageArrayWrite writes a whole image binding array of a set.
+func imageArrayWrite(set vk.DescriptorSet, binding uint32, descriptorType vk.DescriptorType, infos []vk.DescriptorImageInfo) vk.WriteDescriptorSet {
+	return vk.WriteDescriptorSet{
+		SType:           vk.StructureTypeWriteDescriptorSet,
+		DstSet:          set,
+		DstBinding:      binding,
+		DescriptorCount: uint32(len(infos)),
+		DescriptorType:  descriptorType,
+		PImageInfo:      infos,
+	}
+}
+
+// appendImageDescriptorWrites appends writes binding the sampled and/or
+// storage view at an array index, using infos[0:2] as their backing storage.
+func appendImageDescriptorWrites(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, index uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler, infos []vk.DescriptorImageInfo) []vk.WriteDescriptorSet {
+	if sampledView != nil && sampledView.ImageView != vk.NullImageView {
+		infos[0] = vk.DescriptorImageInfo{Sampler: sampler, ImageView: sampledView.ImageView, ImageLayout: vk.ImageLayoutGeneral}
+		binding := imageBindings[viewImageDimension(sampledView)].sampled
+		writes = append(writes, imageElementWrite(set, binding, index, vk.DescriptorTypeCombinedImageSampler, infos[:1]))
+	}
+	if storageView != nil && storageView.StorageImageView != vk.NullImageView {
+		infos[1] = vk.DescriptorImageInfo{ImageView: storageView.StorageImageView, ImageLayout: vk.ImageLayoutGeneral}
+		binding := imageBindings[viewImageDimension(storageView)].storage
+		writes = append(writes, imageElementWrite(set, binding, index, vk.DescriptorTypeStorageImage, infos[1:2]))
+	}
+
+	return writes
+}
+
+// imageElementWrite writes one element of an image binding array.
+func imageElementWrite(set vk.DescriptorSet, binding, index uint32, descriptorType vk.DescriptorType, info []vk.DescriptorImageInfo) vk.WriteDescriptorSet {
+	return vk.WriteDescriptorSet{
+		SType:           vk.StructureTypeWriteDescriptorSet,
+		DstSet:          set,
+		DstBinding:      binding,
+		DstArrayElement: index,
+		DescriptorCount: 1,
+		DescriptorType:  descriptorType,
+		PImageInfo:      info,
 	}
 }

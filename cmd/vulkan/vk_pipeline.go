@@ -144,14 +144,7 @@ func CreateGraphicsPipeline(handles *VulkanHandles, request GraphicsPipelineRequ
 	inputAssembly := gcn.CreateInputAssemblyState(request.PrimType, request.VgtMultiPrimIbResetEn)
 
 	var tessellationState *vk.PipelineTessellationStateCreateInfo
-	if request.PrimType == 17 { // RECTLIST
-		patchPoints := uint32(3)
-		tessellationState = &vk.PipelineTessellationStateCreateInfo{
-			SType:              vk.StructureTypePipelineTessellationStateCreateInfo,
-			PatchControlPoints: patchPoints,
-		}
-	} else if request.PrimType == 19 { // QUADLIST
-		patchPoints := uint32(4)
+	if patchPoints := gcn.TessellationPatchPoints(request.PrimType); patchPoints != 0 {
 		tessellationState = &vk.PipelineTessellationStateCreateInfo{
 			SType:              vk.StructureTypePipelineTessellationStateCreateInfo,
 			PatchControlPoints: patchPoints,

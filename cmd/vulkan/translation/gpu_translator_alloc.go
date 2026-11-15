@@ -2,8 +2,10 @@ package translation
 
 import (
 	"fmt"
+	"runtime"
 	"sort"
 
+	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vk "github.com/goki/vulkan"
 )
@@ -16,6 +18,8 @@ type DirectAllocation struct {
 	Length        uint64
 }
 
+// directAllocationRange is one allocation's inclusive address range.
+// prefixLast is the highest end among it and every lower-based range.
 type directAllocationRange struct {
 	base       uintptr
 	last       uintptr
@@ -23,6 +27,8 @@ type directAllocationRange struct {
 	allocation DirectAllocation
 }
 
+// directAllocationLookup indexes direct allocations by address and caches
+// the interval of the last hit.
 type directAllocationLookup struct {
 	ranges     []directAllocationRange
 	indexed    bool
@@ -33,59 +39,138 @@ type directAllocationLookup struct {
 	cacheAlloc DirectAllocation
 }
 
-// All lookup and mutation helpers require directAllocationsMutex.
+// directAllocationUsage covers every way shaders, draws and DMA use direct memory.
+const directAllocationUsage = vk.BufferUsageShaderDeviceAddressBit | vk.BufferUsageStorageBufferBit |
+	vk.BufferUsageVertexBufferBit | vk.BufferUsageIndexBufferBit |
+	vk.BufferUsageTransferSrcBit | vk.BufferUsageTransferDstBit
+
+// installDirectMemoryHooks backs guest direct memory with exportable Vulkan
+// buffers and keeps the address index in step with its mappings.
+func (t *GpuTranslator) installDirectMemoryHooks() {
+	HookAllocateMemoryVulkan = t.allocateDirectMemory
+	HookMapMemoryVulkan = t.mapDirectMemory
+	HookUnmapMemoryVulkan = func(addr uintptr) {
+		t.directAllocationsMutex.Lock()
+		defer t.directAllocationsMutex.Unlock()
+		t.removeDirectAllocation(addr)
+	}
+	HookFreeMemoryVulkan = func(offset uintptr) {
+		t.directAllocationsMutex.Lock()
+		defer t.directAllocationsMutex.Unlock()
+		if alloc, ok := t.directAllocations[offset]; ok {
+			vk.DestroyBuffer(t.handles.Device, alloc.Buffer, nil)
+			vk.FreeMemory(t.handles.Device, alloc.Memory, nil)
+			t.removeDirectAllocation(offset)
+		}
+	}
+}
+
+// allocateDirectMemory creates the external buffer backing a direct memory
+// allocation at a physical offset.
+func (t *GpuTranslator) allocateDirectMemory(offset uintptr, length uint64) {
+	t.directAllocationsMutex.Lock()
+	defer t.directAllocationsMutex.Unlock()
+
+	buffer, mem, err := vulkan.AllocateExternalBuffer(t.handles, vk.DeviceSize(length),
+		vk.BufferUsageFlags(directAllocationUsage),
+		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit|vk.MemoryPropertyHostCachedBit))
+	if err != nil {
+		panic(fmt.Errorf("GpuTranslator: allocate external buffer: %w", err))
+	}
+	t.setDirectAllocation(offset, DirectAllocation{
+		Buffer:        buffer,
+		Memory:        mem,
+		DeviceAddress: t.GetBufferAddress(buffer),
+		Length:        length,
+	})
+}
+
+// mapDirectMemory maps the external memory of the allocation at offset into
+// guest address space at addr and indexes that alias too.
+func (t *GpuTranslator) mapDirectMemory(addr uintptr, length uint64, offset uintptr) {
+	t.directAllocationsMutex.Lock()
+	defer t.directAllocationsMutex.Unlock()
+
+	alloc, ok := t.directAllocations[offset]
+	if !ok {
+		fmt.Printf("GpuTranslator: HookMapMemoryVulkan failed to find direct allocation for offset 0x%X\n", offset)
+		return
+	}
+	var handle uintptr
+	if runtime.GOOS == "windows" {
+		handle = vulkan.GetMemoryWin32Handle(t.handles.Instance, t.handles.Device, alloc.Memory)
+	} else {
+		handle = uintptr(vulkan.GetMemoryFd(t.handles.Instance, t.handles.Device, alloc.Memory))
+	}
+	if err := MapVulkanMemory(addr, length, handle, 0); err != nil {
+		panic(fmt.Errorf("GpuTranslator: map external buffer: %w", err))
+	}
+
+	// The original offset stays indexed alongside its alias.
+	if addr != offset {
+		t.setDirectAllocation(addr, alloc)
+	}
+}
+
+// setDirectAllocation indexes an allocation at base. Like every lookup and
+// mutation helper, it requires directAllocationsMutex.
 func (t *GpuTranslator) setDirectAllocation(base uintptr, alloc DirectAllocation) {
 	t.directAllocations[base] = alloc
-	t.directAllocationLookup.indexed = false
-	t.directAllocationLookup.cached = false
+	t.directAllocationLookup.invalidate()
 }
 
+// removeDirectAllocation drops the allocation indexed at base.
 func (t *GpuTranslator) removeDirectAllocation(base uintptr) {
 	delete(t.directAllocations, base)
-	t.directAllocationLookup.indexed = false
-	t.directAllocationLookup.cached = false
+	t.directAllocationLookup.invalidate()
 }
 
+// invalidate forces the next lookup to rebuild the index.
+func (lookup *directAllocationLookup) invalidate() {
+	lookup.indexed = false
+	lookup.cached = false
+}
+
+// rebuild sorts the allocations into ranges and computes their prefix ends.
+func (lookup *directAllocationLookup) rebuild(allocations map[uintptr]DirectAllocation) {
+	lookup.ranges = lookup.ranges[:0]
+	for base, alloc := range allocations {
+		if alloc.Length == 0 {
+			continue
+		}
+
+		// Inclusive ends avoid overflow at the top of the address space.
+		last := ^uintptr(0)
+		if alloc.Length-1 <= uint64(last-base) {
+			last = base + uintptr(alloc.Length-1)
+		}
+		lookup.ranges = append(lookup.ranges, directAllocationRange{base: base, last: last, allocation: alloc})
+	}
+	sort.Slice(lookup.ranges, func(i, j int) bool { return lookup.ranges[i].base < lookup.ranges[j].base })
+
+	var last uintptr
+	for i := range lookup.ranges {
+		last = max(last, lookup.ranges[i].last)
+		lookup.ranges[i].prefixLast = last
+	}
+	lookup.indexed = true
+}
+
+// findDirectAllocation returns the allocation containing address and the
+// offset into it.
 func (t *GpuTranslator) findDirectAllocation(address uintptr) (DirectAllocation, uintptr, bool) {
 	lookup := &t.directAllocationLookup
 	if lookup.cached && address >= lookup.cacheFirst && address <= lookup.cacheLast {
 		return lookup.cacheAlloc, address - lookup.cacheBase, true
 	}
 	if !lookup.indexed {
-		lookup.ranges = lookup.ranges[:0]
-		for base, alloc := range t.directAllocations {
-			if alloc.Length == 0 {
-				continue
-			}
-
-			// Inclusive ends avoid overflow at the top of the address space.
-			last := ^uintptr(0)
-			if alloc.Length-1 <= uint64(last-base) {
-				last = base + uintptr(alloc.Length-1)
-			}
-			lookup.ranges = append(lookup.ranges, directAllocationRange{base: base, last: last, allocation: alloc})
-		}
-		sort.Slice(lookup.ranges, func(i, j int) bool { return lookup.ranges[i].base < lookup.ranges[j].base })
-		var last uintptr
-		for i := range lookup.ranges {
-			last = max(last, lookup.ranges[i].last)
-			lookup.ranges[i].prefixLast = last
-		}
-		lookup.indexed = true
+		lookup.rebuild(t.directAllocations)
 	}
 
 	// Find the last start at or below address. If ranges overlap, prefer the
 	// highest containing base, falling back to an enclosing earlier range.
 	ranges := lookup.ranges
-	low, high := 0, len(ranges)
-	for low < high {
-		mid := low + (high-low)/2
-		if ranges[mid].base <= address {
-			low = mid + 1
-		} else {
-			high = mid
-		}
-	}
+	low := sort.Search(len(ranges), func(i int) bool { return ranges[i].base > address })
 	last := ^uintptr(0)
 	if low < len(ranges) {
 		last = ranges[low].base - 1
@@ -102,6 +187,7 @@ func (t *GpuTranslator) findDirectAllocation(address uintptr) (DirectAllocation,
 			lookup.cacheFirst = max(first, r.base)
 			lookup.cacheLast = min(last, r.last)
 			lookup.cacheAlloc = r.allocation
+
 			return r.allocation, address - r.base, true
 		}
 		first = max(first, r.last+1)
@@ -110,10 +196,13 @@ func (t *GpuTranslator) findDirectAllocation(address uintptr) (DirectAllocation,
 	return DirectAllocation{}, 0, false
 }
 
+// GetBufferAddress returns a buffer's device address.
 func (t *GpuTranslator) GetBufferAddress(buffer vk.Buffer) uint64 {
 	return vulkan.GetBufferDeviceAddress(t.handles.Instance, t.handles.Device, buffer)
 }
 
+// GetLinearBuffer returns the direct allocation buffer holding a guest
+// address and the offset of the address inside it.
 func (t *GpuTranslator) GetLinearBuffer(address uintptr) (vk.Buffer, uintptr, error) {
 	t.directAllocationsMutex.Lock()
 	defer t.directAllocationsMutex.Unlock()
@@ -124,6 +213,8 @@ func (t *GpuTranslator) GetLinearBuffer(address uintptr) (vk.Buffer, uintptr, er
 	return vk.NullBuffer, 0, fmt.Errorf("address 0x%X not in any known allocator", address)
 }
 
+// TranslateToHostAddress returns address when it lies in direct memory,
+// which is mapped at the same host address, and zero otherwise.
 func (t *GpuTranslator) TranslateToHostAddress(address uintptr) uintptr {
 	t.directAllocationsMutex.Lock()
 	defer t.directAllocationsMutex.Unlock()
@@ -134,13 +225,8 @@ func (t *GpuTranslator) TranslateToHostAddress(address uintptr) uintptr {
 	return 0
 }
 
-func (t *GpuTranslator) TranslateToDeviceAddress(address uintptr) uint64 {
-	t.directAllocationsMutex.Lock()
-	defer t.directAllocationsMutex.Unlock()
-
-	return t.translateToDeviceAddress(address)
-}
-
+// translateToDeviceAddress returns the device address of a guest address in
+// direct memory, or zero.
 func (t *GpuTranslator) translateToDeviceAddress(address uintptr) uint64 {
 	if alloc, offset, ok := t.findDirectAllocation(address); ok {
 		return alloc.DeviceAddress + uint64(offset)
@@ -149,11 +235,14 @@ func (t *GpuTranslator) translateToDeviceAddress(address uintptr) uint64 {
 	return 0
 }
 
+// deviceAddressTranslation asks for the device address of a guest address
+// to be written to an address translation slot.
 type deviceAddressTranslation struct {
 	slot    uint32
 	address uintptr
 }
 
+// translateDeviceAddresses fills the requested slots of addresses under one lock.
 func (t *GpuTranslator) translateDeviceAddresses(translations []deviceAddressTranslation, addresses []uint64) {
 	if len(translations) == 0 {
 		return

@@ -10,9 +10,7 @@ import (
 // resourceBindingScratch holds one bind's resolved accesses and the bindings
 // they map to, reusing capacity across binds.
 type resourceBindingScratch struct {
-	images  []ResolvedImageAccess
-	buffers []ResolvedBufferAccess
-	memory  []ResolvedMemoryAccess
+	resolvedAccesses
 
 	// layouts references each bound shader's static layout; the *Bindings
 	// slices pair every access with its layout entry (zero when it has none).
@@ -27,9 +25,6 @@ type resourceBindingScratch struct {
 	imageInfos  []vk.DescriptorImageInfo
 	bufferInfos [1]vk.DescriptorBufferInfo
 }
-
-// init exists for symmetry with reset; the scratch needs no allocation.
-func (s *resourceBindingScratch) init() {}
 
 // reset drops references to instructions, samplers and descriptor backing
 // slices, retaining only capacities for the next bind.
@@ -62,18 +57,21 @@ type resourceAccessCounts struct {
 	images, buffers, memory int
 }
 
-// addLayout records a bound shader's static layout without copying it. Each
-// layout follows its shader's resolve, so it owns the accesses appended since
-// the previous layout.
-func (s *resourceBindingScratch) addLayout(layout map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding) {
-	s.layouts = append(s.layouts, layout)
+// addShaderLayout records a bound shader's static layout without copying
+// it; an empty binding adds nothing. Each layout follows its shader's
+// resolve, so it owns the accesses appended since the previous layout.
+func (s *resourceBindingScratch) addShaderLayout(bound boundShader) {
+	if bound.shader == nil {
+		return
+	}
+	s.layouts = append(s.layouts, bound.shader.StaticLayout)
 	s.layoutEnds = append(s.layoutEnds, resourceAccessCounts{len(s.images), len(s.buffers), len(s.memory)})
 }
 
 // resolve appends a shader's resolved accesses and returns its buffer accesses.
 func (s *resourceBindingScratch) resolve(t *GpuTranslator, shader *gcn.GcnShader, userData []uint32) []ResolvedBufferAccess {
 	start := len(s.buffers)
-	s.images, s.buffers, s.memory = t.resolveResourcesInto(shader, userData, s.images, s.buffers, s.memory)
+	t.resolveResourcesInto(shader, userData, &s.resolvedAccesses)
 
 	return s.buffers[start:]
 }
@@ -108,7 +106,8 @@ func (s *resourceBindingScratch) indexAccesses() {
 	}
 }
 
-// prepareWrites sizes the descriptor write and image info backing storage.
+// prepareWrites sizes the descriptor write and image info backing storage
+// for every image access plus the address translation block.
 func (s *resourceBindingScratch) prepareWrites() {
 	count := len(s.images)
 	if cap(s.writes) < count+1 {

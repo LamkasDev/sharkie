@@ -28,10 +28,8 @@ func (commandBuffer *VulkanCommandBuffer) LeaveRenderPass() {
 	}
 }
 
-func CreateCommandBuffer(handles *VulkanHandles) (*VulkanCommandBuffer, error) {
-	return CreateCommandBufferFromPool(handles, handles.UploadPool)
-}
-
+// CreateCommandBufferFromPool allocates a primary command buffer, locking
+// the shared upload pool when it is the one used.
 func CreateCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*VulkanCommandBuffer, error) {
 	if pool == handles.UploadPool {
 		handles.UploadPoolMutex.Lock()
@@ -40,6 +38,7 @@ func CreateCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*
 	return createCommandBufferFromPool(handles, pool)
 }
 
+// createCommandBufferFromPool allocates a primary command buffer from pool.
 func createCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*VulkanCommandBuffer, error) {
 	buffers := make([]vk.CommandBuffer, 1)
 	result := vk.AllocateCommandBuffers(handles.Device, &vk.CommandBufferAllocateInfo{
@@ -59,6 +58,7 @@ func createCommandBufferFromPool(handles *VulkanHandles, pool vk.CommandPool) (*
 	}, nil
 }
 
+// End finishes recording, locking the shared upload pool when it owns the buffer.
 func (commandBuffer *VulkanCommandBuffer) End(handles *VulkanHandles) {
 	if commandBuffer.Pool == handles.UploadPool {
 		handles.UploadPoolMutex.Lock()
@@ -69,6 +69,7 @@ func (commandBuffer *VulkanCommandBuffer) End(handles *VulkanHandles) {
 	}
 }
 
+// Destroy frees the command buffer back to its pool.
 func (commandBuffer *VulkanCommandBuffer) Destroy(handles *VulkanHandles) {
 	if commandBuffer.CommandBuffer == nil {
 		return
@@ -86,6 +87,7 @@ func (commandBuffer *VulkanCommandBuffer) Destroy(handles *VulkanHandles) {
 	}
 }
 
+// CanSubmit reports whether every register-memory wait the buffer depends on holds.
 func (commandBuffer *VulkanCommandBuffer) CanSubmit(frame uint64) bool {
 	for _, dependency := range commandBuffer.Dependencies {
 		if logger.LogRendererInternal {
@@ -143,6 +145,7 @@ func (commandBuffer *VulkanCommandBuffer) SubmitAndWait(queue *VulkanQueue, hand
 	})
 }
 
+// finishAfterWait runs wait and then the buffer's completion callbacks.
 func (commandBuffer *VulkanCommandBuffer) finishAfterWait(wait func() error) error {
 	if err := wait(); err != nil {
 		return err
@@ -156,6 +159,7 @@ func (commandBuffer *VulkanCommandBuffer) finishAfterWait(wait func() error) err
 	return nil
 }
 
+// recordUploadCommands records fn into a new upload pool command buffer.
 func recordUploadCommands(handles *VulkanHandles, fn func(buffer *VulkanCommandBuffer)) (*VulkanCommandBuffer, error) {
 	// Recording also accesses the pool. Serialize it with allocations, frees
 	// and other recordings, then release the lock before queue/fence waits.

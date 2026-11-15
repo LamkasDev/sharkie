@@ -1,16 +1,40 @@
 package translation
 
 import (
+	"runtime"
+
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
+	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/LamkasDev/sharkie/cmd/structs"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
 )
 
-// ReadMemory services a CPU read fault on GPU-tracked guest memory.
+// memorySyncWorker services guest page faults on GPU-tracked memory forever,
+// on its own locked OS thread.
+func (t *GpuTranslator) memorySyncWorker() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+
+	logger.Printf("memory sync worker started.\n")
+	for {
+		req := structs.WaitForSyncRequest()
+		if req.Addr == 0 {
+			continue
+		}
+		if req.IsWrite {
+			t.InvalidateMemory(req.Addr, SystemPageSize)
+		} else {
+			t.ReadMemory(req.Addr, SystemPageSize)
+		}
+		structs.CompleteSyncRequest()
+	}
+}
+
+// ReadMemory services a CPU read fault by downloading GPU-modified images in
+// the range on the download queue.
 func (t *GpuTranslator) ReadMemory(address, size uintptr) bool {
 	err := vulkan.RunWithCommandBuffer(t.handles.DownloadQueue, t.handles, func(commandBuffer *vulkan.VulkanCommandBuffer) {
-		err := t.DownloadRegionVkImages(address, size, commandBuffer)
-		if err != nil {
+		if err := t.downloadImagesInRange(address, size, commandBuffer); err != nil {
 			panic(err)
 		}
 	}, t.currentGuestFrame)
@@ -21,26 +45,60 @@ func (t *GpuTranslator) ReadMemory(address, size uintptr) bool {
 	return true
 }
 
-// InvalidateMemory services a CPU write fault or guest mprotect.
+// InvalidateMemory services a CPU write fault or guest mprotect by marking
+// the images in the range CPU-modified.
 func (t *GpuTranslator) InvalidateMemory(address, size uintptr) bool {
-	for _, group := range t.CollectGpuResourcesInRange(address, size) {
-		group.MarkCpuModified(t.currentGuestFrame)
-	}
+	t.markImagesCpuModified(address, size)
 
 	return true
 }
 
-// IsGpuMapped reports whether the address range may contain GPU-tracked guest memory.
-func (t *GpuTranslator) IsGpuMapped(address, size uintptr) bool {
-	end := address + size
+// markImagesCpuModified schedules re-upload of every image in the range.
+func (t *GpuTranslator) markImagesCpuModified(address, size uintptr) {
+	for _, group := range t.imageGroupsInRange(address, size) {
+		group.MarkCpuModified(t.currentGuestFrame)
+	}
+}
 
-	structs.GlobalMemoryManager.Lock.Lock()
-	defer structs.GlobalMemoryManager.Lock.Unlock()
-	for addr := address >> SystemPageShift; (addr << SystemPageShift) < end; addr++ {
-		if page, ok := structs.GlobalMemoryManager.Pages[addr]; ok && page.Mapped {
-			return true
+// downloadImagesInRange records copies of GPU-modified images in the range
+// back to guest memory.
+func (t *GpuTranslator) downloadImagesInRange(address, size uintptr, commandBuffer *vulkan.VulkanCommandBuffer) error {
+	for _, group := range t.imageGroupsInRange(address, size) {
+		if !group.ShouldDownloadFromVkImage() {
+			continue
+		}
+		if err := group.DownloadFromVkImage(t.handles, commandBuffer, t.GetLinearBuffer, t.currentGuestFrame); err != nil {
+			return err
 		}
 	}
 
-	return false
+	return nil
+}
+
+// imageGroupsInRange returns each image group tracking a page of the range once.
+func (t *GpuTranslator) imageGroupsInRange(address, size uintptr) []*vulkan.VulkanImageGroup {
+	var groups []*vulkan.VulkanImageGroup
+	end := address + size
+	seen := map[uintptr]struct{}{}
+
+	structs.GlobalMemoryManager.Lock.Lock()
+	defer structs.GlobalMemoryManager.Lock.Unlock()
+	for page := address >> SystemPageShift; (page << SystemPageShift) < end; page++ {
+		tracked, ok := structs.GlobalMemoryManager.Pages[page]
+		if !ok {
+			continue
+		}
+		for _, resource := range tracked.Resources {
+			if resource == nil {
+				continue
+			}
+			group := resource.(*vulkan.VulkanImageGroup)
+			if _, ok := seen[group.Address]; !ok {
+				groups = append(groups, group)
+				seen[group.Address] = struct{}{}
+			}
+		}
+	}
+
+	return groups
 }

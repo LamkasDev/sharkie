@@ -7,6 +7,8 @@ import (
 	"github.com/gookit/color"
 )
 
+// DmaCopy records a DMA copy or fill between direct memory buffers and
+// marks the images over the destination CPU-modified.
 func (t *GpuTranslator) DmaCopy(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 	t.EndRenderPass()
 	if dmaCopy.IsFill {
@@ -16,17 +18,16 @@ func (t *GpuTranslator) DmaCopy(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 
 	// Download images intersecting DMA source region; get bound buffers.
 	copySize := uintptr(dmaCopy.Count)
-	err := t.DownloadRegionVkImages(dmaCopy.SrcAddress, copySize, t.commandBuffer)
+	if err := t.downloadImagesInRange(dmaCopy.SrcAddress, copySize, t.commandBuffer); err != nil {
+		panic(err)
+	}
+	srcBuffer, srcOffset, err := t.GetLinearBuffer(dmaCopy.SrcAddress)
 	if err != nil {
 		panic(err)
 	}
-	srcBuffer, srcOffset, err1 := t.GetLinearBuffer(dmaCopy.SrcAddress)
-	dstBuffer, dstOffset, err2 := t.GetLinearBuffer(dmaCopy.DstAddress)
-	if err1 != nil {
-		panic(err1)
-	}
-	if err2 != nil {
-		panic(err2)
+	dstBuffer, dstOffset, err := t.GetLinearBuffer(dmaCopy.DstAddress)
+	if err != nil {
+		panic(err)
 	}
 
 	if logger.LogRenderer {
@@ -43,12 +44,12 @@ func (t *GpuTranslator) DmaCopy(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 		Size:      vk.DeviceSize(copySize),
 	}})
 
-	// Upload DMA destination region into any overlapping VkImages.
-	for _, group := range t.CollectGpuResourcesInRange(dmaCopy.DstAddress, copySize) {
-		group.MarkCpuModified(t.currentGuestFrame)
-	}
+	// Images over the destination re-upload on their next use.
+	t.markImagesCpuModified(dmaCopy.DstAddress, copySize)
 }
 
+// DmaFill records a dword fill of direct memory; a fill of tracked metadata
+// also invalidates its render target.
 func (t *GpuTranslator) DmaFill(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 	dstBuffer, dstOffset, err := t.GetLinearBuffer(dmaCopy.DstAddress)
 	if err != nil {
@@ -71,8 +72,6 @@ func (t *GpuTranslator) DmaFill(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 	vk.CmdFillBuffer(t.commandBuffer.CommandBuffer, dstBuffer, vk.DeviceSize(dstOffset), vk.DeviceSize(fillSize), dmaCopy.FillValue)
 	t.handleMetadataFill(dmaCopy.DstAddress)
 
-	// Upload DMA destination region into any overlapping VkImages.
-	for _, group := range t.CollectGpuResourcesInRange(dmaCopy.DstAddress, fillSize) {
-		group.MarkCpuModified(t.currentGuestFrame)
-	}
+	// Images over the destination re-upload on their next use.
+	t.markImagesCpuModified(dmaCopy.DstAddress, fillSize)
 }

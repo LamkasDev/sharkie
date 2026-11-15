@@ -10,6 +10,34 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
+// bindColorTargets binds target 0 and every target enabled in the target
+// mask, returning the extent common to all bound targets.
+func (t *GpuTranslator) bindColorTargets(frame uint64, bind *gpu.LiverpoolBindPipeline) (uint32, uint32, error) {
+	clear(t.activeColorSurfaces[:])
+	t.activeSurface = nil
+	for slot, target := range bind.ColorTargets {
+		if slot != 0 && !targetMaskEnabled(bind.RtTargetMask, slot) {
+			continue
+		}
+		surface, err := t.bindColorTarget(frame, bind.RtColorControl.Mode(), target)
+		if err != nil {
+			return 0, 0, err
+		}
+		t.activeColorSurfaces[slot] = surface
+	}
+	t.activeSurface = t.activeColorSurfaces[0]
+
+	var width, height uint32
+	for _, surface := range t.activeColorSurfaces {
+		width, height = intersectSurfaceExtent(width, height, surface)
+	}
+	width, height = intersectSurfaceExtent(width, height, t.activeDepthSurface)
+
+	return width, height, nil
+}
+
+// bindColorTarget returns the surface of a color target, or nil when the
+// target is unset or has no usable format or size.
 func (t *GpuTranslator) bindColorTarget(frame uint64, mode uint32, target gpu.LiverpoolColorTarget) (*vulkan.VulkanSurface, error) {
 	if target.Base.Address() == 0 || target.Info.Format() == 0 {
 		return nil, nil
@@ -19,6 +47,9 @@ func (t *GpuTranslator) bindColorTarget(frame uint64, mode uint32, target gpu.Li
 	if format == vk.FormatUndefined || descriptor.Width == 0 || descriptor.Height == 0 {
 		return nil, nil
 	}
+
+	// A fast-clear elimination of a target already drawn this frame keeps
+	// its surface even when the descriptor would pick another image.
 	if mode == reg.CbModeEliminateFastClear {
 		if surface := t.GetSurfaceByAddress(descriptor.BaseAddress); surface != nil && surface.ContentValid && surface.FrameUsed == frame {
 			return surface, nil
@@ -28,43 +59,51 @@ func (t *GpuTranslator) bindColorTarget(frame uint64, mode uint32, target gpu.Li
 	return t.GetSurface(descriptor, target.Info.CompSwap())
 }
 
-func (t *GpuTranslator) bindPrimaryColorTarget(frame uint64, bind *gpu.LiverpoolBindPipeline) (*vulkan.VulkanSurface, error) {
-	clear(t.activeColorSurfaces[:])
-	t.activeSurface = nil
-	surface, err := t.bindColorTarget(frame, bind.RtColorControl.Mode(), bind.ColorTargets[0])
-	if err != nil {
-		return nil, err
-	}
-	t.activeColorSurfaces[0] = surface
-	t.activeSurface = surface
-
-	return surface, nil
+// targetMaskEnabled reports whether any channel of a color slot is enabled.
+func targetMaskEnabled(mask reg.CbTargetMask, slot int) bool {
+	return uint32(mask)>>uint(slot*4)&0xF != 0
 }
 
-func (t *GpuTranslator) bindSecondaryColorTargets(frame uint64, bind *gpu.LiverpoolBindPipeline, width, height uint32) (uint32, uint32, error) {
-	for slot := 1; slot < len(bind.ColorTargets); slot++ {
-		if uint32(bind.RtTargetMask)>>uint(slot*4)&15 == 0 {
-			continue
-		}
-		surface, err := t.bindColorTarget(frame, bind.RtColorControl.Mode(), bind.ColorTargets[slot])
-		if err != nil {
-			return 0, 0, err
-		}
-		t.activeColorSurfaces[slot] = surface
-		if surface == nil {
-			continue
-		}
-		descriptor := surface.ImageView.Image.FirstDescriptor
-		if width == 0 || height == 0 {
-			width, height = uint32(descriptor.Width), uint32(descriptor.Height)
-		} else {
-			width, height = min(width, uint32(descriptor.Width)), min(height, uint32(descriptor.Height))
-		}
-	}
+// surfaceExtent returns the size of a surface's image.
+func surfaceExtent(surface *vulkan.VulkanSurface) (uint32, uint32) {
+	descriptor := surface.ImageView.Image.FirstDescriptor
 
-	return width, height, nil
+	return uint32(descriptor.Width), uint32(descriptor.Height)
 }
 
+// intersectSurfaceExtent clips an extent to a surface; a zero extent takes
+// the surface's, and a nil surface leaves it unchanged.
+func intersectSurfaceExtent(width, height uint32, surface *vulkan.VulkanSurface) (uint32, uint32) {
+	if surface == nil {
+		return width, height
+	}
+	surfaceWidth, surfaceHeight := surfaceExtent(surface)
+	if width == 0 || height == 0 {
+		return surfaceWidth, surfaceHeight
+	}
+
+	return min(width, surfaceWidth), min(height, surfaceHeight)
+}
+
+// primaryTargetExtent returns the extent of color target 0, else of the depth
+// target, and whether either is bound.
+func (t *GpuTranslator) primaryTargetExtent() (uint32, uint32, bool) {
+	if t.activeSurface != nil {
+		width, height := surfaceExtent(t.activeSurface)
+
+		return width, height, true
+	}
+	if t.activeDepthSurface != nil {
+		width, height := surfaceExtent(t.activeDepthSurface)
+
+		return width, height, true
+	}
+
+	return 0, 0, false
+}
+
+// colorAttachments transitions the bound color targets and returns their
+// attachments for a new render pass.
 func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPipeline, views [8]vk.ImageView, count uint32) []vk.RenderingAttachmentInfo {
 	attachments := make([]vk.RenderingAttachmentInfo, count)
 	for slot, surface := range t.activeColorSurfaces[:count] {
@@ -87,17 +126,8 @@ func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPi
 	return attachments
 }
 
-// markColorAttachmentsUsed records frame use of the bound color targets when
-// an open render pass continues; their content is already valid.
-func (t *GpuTranslator) markColorAttachmentsUsed(frame uint64, count uint32) {
-	for _, surface := range t.activeColorSurfaces[:count] {
-		if surface == nil {
-			continue
-		}
-		colorAttachmentLoadOp(surface, frame)
-	}
-}
-
+// colorAttachmentLoadOp returns a color attachment's load op, clearing a
+// target without valid content, and marks it valid and used this frame.
 func colorAttachmentLoadOp(surface *vulkan.VulkanSurface, frame uint64) vk.AttachmentLoadOp {
 	loadOp := vk.AttachmentLoadOpLoad
 	if !surface.ContentValid {
@@ -109,6 +139,7 @@ func colorAttachmentLoadOp(surface *vulkan.VulkanSurface, frame uint64) vk.Attac
 	return loadOp
 }
 
+// colorTargetDescriptor returns the image descriptor of a color target.
 func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDescriptor {
 	pitch := vkGcn.ColorBufferPitch(target.Pitch)
 	width, height := uint32(target.Width), uint32(target.Height)
@@ -118,6 +149,7 @@ func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDe
 	if height == 0 {
 		height = vkGcn.ColorBufferHeight(target.Pitch, target.Slice)
 	}
+
 	// TODO: derive the visible extent instead of recognizing padded dimensions.
 	if width == 1920 && height == 1088 {
 		height = 1080
@@ -134,10 +166,12 @@ func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDe
 	}
 }
 
+// colorBlendAttachments translates every target's blend control.
 func colorBlendAttachments(bind *gpu.LiverpoolBindPipeline) (attachments [8]vk.PipelineColorBlendAttachmentState) {
 	for slot, target := range bind.ColorTargets {
 		attachments[slot] = vkGcn.TranslateBlendControl(target.BlendControl, target.Info.BlendBypass())
 	}
+
 	return
 }
 
@@ -203,11 +237,13 @@ func colorTargetWriteMask(mask reg.CbTargetMask, swaps, alphaToRed uint32) reg.C
 	return reg.CbTargetMask(value)
 }
 
+// colorFormats returns the image format of each bound color surface.
 func colorFormats(surfaces [8]*vulkan.VulkanSurface) (formats [8]vk.Format) {
 	for slot, surface := range surfaces {
 		if surface != nil {
 			formats[slot] = surface.ImageView.Image.ImageFormat
 		}
 	}
+
 	return
 }

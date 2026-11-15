@@ -10,9 +10,11 @@ import (
 //go:generate glslc --target-env=vulkan1.2 ../../../data/shaders/rectlist.tese -o ../../../data/shaders/rectlist_tese.spv
 //go:generate glslc --target-env=vulkan1.2 ../../../data/shaders/quadlist.tesc -o ../../../data/shaders/quadlist_tesc.spv
 
+// getAuxShaderModule returns an embedded helper shader's module, creating
+// it into cache on first use.
 func (t *GpuTranslator) getAuxShaderModule(path, name string, cache *vk.ShaderModule) (vk.ShaderModule, error) {
-	t.shaderModulesMutex.Lock()
-	defer t.shaderModulesMutex.Unlock()
+	t.auxShaderModulesMutex.Lock()
+	defer t.auxShaderModulesMutex.Unlock()
 	if *cache != vk.NullShaderModule {
 		return *cache, nil
 	}
@@ -21,7 +23,7 @@ func (t *GpuTranslator) getAuxShaderModule(path, name string, cache *vk.ShaderMo
 	if err != nil {
 		return vk.NullShaderModule, err
 	}
-	module, err := t.GetShaderModuleFromBytes(common.SpvBytesToWords(bytes), name)
+	module, err := t.createShaderModule(common.SpvBytesToWords(bytes), name)
 	if err != nil {
 		return vk.NullShaderModule, err
 	}
@@ -30,14 +32,17 @@ func (t *GpuTranslator) getAuxShaderModule(path, name string, cache *vk.ShaderMo
 	return module, nil
 }
 
+// GetRectlistTescShader returns the control shader expanding rect list patches.
 func (t *GpuTranslator) GetRectlistTescShader() (vk.ShaderModule, error) {
-	return t.getAuxShaderModule("data/shaders/rectlist_tesc.spv", "Rectlist TECS", &t.rectlistTescShaderModule)
+	return t.getAuxShaderModule("data/shaders/rectlist_tesc.spv", "Rectlist TESC", &t.rectlistTescShaderModule)
 }
 
+// GetRectlistTeseShader returns the evaluation shader shared by rect and quad lists.
 func (t *GpuTranslator) GetRectlistTeseShader() (vk.ShaderModule, error) {
 	return t.getAuxShaderModule("data/shaders/rectlist_tese.spv", "Rectlist TESE", &t.rectlistTeseShaderModule)
 }
 
+// GetQuadlistTescShader returns the control shader expanding quad list patches.
 func (t *GpuTranslator) GetQuadlistTescShader() (vk.ShaderModule, error) {
-	return t.getAuxShaderModule("data/shaders/quadlist_tesc.spv", "Quadlist TECS", &t.quadlistTescShaderModule)
+	return t.getAuxShaderModule("data/shaders/quadlist_tesc.spv", "Quadlist TESC", &t.quadlistTescShaderModule)
 }

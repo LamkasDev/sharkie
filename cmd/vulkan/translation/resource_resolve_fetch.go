@@ -3,47 +3,55 @@ package translation
 import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
-	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 )
 
-// ParseFetchShaderInstructions returns the fetch shader's instructions in
-// reverse post-order; the cached slice is shared and must not be modified.
-func ParseFetchShaderInstructions(shader *gcn.GcnShader) []*gcnSpec.Instruction {
-	return getResolvePlan(shader).allInstructions
+// fetchShaderInstructions returns the instructions of the fetch shader at
+// address in reverse post-order, or nil when none is loaded there. The
+// cached slice is shared and must not be modified.
+func fetchShaderInstructions(address uintptr) []*gcnSpec.Instruction {
+	if address == 0 {
+		return nil
+	}
+	shader := gpu.GlobalLiverpool.GetShader(gcn.GcnShaderStageFetch, address)
+	if shader == nil {
+		return nil
+	}
+
+	return getResolvePlan(shader).instructions
 }
 
-func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint32) uintptr {
-	stageBase := spirvStructs.GcnStageToUserDataOffset[shader.Stage]
-	registers := gcnSpec.GcnRegisters{}
-	for i := range uint32(16) {
-		offset := int(stageBase) + int(i)
-		if offset < len(userData) {
-			registers[i] = userData[offset]
-		}
+// swappcTarget returns the call target of an S_SWAPPC_B64 instruction, the
+// way vertex shaders call their fetch shader.
+func swappcTarget(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) (uintptr, bool) {
+	if instr.Encoding != gcnSpec.EncSOP1 {
+		return 0, false
 	}
+	details := instr.Details.(*gcnSpec.ScalarDetails)
+	if details.Op != gcnSpec.Sop1OpSwappcB64 {
+		return 0, false
+	}
+
+	return uintptr(registers[details.Src0]) | uintptr(registers[details.Src0+1])<<32, true
+}
+
+// GetFetchShaderPC simulates a vertex shader's scalar code up to its fetch
+// shader call and returns the call target, or zero when it makes none.
+func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint32) uintptr {
+	var registers gcnSpec.GcnRegisters
+	loadEntryRegisters(&registers, shader, userData)
 
 	// The plan keeps only scalar and memory instructions, the ones read here.
 	for _, block := range getResolvePlan(shader).blocks {
 		for _, instr := range block.instructions {
-			switch instr.Encoding {
-			case gcnSpec.EncSOP1:
-				applySOP1(shader, instr, &registers)
-				details := instr.Details.(*gcnSpec.ScalarDetails)
-				if details.Op == gcnSpec.Sop1OpSwappcB64 {
-					fetchPCLo := registers[details.Src0]
-					fetchPCHi := registers[details.Src0+1]
-					return uintptr(fetchPCLo) | (uintptr(fetchPCHi) << 32)
-				}
-			case gcnSpec.EncSOP2:
-				applySOP2(instr, &registers)
-			case gcnSpec.EncSOPC:
-				applySOPC(instr, &registers)
-			case gcnSpec.EncSOPK:
-				applySOPK(instr, &registers)
-			case gcnSpec.EncSMRD:
+			if address, ok := swappcTarget(instr, &registers); ok {
+				return address
+			}
+			if !applyScalar(shader, instr, &registers) && instr.Encoding == gcnSpec.EncSMRD {
 				t.applyAndResolveSMRD(instr, &registers)
 			}
 		}
 	}
+
 	return 0
 }

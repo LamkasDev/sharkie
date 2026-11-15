@@ -93,67 +93,23 @@ type VulkanImageRequest struct {
 	IsSurface  bool
 }
 
+// CreateImage creates a device-local Vulkan image for a guest descriptor
+// with the usage its format supports, and transitions it to its working layout.
 func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuffer *VulkanCommandBuffer, frame uint64) (*VulkanImage, error) {
-	// Figure out format.
 	format, _ := gcn.TranslateGcnFormat(request.Descriptor.DataFormat, request.Descriptor.NumFormat, request.CompSwap)
-
-	// Figure out image flags.
-	imageUsage := vk.ImageUsageFlags(vk.ImageUsageColorAttachmentBit | vk.ImageUsageSampledBit | vk.ImageUsageTransferSrcBit | vk.ImageUsageTransferDstBit)
-	isBlock := request.Descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && request.Descriptor.DataFormat <= gcn2.GcnDataFormatBC7
-	if !isBlock {
-		imageUsage |= vk.ImageUsageFlags(vk.ImageUsageStorageBit)
-	}
-	aspectMask := vk.ImageAspectFlags(vk.ImageAspectColorBit)
-	dstLayout := vk.ImageLayoutGeneral
-	dstAccess := vk.AccessFlags(vk.AccessShaderReadBit | vk.AccessShaderWriteBit | vk.AccessColorAttachmentReadBit | vk.AccessColorAttachmentWriteBit)
-	if IsDepthFormat(format) {
-		imageUsage = vk.ImageUsageFlags(vk.ImageUsageDepthStencilAttachmentBit | vk.ImageUsageSampledBit | vk.ImageUsageTransferSrcBit | vk.ImageUsageTransferDstBit)
-		aspectMask = vk.ImageAspectFlags(vk.ImageAspectDepthBit | vk.ImageAspectStencilBit)
-		dstLayout = vk.ImageLayoutDepthStencilAttachmentOptimal
-		dstAccess = vk.AccessFlags(vk.AccessDepthStencilAttachmentReadBit | vk.AccessDepthStencilAttachmentWriteBit)
-	}
-
-	// Filter unsupported usage bits based on format properties.
-	var formatProps vk.FormatProperties
-	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, format, &formatProps)
-	formatProps.Deref()
-	storageProps := formatProps
-	if storageFormat := StorageImageFormat(format); storageFormat != format {
-		vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, storageFormat, &storageProps)
-		storageProps.Deref()
-	}
-	if (storageProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit)) == 0 {
-		if imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
-			logger.Printf("Failed assigning storage bit to format %d.\n", format)
-		}
-		imageUsage &^= vk.ImageUsageFlags(vk.ImageUsageStorageBit)
-	}
-	if (formatProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureColorAttachmentBit)) == 0 {
-		if imageUsage&vk.ImageUsageFlags(vk.ImageUsageColorAttachmentBit) != 0 {
-			logger.Printf("Failed assigning color attachment bit to format %d.\n", format)
-		}
-		imageUsage &^= vk.ImageUsageFlags(vk.ImageUsageColorAttachmentBit)
-	}
-	if (formatProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureDepthStencilAttachmentBit)) == 0 {
-		if imageUsage&vk.ImageUsageFlags(vk.ImageUsageDepthStencilAttachmentBit) != 0 {
-			logger.Printf("Failed assigning depth stencil attachment bit to format %d.\n", format)
-		}
-		imageUsage &^= vk.ImageUsageFlags(vk.ImageUsageDepthStencilAttachmentBit)
-	}
-
-	// Create our image.
+	usage := initialImageUsage(request.Descriptor, format)
+	usage.flags = filterSupportedImageUsage(handles, format, usage.flags)
 	image := &VulkanImage{
 		Address:         request.Descriptor.BaseAddress,
 		FirstDescriptor: request.Descriptor,
 		ImageFormat:     format,
 		ImageLayout:     vk.ImageLayoutUndefined,
-		ImageAspect:     aspectMask,
-		ImageUsage:      imageUsage,
+		ImageAspect:     usage.aspect,
+		ImageUsage:      usage.flags,
 		ImageAccess:     vk.AccessFlags(vk.AccessNone),
 		ImageStage:      vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit),
 		IsSurface:       request.IsSurface,
 		Layouts:         computeMipLayouts(request.Descriptor, mipLevelCount(request.Descriptor)),
-		SyncLock:        sync.Mutex{},
 		GuestSize:       DescriptorGuestSize(request.Descriptor),
 	}
 	pinner := runtime.Pinner{}
@@ -163,92 +119,166 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 	}
 	defer pinner.Unpin()
 
-	// Determine image type.
-	imageType := vk.ImageType2d
-	extentDepth := uint32(1)
-	arrayLayers := uint32(1)
-	switch request.Descriptor.InferredType() {
-	case gcn2.GcnImageTypeBuffer, gcn2.GcnImageTypeColor1D:
-		imageType = vk.ImageType1d
-	case gcn2.GcnImageTypeColor3D:
-		imageType = vk.ImageType3d
-		extentDepth = mipDepth(request.Descriptor, 0)
-	case gcn2.GcnImageTypeCubeOrArray:
-		imageType = vk.ImageType2d
-		arrayLayers = (uint32(request.Descriptor.Depth) + 1) * 6
-	case gcn2.GcnImageTypeColor1DArray:
-		imageType = vk.ImageType1d
-		arrayLayers = uint32(request.Descriptor.Depth) + 1
-	case gcn2.GcnImageTypeColor2DArray, gcn2.GcnImageTypeColor2DMsaaArray:
-		imageType = vk.ImageType2d
-		arrayLayers = uint32(request.Descriptor.Depth) + 1
-	}
-
-	createFlags := vk.ImageCreateFlags(vk.ImageCreateMutableFormatBit)
-	if StorageImageFormat(format) != format && imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
-		// The linear storage view supports usage absent from the sRGB format.
-		createFlags |= vk.ImageCreateFlags(vk.ImageCreateExtendedUsageBit)
-	}
-	if request.Descriptor.InferredType() == gcn2.GcnImageTypeCubeOrArray {
-		createFlags |= vk.ImageCreateFlags(vk.ImageCreateCubeCompatibleBit)
-	}
-
-	// Create Vulkan image.
-	result := vk.CreateImage(handles.Device, &vk.ImageCreateInfo{
-		SType:     vk.StructureTypeImageCreateInfo,
-		Flags:     createFlags,
-		ImageType: imageType,
-		Format:    format,
-		Extent: vk.Extent3D{
-			Width:  uint32(request.Descriptor.Width),
-			Height: uint32(request.Descriptor.Height),
-			Depth:  extentDepth,
-		},
-		MipLevels:     uint32(len(image.Layouts)),
-		ArrayLayers:   arrayLayers,
-		Samples:       vk.SampleCount1Bit,
-		Tiling:        vk.ImageTilingOptimal,
-		Usage:         imageUsage,
-		InitialLayout: vk.ImageLayoutUndefined,
-	}, nil, &image.Image)
-	if err := NewError(result); err != nil {
+	if err := NewError(vk.CreateImage(handles.Device, imageCreateInfo(request.Descriptor, format, usage.flags, uint32(len(image.Layouts))), nil, &image.Image)); err != nil {
 		return nil, err
 	}
-	// SetDebugUtilsObjectName(handles.Instance, handles.Device, vk.ObjectTypeImage, uint64(uintptr(unsafe.Pointer(image))), fmt.Sprintf("2D Image 0x%X", request.Descriptor.BaseAddress))
-
-	// Allocate and bind memory.
-	var memReqs vk.MemoryRequirements
-	vk.GetImageMemoryRequirements(handles.Device, image.Image, &memReqs)
-	memReqs.Deref()
-
-	priorityInfo := unsafe.Pointer(nil)
-	var priorityInfoExt VkMemoryPriorityAllocateInfoEXT
-	if request.IsSurface {
-		priorityInfoExt = NewPriorityInfo(0, 1.0)
-		priorityInfo = unsafe.Pointer(&priorityInfoExt)
-	}
-
-	result = vk.AllocateMemory(handles.Device, &vk.MemoryAllocateInfo{
-		SType:           vk.StructureTypeMemoryAllocateInfo,
-		PNext:           priorityInfo,
-		AllocationSize:  memReqs.Size,
-		MemoryTypeIndex: handles.FindMemoryType(memReqs.MemoryTypeBits, vk.MemoryPropertyDeviceLocalBit),
-	}, nil, &image.ImageMem)
-	if err := NewError(result); err != nil {
+	if err := image.allocateMemory(handles, request.IsSurface); err != nil {
 		return nil, err
 	}
-	SetDeviceMemoryPriority(handles.Instance, handles.Device, image.ImageMem, 1.0)
-	vk.BindImageMemory(handles.Device, image.Image, image.ImageMem, 0)
-
-	// Transition image.
 	err := RunWithCommandBuffer(handles.GraphicsQueue, handles, func(commandBuffer *VulkanCommandBuffer) {
-		ImageBarrier(commandBuffer, image, dstLayout, dstAccess, vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), aspectMask)
+		ImageBarrier(commandBuffer, image, usage.layout, usage.access, vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), usage.aspect)
 	}, frame)
 	if err != nil {
 		return nil, err
 	}
 
 	return image, nil
+}
+
+// imageUsage is an image's usage, aspect and the layout and access it is
+// kept in.
+type imageUsage struct {
+	flags  vk.ImageUsageFlags
+	aspect vk.ImageAspectFlags
+	layout vk.ImageLayout
+	access vk.AccessFlags
+}
+
+// initialImageUsage returns the usage a color or depth image of a format
+// wants before device support is checked.
+func initialImageUsage(descriptor spirvStructs.ImageDescriptor, format vk.Format) imageUsage {
+	if IsDepthFormat(format) {
+		return imageUsage{
+			flags:  vk.ImageUsageFlags(vk.ImageUsageDepthStencilAttachmentBit | vk.ImageUsageSampledBit | vk.ImageUsageTransferSrcBit | vk.ImageUsageTransferDstBit),
+			aspect: vk.ImageAspectFlags(vk.ImageAspectDepthBit | vk.ImageAspectStencilBit),
+			layout: vk.ImageLayoutDepthStencilAttachmentOptimal,
+			access: vk.AccessFlags(vk.AccessDepthStencilAttachmentReadBit | vk.AccessDepthStencilAttachmentWriteBit),
+		}
+	}
+
+	// Block-compressed images cannot be storage images.
+	flags := vk.ImageUsageFlags(vk.ImageUsageColorAttachmentBit | vk.ImageUsageSampledBit | vk.ImageUsageTransferSrcBit | vk.ImageUsageTransferDstBit)
+	isBlock := descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && descriptor.DataFormat <= gcn2.GcnDataFormatBC7
+	if !isBlock {
+		flags |= vk.ImageUsageFlags(vk.ImageUsageStorageBit)
+	}
+
+	return imageUsage{
+		flags:  flags,
+		aspect: vk.ImageAspectFlags(vk.ImageAspectColorBit),
+		layout: vk.ImageLayoutGeneral,
+		access: vk.AccessFlags(vk.AccessShaderReadBit | vk.AccessShaderWriteBit | vk.AccessColorAttachmentReadBit | vk.AccessColorAttachmentWriteBit),
+	}
+}
+
+// filterSupportedImageUsage drops the storage and attachment usages the
+// device does not support for a format, logging each dropped one.
+func filterSupportedImageUsage(handles *VulkanHandles, format vk.Format, usage vk.ImageUsageFlags) vk.ImageUsageFlags {
+	var formatProps vk.FormatProperties
+	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, format, &formatProps)
+	formatProps.Deref()
+
+	// Storage views use the linear equivalent of sRGB formats.
+	storageProps := formatProps
+	if storageFormat := StorageImageFormat(format); storageFormat != format {
+		vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, storageFormat, &storageProps)
+		storageProps.Deref()
+	}
+
+	checks := []struct {
+		usage    vk.ImageUsageFlagBits
+		features vk.FormatFeatureFlags
+		feature  vk.FormatFeatureFlagBits
+		name     string
+	}{
+		{vk.ImageUsageStorageBit, storageProps.OptimalTilingFeatures, vk.FormatFeatureStorageImageBit, "storage"},
+		{vk.ImageUsageColorAttachmentBit, formatProps.OptimalTilingFeatures, vk.FormatFeatureColorAttachmentBit, "color attachment"},
+		{vk.ImageUsageDepthStencilAttachmentBit, formatProps.OptimalTilingFeatures, vk.FormatFeatureDepthStencilAttachmentBit, "depth stencil attachment"},
+	}
+	for _, check := range checks {
+		if check.features&vk.FormatFeatureFlags(check.feature) != 0 {
+			continue
+		}
+		if usage&vk.ImageUsageFlags(check.usage) != 0 {
+			logger.Printf("Failed assigning %s bit to format %d.\n", check.name, format)
+		}
+		usage &^= vk.ImageUsageFlags(check.usage)
+	}
+
+	return usage
+}
+
+// imageCreateInfo describes the Vulkan image for a descriptor's type,
+// extent and array layers.
+func imageCreateInfo(descriptor spirvStructs.ImageDescriptor, format vk.Format, usage vk.ImageUsageFlags, mipLevels uint32) *vk.ImageCreateInfo {
+	imageType := vk.ImageType2d
+	depth, layers := uint32(1), uint32(1)
+	switch descriptor.InferredType() {
+	case gcn2.GcnImageTypeBuffer, gcn2.GcnImageTypeColor1D:
+		imageType = vk.ImageType1d
+	case gcn2.GcnImageTypeColor3D:
+		imageType = vk.ImageType3d
+		depth = mipDepth(descriptor, 0)
+	case gcn2.GcnImageTypeCubeOrArray:
+		layers = (uint32(descriptor.Depth) + 1) * 6
+	case gcn2.GcnImageTypeColor1DArray:
+		imageType = vk.ImageType1d
+		layers = uint32(descriptor.Depth) + 1
+	case gcn2.GcnImageTypeColor2DArray, gcn2.GcnImageTypeColor2DMsaaArray:
+		layers = uint32(descriptor.Depth) + 1
+	}
+
+	// Views may reinterpret the format; the linear storage view of an sRGB
+	// image supports usage absent from the sRGB format.
+	flags := vk.ImageCreateFlags(vk.ImageCreateMutableFormatBit)
+	if StorageImageFormat(format) != format && usage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
+		flags |= vk.ImageCreateFlags(vk.ImageCreateExtendedUsageBit)
+	}
+	if descriptor.InferredType() == gcn2.GcnImageTypeCubeOrArray {
+		flags |= vk.ImageCreateFlags(vk.ImageCreateCubeCompatibleBit)
+	}
+
+	return &vk.ImageCreateInfo{
+		SType:         vk.StructureTypeImageCreateInfo,
+		Flags:         flags,
+		ImageType:     imageType,
+		Format:        format,
+		Extent:        vk.Extent3D{Width: uint32(descriptor.Width), Height: uint32(descriptor.Height), Depth: depth},
+		MipLevels:     mipLevels,
+		ArrayLayers:   layers,
+		Samples:       vk.SampleCount1Bit,
+		Tiling:        vk.ImageTilingOptimal,
+		Usage:         usage,
+		InitialLayout: vk.ImageLayoutUndefined,
+	}
+}
+
+// allocateMemory allocates and binds device-local memory for the image,
+// prioritizing surfaces.
+func (image *VulkanImage) allocateMemory(handles *VulkanHandles, isSurface bool) error {
+	var requirements vk.MemoryRequirements
+	vk.GetImageMemoryRequirements(handles.Device, image.Image, &requirements)
+	requirements.Deref()
+
+	priorityInfo := unsafe.Pointer(nil)
+	var priorityInfoExt VkMemoryPriorityAllocateInfoEXT
+	if isSurface {
+		priorityInfoExt = NewPriorityInfo(0, 1.0)
+		priorityInfo = unsafe.Pointer(&priorityInfoExt)
+	}
+	result := vk.AllocateMemory(handles.Device, &vk.MemoryAllocateInfo{
+		SType:           vk.StructureTypeMemoryAllocateInfo,
+		PNext:           priorityInfo,
+		AllocationSize:  requirements.Size,
+		MemoryTypeIndex: handles.FindMemoryType(requirements.MemoryTypeBits, vk.MemoryPropertyDeviceLocalBit),
+	}, nil, &image.ImageMem)
+	if err := NewError(result); err != nil {
+		return err
+	}
+	SetDeviceMemoryPriority(handles.Instance, handles.Device, image.ImageMem, 1.0)
+	vk.BindImageMemory(handles.Device, image.Image, image.ImageMem, 0)
+
+	return nil
 }
 
 func (image *VulkanImage) Destroy(device vk.Device) {
