@@ -42,9 +42,9 @@ func (t *GpuTranslator) BeforeTranslate() {
 		}
 	}
 	t.globalDescriptorPool.Reset(t.currentGuestFrame)
-	t.imageDescriptorPool.Reset(t.currentGuestFrame)
 	vulkan.ResetDetilePipelines(t.currentGuestFrame)
 	t.addressTranslationOffset = 0
+	t.resetImageTable()
 	t.resetUserData()
 }
 
@@ -91,7 +91,15 @@ func (t *GpuTranslator) translateCommand(frame uint64, stream *gpu.LiverpoolComm
 		return
 	}
 
+	// Resource binds and state changes leave the last dispatch's barrier
+	// in effect: their uploads and downloads end in barriers of their own.
 	t.ensureGpuCommandBuffer()
+	switch command.Type {
+	case gpu.LiverpoolCommandTypeDispatch, gpu.LiverpoolCommandTypeBindResources,
+		gpu.LiverpoolCommandTypeBindComputePipeline, gpu.LiverpoolCommandTypeSetDynamicState:
+	default:
+		t.computeWritesVisible = false
+	}
 	switch command.Type {
 	case gpu.LiverpoolCommandTypeDraw:
 		t.Draw(frame, &stream.Draws[command.Index])

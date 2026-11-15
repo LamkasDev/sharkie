@@ -19,11 +19,13 @@ func BuildStaticLayout(resources []SpirvShaderResource, shader *gcn.GcnShader) S
 	translationBufferIndex := uint32(shader.Stage-gcn.GcnShaderStageVertex) * spirvStructs.MemoryBindingsPerStage
 	translationBufferEnd := translationBufferIndex + spirvStructs.MemoryBindingsPerStage
 
-	// Offset bindings for vertex shaders so they don't overlap with fragment shaders.
-	if shader.Stage == gcn.GcnShaderStageVertex {
-		sampledImageIndex = spirvStructs.VertexBindingOffset
-		storageImageIndex = spirvStructs.VertexBindingOffset
+	// Image indices are relative to the stage's image table base. Geometry
+	// shaders share the vertex push constant range, so they follow its images.
+	var imageIndexStart uint32
+	if shader.Stage == gcn.GcnShaderStageGeometry {
+		imageIndexStart = spirvStructs.GeometryImageBindingOffset
 	}
+	sampledImageIndex, storageImageIndex = imageIndexStart, imageIndexStart
 
 	for _, resource := range resources {
 		var isStorage bool
@@ -60,6 +62,9 @@ func BuildStaticLayout(resources []SpirvShaderResource, shader *gcn.GcnShader) S
 
 		var bindingIndex uint32
 		if resource.Type == SpirvShaderResourceTypeImage {
+			if max(sampledImageIndex, storageImageIndex)-imageIndexStart >= spirvStructs.MaxImagesPerStage {
+				panic(fmt.Sprintf("%s shader 0x%X exceeds %d image bindings at dword 0x%X", shader.Stage, shader.Address, spirvStructs.MaxImagesPerStage, resource.Instruction.DwordOffset))
+			}
 			if isStorage {
 				bindingIndex = storageImageIndex
 				storageImageIndex++

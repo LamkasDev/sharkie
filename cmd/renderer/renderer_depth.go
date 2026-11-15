@@ -57,6 +57,7 @@ func NewDepth(r *Renderer) *Depth {
 		panic(err)
 	}
 	depth.mem = mem
+	vulkan.SetDeviceMemoryPriority(r.Handles.Instance, r.Handles.Device, depth.mem, vulkan.MemoryPriorityGpuWritten)
 
 	result = vk.BindImageMemory(r.Handles.Device, depth.image, depth.mem, 0)
 	if err := vulkan.NewError(result); err != nil {

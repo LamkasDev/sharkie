@@ -11,18 +11,19 @@ type renderingKey struct {
 	colorViews    [8]vk.ImageView
 	depthView     vk.ImageView
 	width, height uint32
+	colorCount    uint32
 }
 
 // continueRenderPass binds pipeline inside the open render pass when it uses
 // the same attachments and none needs a load-op clear; restarting the pass
 // per draw forces barriers. It reports whether the pass was continued.
-func (t *GpuTranslator) continueRenderPass(frame uint64, bind *gpu.LiverpoolBindPipeline, key renderingKey, colorCount uint32, pipeline vk.Pipeline) bool {
+func (t *GpuTranslator) continueRenderPass(frame uint64, bind *gpu.LiverpoolBindPipeline, key renderingKey, pipeline vk.Pipeline) bool {
 	if !t.insideRenderPass || key != t.activeRenderingKey || !t.attachmentsInitialized(bind) {
 		return false
 	}
 
 	// Record the frame use a new pass would have recorded on load.
-	for _, surface := range t.activeColorSurfaces[:colorCount] {
+	for _, surface := range t.activeColorSurfaces[:key.colorCount] {
 		if surface != nil {
 			colorAttachmentLoadOp(surface, frame)
 		}
@@ -65,8 +66,8 @@ func (t *GpuTranslator) beginRenderPass(frame uint64, bind *gpu.LiverpoolBindPip
 		RenderArea: vk.Rect2D{Extent: vk.Extent2D{Width: key.width, Height: key.height}},
 		LayerCount: 1,
 	}
-	renderingInfo.ColorAttachmentCount = vulkan.ColorAttachmentCount(fb.ColorFormats)
-	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews, renderingInfo.ColorAttachmentCount)
+	renderingInfo.ColorAttachmentCount = key.colorCount
+	renderingInfo.PColorAttachments = t.colorAttachments(frame, bind, fb.ColorViews, key.colorCount)
 	if t.activeDepthSurface != nil {
 		renderingInfo.PDepthAttachment, renderingInfo.PStencilAttachment = t.depthStencilAttachments(frame, bind, fb.DepthView)
 	}

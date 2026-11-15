@@ -39,9 +39,13 @@ type GpuTranslator struct {
 	// Pipeline layout shared across all draws.
 	pipelineLayout vk.PipelineLayout
 
-	// Descriptor sets.
+	// Descriptor sets: per-bind address translation sets, and one image
+	// table per frame slot, allocated from imageTableCursor.
 	globalDescriptorPool *vulkan.VulkanDescriptorPool2
 	imageDescriptorPool  *vulkan.VulkanDescriptorPool2
+	imageTableCursor     uint32
+	imageTableOverflowed bool
+	fallbackViews        [imageDimensionCount]vk.ImageView
 
 	// Reused only while WorkMutex serializes resource binding. Store targets
 	// retained for a later dispatch have separate storage.
@@ -143,6 +147,13 @@ type translationState struct {
 	activeGeometryShader boundShader
 	activeComputeShader  boundShader
 
+	// Set by a dispatch's closing barrier until other GPU work is recorded;
+	// a following dispatch then needs no opening barrier.
+	computeWritesVisible bool
+
+	// Image table bases of the last bind of each stage range.
+	activeImageBases imageTableBases
+
 	// Images the bound compute shader writes through image or buffer stores.
 	activeComputeStoreTargets       []*vulkan.VulkanImage
 	activeComputeStoreBufferTargets []*vulkan.VulkanImage
@@ -214,7 +225,7 @@ func (t *GpuTranslator) createHostBuffers() error {
 	hostVisible := vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit | vk.MemoryPropertyHostCoherentBit)
 	userDataSize := vk.DeviceSize(spirvStructs.UserDataBufferSize)
 	buffer, memory, err := vulkan.AllocateBuffer(t.handles, userDataSize,
-		vk.BufferUsageFlags(vk.BufferUsageShaderDeviceAddressBit|vk.BufferUsageUniformBufferBit), hostVisible)
+		vk.BufferUsageFlags(vk.BufferUsageShaderDeviceAddressBit|vk.BufferUsageUniformBufferBit), hostVisible, vulkan.MemoryPriorityHostStaging)
 	if err != nil {
 		return fmt.Errorf("GpuTranslator: user data buffer: %w", err)
 	}
@@ -225,7 +236,7 @@ func (t *GpuTranslator) createHostBuffers() error {
 	// The progress marker is only read after a failed submission.
 	if t.failureDumpEnabled && os.Getenv("SHARKIE_GPU_PROGRESS") == "1" {
 		t.failureProgressBuffer, t.failureProgressMemory, err = vulkan.AllocateBuffer(t.handles, 4,
-			vk.BufferUsageFlags(vk.BufferUsageTransferDstBit), hostVisible)
+			vk.BufferUsageFlags(vk.BufferUsageTransferDstBit), hostVisible, vulkan.MemoryPriorityHostStaging)
 		if err != nil {
 			return fmt.Errorf("GpuTranslator: failure progress buffer: %w", err)
 		}

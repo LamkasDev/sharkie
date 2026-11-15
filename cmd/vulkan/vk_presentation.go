@@ -73,6 +73,7 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 	}, nil, &image.ImageMem)); err != nil {
 		return nil, err
 	}
+	SetDeviceMemoryPriority(handles.Instance, handles.Device, image.ImageMem, MemoryPriorityGpuWritten)
 	if err = NewError(vk.BindImageMemory(handles.Device, image.Image, image.ImageMem, 0)); err != nil {
 		return nil, err
 	}

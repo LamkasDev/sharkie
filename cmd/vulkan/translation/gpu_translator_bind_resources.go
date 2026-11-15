@@ -21,9 +21,10 @@ type boundResources struct {
 	storeTargets       []*vulkan.VulkanImage
 	storeBufferTargets []*vulkan.VulkanImage
 
-	// Descriptor sets holding the bindings, or null when nothing was bound.
-	globalSet vk.DescriptorSet
-	imageSet  vk.DescriptorSet
+	// The address translation set, or null when nothing was bound, and the
+	// bind's image table bases.
+	globalSet  vk.DescriptorSet
+	imageBases imageTableBases
 }
 
 // BindResources translates a draw's or dispatch's shaders and binds the
@@ -47,6 +48,9 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	}
 	t.activeComputeStoreTargets = resources.storeTargets
 	t.activeComputeStoreBufferTargets = resources.storeBufferTargets
+	for _, r := range scratch.layoutRanges {
+		t.activeImageBases[r] = resources.imageBases[r]
+	}
 	t.bindDescriptorSets(frame, resources)
 }
 
@@ -93,15 +97,14 @@ func (t *GpuTranslator) fetchShader(shader *gcn.GcnShader, userData []uint32) (u
 	return address, fetchShaderInstructions(address)
 }
 
-// bindDescriptorSets binds the resource descriptor sets, or the default sets
-// when nothing was bound, for both graphics and compute.
+// bindDescriptorSets binds the bind's address translation set, or the
+// default one when nothing was bound, and the frame's image table for both
+// graphics and compute. Texture uploads bind other layouts in between, so
+// every bind rebinds both.
 func (t *GpuTranslator) bindDescriptorSets(frame uint64, resources boundResources) {
 	sets := []vk.DescriptorSet{t.globalDescriptorPool.DefaultSet(frame), t.imageDescriptorPool.DefaultSet(frame)}
 	if resources.globalSet != vk.NullDescriptorSet {
 		sets[0] = resources.globalSet
-	}
-	if resources.imageSet != vk.NullDescriptorSet {
-		sets[1] = resources.imageSet
 	}
 	for _, bindPoint := range []vk.PipelineBindPoint{vk.PipelineBindPointGraphics, vk.PipelineBindPointCompute} {
 		vk.CmdBindDescriptorSets(t.commandBuffer.CommandBuffer, bindPoint, t.pipelineLayout,
@@ -119,16 +122,13 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 	if err != nil {
 		return boundResources{}, err
 	}
-	imageSet, err := t.imageDescriptorPool.Get(t.handles, t.currentGuestFrame)
-	if err != nil {
-		return boundResources{}, err
-	}
 
 	// Write the descriptors of every access paired with a binding.
 	scratch.indexAccesses()
 	scratch.prepareWrites()
 	t.writeAddressTranslationBlock(scratch, globalSet)
-	if err = t.writeImageDescriptors(scratch, imageSet); err != nil {
+	imageBases, tableReserved := t.allocateImageTable(scratch)
+	if err = t.writeImageDescriptors(scratch, imageBases, tableReserved); err != nil {
 		return boundResources{}, err
 	}
 	vk.UpdateDescriptorSets(t.handles.Device, uint32(len(scratch.writes)), scratch.writes, 0, nil)
@@ -155,7 +155,7 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 		storeTargets:       storeTargets,
 		storeBufferTargets: t.ResolveBufferTargets(scratch.buffers, spirvCommon.BufferAccessStore),
 		globalSet:          globalSet,
-		imageSet:           imageSet,
+		imageBases:         imageBases,
 	}, nil
 }
 
@@ -212,9 +212,12 @@ func (t *GpuTranslator) writeAddressTranslations(addresses []uint64, scratch *re
 	t.translateDeviceAddresses(scratch.addressTranslations, addresses)
 }
 
-// writeImageDescriptors transitions every bound image access and queues its
-// descriptor write.
-func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, set vk.DescriptorSet) error {
+// writeImageDescriptors transitions every bound image access and, when the
+// bind reserved table slots, queues its descriptor write. Accesses without a
+// usable view get the fallback textures, since their slot holds stale views.
+func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, bases imageTableBases, reserved bool) error {
+	set := t.imageDescriptorPool.DefaultSet(t.currentGuestFrame)
+
 	// The log line is only built when renderer logging is on.
 	var text *strings.Builder
 	if logger.LogRenderer {
@@ -224,7 +227,15 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, s
 	infoOffset := 0
 	for i, access := range scratch.images {
 		binding := scratch.imageBindings[i]
-		if binding.Type != spirvCommon.SpirvShaderResourceTypeImage || access.Descriptor.BaseAddress == 0 {
+		if binding.Type != spirvCommon.SpirvShaderResourceTypeImage {
+			continue
+		}
+		slot := bases[scratch.imageRanges[i]] + binding.BindingIndex
+		storage := binding.Kind == spirvCommon.ImageAccessStore
+		if access.Descriptor.BaseAddress == 0 {
+			if reserved {
+				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
+			}
 			continue
 		}
 		view, sampler, err := t.imageAccessView(access)
@@ -232,15 +243,23 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, s
 			return err
 		}
 
-		infos := scratch.imageInfos[infoOffset : infoOffset+2]
-		infoOffset += 2
-		switch binding.Kind {
-		case spirvCommon.ImageAccessLoad, spirvCommon.ImageAccessSample:
-			view.Image.BarrierSampledRead(t.commandBuffer)
-			scratch.writes = appendImageDescriptorWrites(scratch.writes, set, binding.BindingIndex, view, nil, sampler, infos)
-		case spirvCommon.ImageAccessStore:
+		// Barriers are recorded even when the table is full.
+		var sampledView, storageView *vulkan.VulkanImageView
+		if storage {
 			view.Image.BarrierComputeStorageWrite(t.commandBuffer)
-			scratch.writes = appendImageDescriptorWrites(scratch.writes, set, binding.BindingIndex, nil, view, sampler, infos)
+			storageView = view
+		} else {
+			view.Image.BarrierSampledRead(t.commandBuffer)
+			sampledView = view
+		}
+		if reserved {
+			infos := scratch.imageInfos[infoOffset : infoOffset+2]
+			infoOffset += 2
+			var written bool
+			scratch.writes, written = appendImageDescriptorWrites(scratch.writes, set, slot, sampledView, storageView, sampler, infos)
+			if !written {
+				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
+			}
 		}
 
 		if text != nil {

@@ -10,6 +10,15 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/spirv/spec"
 )
 
+// Image dimensions, in the order of the image table arrays.
+const (
+	imageDimension1D = iota
+	imageDimension2D
+	imageDimension3D
+	imageDimension2DArray
+	imageDimensionCount
+)
+
 const (
 	DiscoveryMapBufferEntries = 65536
 	DiscoveryMapBufferSize    = DiscoveryMapBufferEntries * 4
@@ -38,10 +47,10 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	if !ok {
 		panic(fmt.Sprintf("static binding not found for instruction %v", instr))
 	}
-	bindingIndex := b.EmitConstantUint(typeUint, binding.BindingIndex)
+	indices := imageTableIndices(b, ctx, binding.BindingIndex, is1D, is3D, isCubeOrArray)
 	switch details.Op {
 	case gcnSpec.MimgOpGather4Lz, gcnSpec.MimgOpGather4LzO, gcnSpec.MimgOpGather4CLz, gcnSpec.MimgOpGather4CLzO:
-		emitGather4Lz(b, details, ctx, bindingIndex, is1D, is3D, isCubeOrArray)
+		emitGather4Lz(b, details, ctx, indices, is1D, is3D, isCubeOrArray)
 	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleO, gcnSpec.MimgOpSampleLO, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
 		idStaticTextures1D := ctx.GetId(BlockContextIdStaticTextures1d)
 		idStaticTextures2D := ctx.GetId(BlockContextIdStaticTextures2d)
@@ -58,13 +67,13 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		typePtrUniformSampledImage3D := ctx.GetId(BlockContextIdPtrUniformSampledImage3d)
 		typePtrUniformSampledImage2DArray := ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray)
 
-		ptr1D := b.EmitAccessChain(typePtrUniformSampledImage1D, idStaticTextures1D, bindingIndex)
+		ptr1D := b.EmitAccessChain(typePtrUniformSampledImage1D, idStaticTextures1D, indices[imageDimension1D])
 		sampledImage1D := b.EmitLoad(typeSampledImage1D, ptr1D)
-		ptr2D := b.EmitAccessChain(typePtrUniformSampledImage2D, idStaticTextures2D, bindingIndex)
+		ptr2D := b.EmitAccessChain(typePtrUniformSampledImage2D, idStaticTextures2D, indices[imageDimension2D])
 		sampledImage2D := b.EmitLoad(typeSampledImage2D, ptr2D)
-		ptr3D := b.EmitAccessChain(typePtrUniformSampledImage3D, idStaticTextures3D, bindingIndex)
+		ptr3D := b.EmitAccessChain(typePtrUniformSampledImage3D, idStaticTextures3D, indices[imageDimension3D])
 		sampledImage3D := b.EmitLoad(typeSampledImage3D, ptr3D)
-		ptr2DArray := b.EmitAccessChain(typePtrUniformSampledImage2DArray, idStaticTextures2DArray, bindingIndex)
+		ptr2DArray := b.EmitAccessChain(typePtrUniformSampledImage2DArray, idStaticTextures2DArray, indices[imageDimension2DArray])
 		sampledImage2DArray := b.EmitLoad(typeSampledImage2DArray, ptr2DArray)
 
 		// Flags for our supported prefixes.
@@ -375,16 +384,16 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		typeImage3D := ctx.GetId(BlockContextIdTypeImage3d)
 		typeImage2DArray := ctx.GetId(BlockContextIdTypeImage2dArray)
 
-		ptr1D := b.EmitAccessChain(typePtrUniformSampledImage1D, idStaticTextures1D, bindingIndex)
+		ptr1D := b.EmitAccessChain(typePtrUniformSampledImage1D, idStaticTextures1D, indices[imageDimension1D])
 		image1D := b.EmitImage(typeImage1D, b.EmitLoad(typeSampledImage1D, ptr1D))
 
-		ptr2D := b.EmitAccessChain(typePtrUniformSampledImage2D, idStaticTextures2D, bindingIndex)
+		ptr2D := b.EmitAccessChain(typePtrUniformSampledImage2D, idStaticTextures2D, indices[imageDimension2D])
 		image2D := b.EmitImage(typeImage2D, b.EmitLoad(typeSampledImage2D, ptr2D))
 
-		ptr3D := b.EmitAccessChain(typePtrUniformSampledImage3D, idStaticTextures3D, bindingIndex)
+		ptr3D := b.EmitAccessChain(typePtrUniformSampledImage3D, idStaticTextures3D, indices[imageDimension3D])
 		image3D := b.EmitImage(typeImage3D, b.EmitLoad(typeSampledImage3D, ptr3D))
 
-		ptr2DArray := b.EmitAccessChain(typePtrUniformSampledImage2DArray, idStaticTextures2DArray, bindingIndex)
+		ptr2DArray := b.EmitAccessChain(typePtrUniformSampledImage2DArray, idStaticTextures2DArray, indices[imageDimension2DArray])
 		image2DArray := b.EmitImage(typeImage2DArray, b.EmitLoad(typeSampledImage2DArray, ptr2DArray))
 
 		// Coordinates from VGPRs.
@@ -447,13 +456,13 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		typePtrUniformStorageImage3D := ctx.GetId(BlockContextIdPtrUniformStorageImage3d)
 		typePtrUniformStorageImage2DArray := ctx.GetId(BlockContextIdPtrUniformStorageImage2dArray)
 
-		ptr1D := b.EmitAccessChain(typePtrUniformStorageImage1D, idStaticStorageTextures1D, bindingIndex)
+		ptr1D := b.EmitAccessChain(typePtrUniformStorageImage1D, idStaticStorageTextures1D, indices[imageDimension1D])
 		storageImage1D := b.EmitLoad(typeStorageImage1D, ptr1D)
-		ptr2D := b.EmitAccessChain(typePtrUniformStorageImage2D, idStaticStorageTextures2D, bindingIndex)
+		ptr2D := b.EmitAccessChain(typePtrUniformStorageImage2D, idStaticStorageTextures2D, indices[imageDimension2D])
 		storageImage2D := b.EmitLoad(typeStorageImage2D, ptr2D)
-		ptr3D := b.EmitAccessChain(typePtrUniformStorageImage3D, idStaticStorageTextures3D, bindingIndex)
+		ptr3D := b.EmitAccessChain(typePtrUniformStorageImage3D, idStaticStorageTextures3D, indices[imageDimension3D])
 		storageImage3D := b.EmitLoad(typeStorageImage3D, ptr3D)
-		ptr2DArray := b.EmitAccessChain(typePtrUniformStorageImage2DArray, idStaticStorageTextures2DArray, bindingIndex)
+		ptr2DArray := b.EmitAccessChain(typePtrUniformStorageImage2DArray, idStaticStorageTextures2DArray, indices[imageDimension2DArray])
 		storageImage2DArray := b.EmitLoad(typeStorageImage2DArray, ptr2DArray)
 
 		// Coordinates from VGPRs (X, Y).
@@ -518,13 +527,13 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		typePtrUniformStorageImage3D := ctx.GetId(BlockContextIdPtrUniformStorageImage3d)
 		typePtrUniformStorageImage2DArray := ctx.GetId(BlockContextIdPtrUniformStorageImage2dArray)
 
-		ptr1D := b.EmitAccessChain(typePtrUniformStorageImage1D, idStaticStorageTextures1D, bindingIndex)
+		ptr1D := b.EmitAccessChain(typePtrUniformStorageImage1D, idStaticStorageTextures1D, indices[imageDimension1D])
 		storageImage1D := b.EmitLoad(typeStorageImage1D, ptr1D)
-		ptr2D := b.EmitAccessChain(typePtrUniformStorageImage2D, idStaticStorageTextures2D, bindingIndex)
+		ptr2D := b.EmitAccessChain(typePtrUniformStorageImage2D, idStaticStorageTextures2D, indices[imageDimension2D])
 		storageImage2D := b.EmitLoad(typeStorageImage2D, ptr2D)
-		ptr3D := b.EmitAccessChain(typePtrUniformStorageImage3D, idStaticStorageTextures3D, bindingIndex)
+		ptr3D := b.EmitAccessChain(typePtrUniformStorageImage3D, idStaticStorageTextures3D, indices[imageDimension3D])
 		storageImage3D := b.EmitLoad(typeStorageImage3D, ptr3D)
-		ptr2DArray := b.EmitAccessChain(typePtrUniformStorageImage2DArray, idStaticStorageTextures2DArray, bindingIndex)
+		ptr2DArray := b.EmitAccessChain(typePtrUniformStorageImage2DArray, idStaticStorageTextures2DArray, indices[imageDimension2DArray])
 		storageImage2DArray := b.EmitLoad(typeStorageImage2DArray, ptr2DArray)
 
 		// Coordinates from VGPRs (X, Y).
@@ -581,13 +590,13 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		typePtrUniformSampledImage3D := ctx.GetId(BlockContextIdPtrUniformSampledImage3d)
 		typePtrUniformSampledImage2DArray := ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray)
 
-		ptr1D := b.EmitAccessChain(typePtrUniformSampledImage1D, idStaticTextures1D, bindingIndex)
+		ptr1D := b.EmitAccessChain(typePtrUniformSampledImage1D, idStaticTextures1D, indices[imageDimension1D])
 		sampledImage1D := b.EmitLoad(typeSampledImage1D, ptr1D)
-		ptr2D := b.EmitAccessChain(typePtrUniformSampledImage2D, idStaticTextures2D, bindingIndex)
+		ptr2D := b.EmitAccessChain(typePtrUniformSampledImage2D, idStaticTextures2D, indices[imageDimension2D])
 		sampledImage2D := b.EmitLoad(typeSampledImage2D, ptr2D)
-		ptr3D := b.EmitAccessChain(typePtrUniformSampledImage3D, idStaticTextures3D, bindingIndex)
+		ptr3D := b.EmitAccessChain(typePtrUniformSampledImage3D, idStaticTextures3D, indices[imageDimension3D])
 		sampledImage3D := b.EmitLoad(typeSampledImage3D, ptr3D)
-		ptr2DArray := b.EmitAccessChain(typePtrUniformSampledImage2DArray, idStaticTextures2DArray, bindingIndex)
+		ptr2DArray := b.EmitAccessChain(typePtrUniformSampledImage2DArray, idStaticTextures2DArray, indices[imageDimension2DArray])
 		sampledImage2DArray := b.EmitLoad(typeSampledImage2DArray, ptr2DArray)
 
 		// { body } - coordinates from VGPRs.
@@ -747,7 +756,7 @@ func extractResourceType(b *SpvBuilder, ctx *SpirvBlockContext, details *gcnSpec
 
 // emitGather4Lz emits the LZ gather4 family, which returns one component of four
 // base-mip texels and may first offset the footprint or depth-compare each texel.
-func emitGather4Lz(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlockContext, bindingIndex, is1D, is3D, isCubeOrArray SpirvId) {
+func emitGather4Lz(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlockContext, indices [imageDimensionCount]SpirvId, is1D, is3D, isCubeOrArray SpirvId) {
 	if bits.OnesCount32(details.Dmask) != 1 {
 		panic(fmt.Sprintf("gather4 requires one component in dmask: 0x%X", details.Dmask))
 	}
@@ -786,12 +795,12 @@ func emitGather4Lz(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlockC
 	layer := b.EmitBitcast(typeFloat, loadAddress())
 
 	// Gather reads the view's base mip, matching GCN's LZ variants.
-	loadImage := func(pointerType, variable, imageType SpirvId) SpirvId {
-		pointer := b.EmitAccessChain(pointerType, variable, bindingIndex)
+	loadImage := func(pointerType, variable, imageType, index SpirvId) SpirvId {
+		pointer := b.EmitAccessChain(pointerType, variable, index)
 		return b.EmitLoad(imageType, pointer)
 	}
-	image2D := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2d), ctx.GetId(BlockContextIdStaticTextures2d), ctx.GetId(BlockContextIdTypeSampledImage2d))
-	imageArray := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray), ctx.GetId(BlockContextIdStaticTextures2dArray), ctx.GetId(BlockContextIdTypeSampledImage2dArray))
+	image2D := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2d), ctx.GetId(BlockContextIdStaticTextures2d), ctx.GetId(BlockContextIdTypeSampledImage2d), indices[imageDimension2D])
+	imageArray := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray), ctx.GetId(BlockContextIdStaticTextures2dArray), ctx.GetId(BlockContextIdTypeSampledImage2dArray), indices[imageDimension2DArray])
 	component := b.EmitConstantUint(typeUint, uint32(bits.TrailingZeros32(details.Dmask)))
 	gather := func(image, coordinate SpirvId) SpirvId {
 		if isCompare {
@@ -837,4 +846,22 @@ func emitGather4Lz(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlockC
 		value := b.EmitCompositeExtract(typeFloat, result, i)
 		ctx.StoreRegisterPointerMasked(b, gcnSpec.OpVgpr0+details.Vdata+i, b.EmitBitcast(typeUint, value))
 	}
+}
+
+// imageTableIndices returns the image table index each dimension's array is
+// read at: the bind's slot for the dimension the descriptor has, and the
+// fallback slot 0 for the others, so stale slots are never loaded.
+func imageTableIndices(b *SpvBuilder, ctx *SpirvBlockContext, binding uint32, is1D, is3D, isCubeOrArray SpirvId) [imageDimensionCount]SpirvId {
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	slot := b.EmitIAdd(typeUint, ctx.LoadPushConstantValue(b, PushConstantImageTableBase), b.EmitConstantUint(typeUint, binding))
+	is2D := b.EmitLogicalNot(typeBool, b.EmitLogicalOr(typeBool, b.EmitLogicalOr(typeBool, is1D, is3D), isCubeOrArray))
+	fallback := ctx.GetConstId(ConstIdUint0)
+
+	var indices [imageDimensionCount]SpirvId
+	for dimension, matches := range [imageDimensionCount]SpirvId{is1D, is2D, is3D, isCubeOrArray} {
+		indices[dimension] = b.EmitSelect(typeUint, matches, slot, fallback)
+	}
+
+	return indices
 }

@@ -17,13 +17,14 @@ type VulkanBufferRing struct {
 	Buffers []*VulkanBuffer
 }
 
+// CreateBufferRing allocates count mapped host-staging buffers of a size.
 func CreateBufferRing(handles *VulkanHandles, count int, size vk.DeviceSize, usage vk.BufferUsageFlags, properties vk.MemoryPropertyFlags) (*VulkanBufferRing, error) {
 	ring := &VulkanBufferRing{
 		Buffers: make([]*VulkanBuffer, count),
 	}
 
 	for i := 0; i < count; i++ {
-		buffer, memory, err := AllocateBuffer(handles, size, usage, properties)
+		buffer, memory, err := AllocateBuffer(handles, size, usage, properties, MemoryPriorityHostStaging)
 		if err != nil {
 			ring.Destroy(handles.Device)
 			return nil, fmt.Errorf("failed to allocate buffer ring element %d: %w", i, err)

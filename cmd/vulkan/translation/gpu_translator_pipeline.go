@@ -77,8 +77,11 @@ func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	}
 
 	// Draw into the open render pass or start a new one.
-	key := renderingKey{colorViews: fb.ColorViews, depthView: fb.DepthView, width: width, height: height}
-	if t.continueRenderPass(frame, bind, key, vulkan.ColorAttachmentCount(fb.ColorFormats), pipeline) {
+	key := renderingKey{
+		colorViews: fb.ColorViews, depthView: fb.DepthView, width: width, height: height,
+		colorCount: vulkan.ColorAttachmentCount(fb.ColorFormats),
+	}
+	if t.continueRenderPass(frame, bind, key, pipeline) {
 		return true
 	}
 	t.beginRenderPass(frame, bind, fb, key, pipeline)

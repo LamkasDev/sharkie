@@ -1,13 +1,24 @@
 package vulkan
 
 import (
+	"fmt"
 	"unsafe"
 
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	vk "github.com/goki/vulkan"
 )
 
+// CreateStubPipelineLayout creates the pipeline layout every translated
+// shader uses: the address translation set, the image table set and a push
+// constant range per vertex/compute and fragment stage.
 func CreateStubPipelineLayout(handles *VulkanHandles) (vk.PipelineLayout, vk.DescriptorSetLayout, vk.DescriptorSetLayout, error) {
+	limits := handles.DeviceProperties.Limits
+	limits.Deref()
+	if limit := limits.MaxPushConstantsSize; 2*spirvStructs.PushConstantsSize > limit {
+		return vk.NullPipelineLayout, vk.NullDescriptorSetLayout, vk.NullDescriptorSetLayout,
+			fmt.Errorf("push constants need %d bytes, device allows %d", 2*spirvStructs.PushConstantsSize, limit)
+	}
+
 	var globalLayout vk.DescriptorSetLayout
 	globalBindingFlags := vk.DescriptorSetLayoutBindingFlagsCreateInfo{
 		SType: vk.StructureTypeDescriptorSetLayoutBindingFlagsCreateInfo,
@@ -57,56 +68,56 @@ func CreateStubPipelineLayout(handles *VulkanHandles) (vk.PipelineLayout, vk.Des
 			{
 				Binding:            spirvStructs.ImageBindingSampledImages1D,
 				DescriptorType:     vk.DescriptorTypeCombinedImageSampler,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingStorageImages1D,
 				DescriptorType:     vk.DescriptorTypeStorageImage,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingSampledImages2D,
 				DescriptorType:     vk.DescriptorTypeCombinedImageSampler,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingStorageImages2D,
 				DescriptorType:     vk.DescriptorTypeStorageImage,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingSampledImages3D,
 				DescriptorType:     vk.DescriptorTypeCombinedImageSampler,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingStorageImages3D,
 				DescriptorType:     vk.DescriptorTypeStorageImage,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingSampledImages2DArray,
 				DescriptorType:     vk.DescriptorTypeCombinedImageSampler,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},
 			{
 				Binding:            spirvStructs.ImageBindingStorageImages2DArray,
 				DescriptorType:     vk.DescriptorTypeStorageImage,
-				DescriptorCount:    spirvStructs.MaxStaticBindings,
+				DescriptorCount:    spirvStructs.ImageTableSize,
 				StageFlags:         vk.ShaderStageFlags(vk.ShaderStageAllGraphics | vk.ShaderStageComputeBit),
 				PImmutableSamplers: nil,
 			},

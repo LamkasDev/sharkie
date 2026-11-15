@@ -310,4 +310,5 @@ const (
 	PushConstantVpXOffset               = 9
 	PushConstantVpYScale                = 10
 	PushConstantVpYOffset               = 11
+	PushConstantImageTableBase          = 12
 )

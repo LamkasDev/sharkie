@@ -214,6 +214,11 @@ func RunApplication() error {
 			}
 			GlobalApplication.Renderer.Backend.NewFrame(imageIdx)
 
+			// Order this frame's swapchain work after the image is released.
+			if err = GlobalApplication.VulkanContext.WaitImageAcquired(imageIdx); err != nil {
+				panic(err)
+			}
+
 			// Render UI and record command buffers.
 			GlobalApplication.Renderer.Render()
 			// cimgui-go-vulkan backend submits to GraphicsQueue manually, we must lock manually.

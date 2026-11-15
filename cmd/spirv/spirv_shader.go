@@ -167,11 +167,13 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	//  float_t VpXOffset;
 	//  float_t VpYScale;
 	//  float_t VpYOffset;
+	//  uint_t ImageTableBase;
 	// }
 	typePc := b.EmitTypeStruct(
 		typePtrPsbUint, typeUint64, typeUint64, typeUint64,
 		typeUint, typeUint, typeUint, typeUint,
 		typeFloat, typeFloat, typeFloat, typeFloat,
+		typeUint,
 	)
 	typePtrPcPsbUint := b.EmitTypePointer(spec.SpvStoragePushConstant, typePtrPsbUint)
 	typePtrPcUint64 := b.EmitTypePointer(spec.SpvStoragePushConstant, typeUint64)
@@ -198,6 +200,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitMemberDecorate(typePc, 9, spec.SpvDecorationOffset, baseOffset+52)
 	b.EmitMemberDecorate(typePc, 10, spec.SpvDecorationOffset, baseOffset+56)
 	b.EmitMemberDecorate(typePc, 11, spec.SpvDecorationOffset, baseOffset+60)
+	b.EmitMemberDecorate(typePc, 12, spec.SpvDecorationOffset, baseOffset+64)
 
 	// Global push-constant variable.
 	typePtrPc := b.EmitTypePointer(spec.SpvStoragePushConstant, typePc)
@@ -205,7 +208,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitName(pcVar, "push_constants")
 	b.EmitDecorate(pcVar, spec.SpvDecorationAliasedPointer)
 
-	idStaticCount := b.EmitConstantUint(typeUint, MaxStaticBindings)
+	idStaticCount := b.EmitConstantUint(typeUint, ImageTableSize)
 
 	// 1D images.
 	typeStaticSampledArray1d := b.EmitTypeArray(typeSampledImage1d, idStaticCount)

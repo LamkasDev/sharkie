@@ -81,7 +81,7 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 		transform = enabledViewportTransform(t.activeDynamicState)
 	}
 
-	pushVs := t.basePushConstants(draw.UserDataHash, draw.VertexShRsrc2)
+	pushVs := t.basePushConstants(draw.UserDataHash, draw.VertexShRsrc2, t.activeImageBases[imageTableRangeVertex])
 	pushVs.VteControl = t.activeVteControl
 	pushVs.ClipControl = clipControl
 	pushVs.VpXScale, pushVs.VpXOffset = transform.xScale, transform.xOffset
@@ -94,6 +94,7 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 	pushFs := pushVs
 	pushFs.UserSgprCount = gpu.DecodeUserSgprCount(draw.PixelShRsrc2)
 	pushFs.ShaderRsrc2 = draw.PixelShRsrc2
+	pushFs.ImageTableBase = t.activeImageBases[imageTableRangeFragment]
 	pushFs.VteControl = t.activeVteControl |
 		t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift |
 		t.activeColorExportAlphaMask<<spirvStructs.FragmentColorAlphaToRedShift
@@ -144,8 +145,9 @@ func (t *GpuTranslator) markDrawTargetsWritten(frame uint64) {
 }
 
 // basePushConstants returns the push constants every stage shares: the
-// user data snapshot and memory bases, and the stage's user SGPR count.
-func (t *GpuTranslator) basePushConstants(userDataHash uint32, shRsrc2 uint32) spirvStructs.PushConstants {
+// user data snapshot and memory bases, and the stage's user SGPR count and
+// image table base.
+func (t *GpuTranslator) basePushConstants(userDataHash uint32, shRsrc2 uint32, imageBase uint32) spirvStructs.PushConstants {
 	t.userDataBuffersMutex.Lock()
 	userDataOffset := t.userDataOffsets[userDataHash]
 	t.userDataBuffersMutex.Unlock()
@@ -156,5 +158,6 @@ func (t *GpuTranslator) basePushConstants(userDataHash uint32, shRsrc2 uint32) s
 		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
 		UserSgprCount:           gpu.DecodeUserSgprCount(shRsrc2),
 		ShaderRsrc2:             shRsrc2,
+		ImageTableBase:          imageBase,
 	}
 }

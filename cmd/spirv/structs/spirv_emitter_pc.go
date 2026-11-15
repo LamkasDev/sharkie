@@ -17,6 +17,10 @@ type PushConstants struct {
 	VpXOffset float32
 	VpYScale  float32
 	VpYOffset float32
+
+	// ImageTableBase is the first image table slot of the stage's images.
+	ImageTableBase uint32
+	_              uint32
 }
 
 // TODO: review
@@ -31,17 +35,19 @@ const FragmentColorAlphaToRedShift = uint32(16)
 
 const PushConstantsSize = uint32(unsafe.Sizeof(PushConstants{}))
 
+// MaxPushConstantsSize is the push constant space desktop GPUs provide.
+// Vertex and fragment each get a copy, which exceeds the 128-byte Vulkan
+// minimum; pipeline layout creation checks the device limit.
+const MaxPushConstantsSize = 256
+
 func init() {
-	// Vertex and fragment each get a copy; 128 bytes is the Vulkan spec minimum.
-	if PushConstantsSize*2 > 128 {
-		panic("PushConstants exceed the 128-byte Vulkan minimum")
+	if PushConstantsSize*2 > MaxPushConstantsSize {
+		panic("PushConstants exceed the push constant space")
 	}
 }
 
 const (
-	MaxCommandsPerFrame             = 6144
-	MaxSampleImageBindingsPerFrame  = MaxCommandsPerFrame * 8
-	MaxStorageImageBindingsPerFrame = MaxCommandsPerFrame * 4
+	MaxCommandsPerFrame = 6144
 )
 
 const (

@@ -17,8 +17,12 @@ const (
 	ImageBindingSampledImages2DArray = 6
 	ImageBindingStorageImages2DArray = 7
 
-	VertexBindingOffset = 64
-	MaxStaticBindings   = 128
+	// Each bind takes contiguous image table ranges, one per push constant
+	// range, and pushes their bases. Slot 0 holds the fallback textures.
+	// Geometry shaders share the vertex range after the vertex images.
+	ImageTableSize             = 16384
+	MaxImagesPerStage          = 64
+	GeometryImageBindingOffset = MaxImagesPerStage
 
 	// Memory instructions need more slots than sampled images. Keep stages
 	// disjoint even for shaders with more than 64 scalar/buffer loads.

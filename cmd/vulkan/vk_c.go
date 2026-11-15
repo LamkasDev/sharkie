@@ -53,6 +53,7 @@ typedef struct {
 } VkDebugUtilsObjectNameInfoEXT;
 
 typedef void* (*vgo_vkGetInstanceProcAddr)(VkInstance instance, const char* pName);
+typedef void* (*vgo_vkGetDeviceProcAddr)(VkDevice device, const char* pName);
 
 typedef void (*vgo_vkSetDeviceMemoryPriorityEXT)(VkDevice device, void* memory, float priority);
 typedef VkDeviceAddress (*vgo_vkGetBufferDeviceAddress)(VkDevice device, const VkBufferDeviceAddressInfo* pInfo);
@@ -61,9 +62,13 @@ typedef int (*vgo_vkGetMemoryWin32HandleKHR)(VkDevice device, const VkMemoryGetW
 typedef void (*vgo_vkGetPhysicalDeviceProperties2KHR)(void* physicalDevice, void* pProperties);
 typedef int (*vgo_vkSetDebugUtilsObjectNameEXT)(VkDevice device, const VkDebugUtilsObjectNameInfoEXT* pNameInfo);
 
+// Device functions resolve through vkGetDeviceProcAddr so the call passes
+// through the device's layers, which track the priority it sets.
 void callVkSetDeviceMemoryPriorityEXT(void* address, VkInstance instance, VkDevice device, void* memory, float priority) {
 	vgo_vkGetInstanceProcAddr getProc = (vgo_vkGetInstanceProcAddr)address;
-	vgo_vkSetDeviceMemoryPriorityEXT fn = (vgo_vkSetDeviceMemoryPriorityEXT)getProc(instance, "vkSetDeviceMemoryPriorityEXT");
+	vgo_vkGetDeviceProcAddr getDeviceProc = (vgo_vkGetDeviceProcAddr)getProc(instance, "vkGetDeviceProcAddr");
+	if (!getDeviceProc) { return; }
+	vgo_vkSetDeviceMemoryPriorityEXT fn = (vgo_vkSetDeviceMemoryPriorityEXT)getDeviceProc(device, "vkSetDeviceMemoryPriorityEXT");
 	if (!fn) { return; }
 
 	fn(device, memory, priority);

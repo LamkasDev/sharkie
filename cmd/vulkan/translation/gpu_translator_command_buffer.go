@@ -74,22 +74,51 @@ func (t *GpuTranslator) SubmitCommandBuffers() {
 func (t *GpuTranslator) flushCommandBuffers() bool {
 	t.WorkMutex.Lock()
 	defer t.WorkMutex.Unlock()
-	for _, commandBuffer := range t.pendingCommandBuffers {
+
+	// Consecutive buffers share a submission until one has completion
+	// callbacks, which must run before the next dependency is tested, or
+	// until a dependency only the batch's completion can satisfy.
+	var batch []*vulkan.VulkanCommandBuffer
+	for i := 0; i < len(t.pendingCommandBuffers); i++ {
+		commandBuffer := t.pendingCommandBuffers[i]
 		if commandBuffer.Submitted {
 			continue
 		}
 		if !commandBuffer.CanSubmit(t.currentGuestFrame) {
-			return false
+			if len(batch) == 0 {
+				return false
+			}
+			t.submitBatch(batch)
+			batch = batch[:0]
+			i--
+
+			continue
 		}
-		if err := commandBuffer.SubmitAndWait(t.handles.GraphicsQueue, t.handles, t.currentGuestFrame); err != nil {
-			t.dumpFailedSubmission(err)
-			panic(err)
+		batch = append(batch, commandBuffer)
+		if len(commandBuffer.OnComplete) != 0 {
+			t.submitBatch(batch)
+			batch = batch[:0]
 		}
-		commandBuffer.Submitted = true
 	}
+	t.submitBatch(batch)
 	for _, commandBuffer := range t.pendingCommandBuffers {
 		commandBuffer.Destroy(t.handles)
 	}
 
 	return true
+}
+
+// submitBatch submits a batch of command buffers, waits for it and marks
+// them submitted, dumping and panicking on failure.
+func (t *GpuTranslator) submitBatch(batch []*vulkan.VulkanCommandBuffer) {
+	if len(batch) == 0 {
+		return
+	}
+	if err := vulkan.SubmitBatchAndWait(t.handles.GraphicsQueue, t.handles, batch, t.currentGuestFrame); err != nil {
+		t.dumpFailedSubmission(err)
+		panic(err)
+	}
+	for _, commandBuffer := range batch {
+		commandBuffer.Submitted = true
+	}
 }

@@ -122,7 +122,11 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 	if err := NewError(vk.CreateImage(handles.Device, imageCreateInfo(request.Descriptor, format, usage.flags, uint32(len(image.Layouts))), nil, &image.Image)); err != nil {
 		return nil, err
 	}
-	if err := image.allocateMemory(handles, request.IsSurface); err != nil {
+	priority := MemoryPriorityTexture
+	if request.IsSurface {
+		priority = MemoryPriorityGpuWritten
+	}
+	if err := image.allocateMemory(handles, priority); err != nil {
 		return nil, err
 	}
 	err := RunWithCommandBuffer(handles.GraphicsQueue, handles, func(commandBuffer *VulkanCommandBuffer) {
@@ -253,29 +257,23 @@ func imageCreateInfo(descriptor spirvStructs.ImageDescriptor, format vk.Format, 
 	}
 }
 
-// allocateMemory allocates and binds device-local memory for the image,
-// prioritizing surfaces.
-func (image *VulkanImage) allocateMemory(handles *VulkanHandles, isSurface bool) error {
+// allocateMemory allocates and binds device-local memory of a priority for the image.
+func (image *VulkanImage) allocateMemory(handles *VulkanHandles, priority float32) error {
 	var requirements vk.MemoryRequirements
 	vk.GetImageMemoryRequirements(handles.Device, image.Image, &requirements)
 	requirements.Deref()
 
-	priorityInfo := unsafe.Pointer(nil)
-	var priorityInfoExt VkMemoryPriorityAllocateInfoEXT
-	if isSurface {
-		priorityInfoExt = NewPriorityInfo(0, 1.0)
-		priorityInfo = unsafe.Pointer(&priorityInfoExt)
-	}
+	priorityInfo := NewPriorityInfo(0, priority)
 	result := vk.AllocateMemory(handles.Device, &vk.MemoryAllocateInfo{
 		SType:           vk.StructureTypeMemoryAllocateInfo,
-		PNext:           priorityInfo,
+		PNext:           unsafe.Pointer(&priorityInfo),
 		AllocationSize:  requirements.Size,
 		MemoryTypeIndex: handles.FindMemoryType(requirements.MemoryTypeBits, vk.MemoryPropertyDeviceLocalBit),
 	}, nil, &image.ImageMem)
 	if err := NewError(result); err != nil {
 		return err
 	}
-	SetDeviceMemoryPriority(handles.Instance, handles.Device, image.ImageMem, 1.0)
+	SetDeviceMemoryPriority(handles.Instance, handles.Device, image.ImageMem, priority)
 	vk.BindImageMemory(handles.Device, image.Image, image.ImageMem, 0)
 
 	return nil
@@ -289,16 +287,6 @@ func (image *VulkanImage) Destroy(device vk.Device) {
 	image.Image = vk.NullImage
 	vk.FreeMemory(device, image.ImageMem, nil)
 	image.ImageMem = vk.NullDeviceMemory
-}
-
-func (image *VulkanImage) BarrierShaderRead(commandBuffer *VulkanCommandBuffer) {
-	image.ClearSync(ImageSyncNeedsReadBarrier)
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutGeneral,
-		vk.AccessFlags(vk.AccessShaderReadBit),
-		vk.PipelineStageFlags(vk.PipelineStageFragmentShaderBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
 }
 
 func (image *VulkanImage) BarrierColorAttachment(commandBuffer *VulkanCommandBuffer) {
@@ -317,10 +305,12 @@ func (image *VulkanImage) BarrierColorAttachment(commandBuffer *VulkanCommandBuf
 	}
 }
 
+// BarrierSampledRead makes the image readable by graphics and compute
+// shaders, unless no write happened since it last was.
 func (image *VulkanImage) BarrierSampledRead(commandBuffer *VulkanCommandBuffer) {
 	// Sampled-image descriptors use GENERAL for both color and depth.
 	// Attachment-only depth layouts do not permit these shader reads.
-	if image.ImageLayout == vk.ImageLayoutGeneral && image.ImageAccess == vk.AccessFlags(vk.AccessShaderReadBit) && !image.HasSync(ImageSyncNeedsReadBarrier) {
+	if image.ImageLayout == vk.ImageLayoutGeneral && !image.HasSync(ImageSyncNeedsReadBarrier) && image.readableByAllShaders() {
 		return
 	}
 	image.ClearSync(ImageSyncNeedsReadBarrier)
@@ -330,6 +320,18 @@ func (image *VulkanImage) BarrierSampledRead(commandBuffer *VulkanCommandBuffer)
 		vk.PipelineStageFlags(vk.PipelineStageAllGraphicsBit|vk.PipelineStageComputeShaderBit),
 		GetFormatAspectFlags(image.ImageFormat),
 	)
+}
+
+// readableByAllShaders reports whether the image's last barrier made its
+// writes visible to shader reads in every stage: a sampled-read barrier, or
+// a general barrier to all commands such as the one ending an upload.
+func (image *VulkanImage) readableByAllShaders() bool {
+	if image.ImageAccess == vk.AccessFlags(vk.AccessShaderReadBit) {
+		return true
+	}
+
+	return image.ImageAccess&vk.AccessFlags(vk.AccessShaderReadBit) != 0 &&
+		image.ImageStage == vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit)
 }
 
 func (image *VulkanImage) BarrierDepthStencilAttachment(commandBuffer *VulkanCommandBuffer) {

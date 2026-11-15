@@ -16,7 +16,9 @@ type resourceBindingScratch struct {
 	// slices pair every access with its layout entry (zero when it has none).
 	layouts             []map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding
 	layoutEnds          []resourceAccessCounts
+	layoutRanges        []imageTableRange
 	imageBindings       []spirvCommon.ShaderResourceBinding
+	imageRanges         []imageTableRange
 	bufferBindings      []spirvCommon.ShaderResourceBinding
 	memoryBindings      []spirvCommon.ShaderResourceBinding
 	addressTranslations []deviceAddressTranslation
@@ -34,6 +36,8 @@ func (s *resourceBindingScratch) reset() {
 	clear(s.memory)
 	clear(s.layouts)
 	s.layoutEnds = s.layoutEnds[:0]
+	s.layoutRanges = s.layoutRanges[:0]
+	s.imageRanges = s.imageRanges[:0]
 	clear(s.imageBindings)
 	clear(s.bufferBindings)
 	clear(s.memoryBindings)
@@ -65,6 +69,7 @@ func (s *resourceBindingScratch) addShaderLayout(bound boundShader) {
 		return
 	}
 	s.layouts = append(s.layouts, bound.shader.StaticLayout)
+	s.layoutRanges = append(s.layoutRanges, stageImageTableRange(bound.shader.GcnShader.Stage))
 	s.layoutEnds = append(s.layoutEnds, resourceAccessCounts{len(s.images), len(s.buffers), len(s.memory)})
 }
 
@@ -84,6 +89,7 @@ func (s *resourceBindingScratch) indexAccesses() {
 		end := s.layoutEnds[i]
 		for _, access := range s.images[start.images:end.images] {
 			s.imageBindings = append(s.imageBindings, layout[access.Instruction])
+			s.imageRanges = append(s.imageRanges, s.layoutRanges[i])
 		}
 		for _, access := range s.buffers[start.buffers:end.buffers] {
 			s.bufferBindings = append(s.bufferBindings, layout[access.Instruction])
@@ -97,6 +103,7 @@ func (s *resourceBindingScratch) indexAccesses() {
 	// Accesses resolved after the last layout have no binding.
 	for range s.images[start.images:] {
 		s.imageBindings = append(s.imageBindings, spirvCommon.ShaderResourceBinding{})
+		s.imageRanges = append(s.imageRanges, imageTableRangeVertex)
 	}
 	for range s.buffers[start.buffers:] {
 		s.bufferBindings = append(s.bufferBindings, spirvCommon.ShaderResourceBinding{})

@@ -28,6 +28,8 @@ type VulkanContext struct {
 	Swapchain               vk.Swapchain
 	SwapchainDimensions     *backend.SwapchainDimensions
 	SwapchainImageResources []*backend.SwapchainImageResources
+	SwapchainInitCmds       []vk.CommandBuffer
+	SwapchainImageReady     []bool
 
 	FrameLag                 int
 	FrameIndex               int
@@ -214,8 +216,6 @@ func (c *VulkanContext) Init(cfg ContextConfig) error {
 		PQueueCreateInfos:       queueInfos,
 		EnabledExtensionCount:   uint32(len(deviceExtensions)),
 		PpEnabledExtensionNames: deviceExtensions,
-		EnabledLayerCount:       uint32(len(validationLayers)),
-		PpEnabledLayerNames:     validationLayers,
 	}, nil, &device)
 	if ret != vk.Success {
 		return NewError(ret)
@@ -557,48 +557,59 @@ func (c *VulkanContext) Prepare() {
 		c.SwapchainImageResources[i].View = view
 	}
 
-	cmd := make([]vk.CommandBuffer, 1)
-	vk.AllocateCommandBuffers(c.Device, &vk.CommandBufferAllocateInfo{
+	c.recordSwapchainInitCommands()
+}
+
+// recordSwapchainInitCommands records, per swapchain image, the transition
+// to PRESENT_SRC that its first acquire submits. Images may only be used
+// once acquired, so they cannot be transitioned here.
+func (c *VulkanContext) recordSwapchainInitCommands() {
+	count := len(c.SwapchainImageResources)
+	c.SwapchainInitCmds = make([]vk.CommandBuffer, count)
+	c.SwapchainImageReady = make([]bool, count)
+	orPanic(NewError(vk.AllocateCommandBuffers(c.Device, &vk.CommandBufferAllocateInfo{
 		SType:              vk.StructureTypeCommandBufferAllocateInfo,
 		CommandPool:        c.CmdPool,
 		Level:              vk.CommandBufferLevelPrimary,
-		CommandBufferCount: 1,
-	}, cmd)
-
-	vk.BeginCommandBuffer(cmd[0], &vk.CommandBufferBeginInfo{
-		SType: vk.StructureTypeCommandBufferBeginInfo,
-		Flags: vk.CommandBufferUsageFlags(vk.CommandBufferUsageOneTimeSubmitBit),
-	})
-
-	for i := 0; i < len(c.SwapchainImageResources); i++ {
-		vk.CmdPipelineBarrier(cmd[0], vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit), vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), 0, 0, nil, 0, nil, 1, []vk.ImageMemoryBarrier{{
+		CommandBufferCount: uint32(count),
+	}, c.SwapchainInitCmds)))
+	for i, cmd := range c.SwapchainInitCmds {
+		vk.BeginCommandBuffer(cmd, &vk.CommandBufferBeginInfo{SType: vk.StructureTypeCommandBufferBeginInfo})
+		vk.CmdPipelineBarrier(cmd, vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit), vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), 0, 0, nil, 0, nil, 1, []vk.ImageMemoryBarrier{{
 			SType:               vk.StructureTypeImageMemoryBarrier,
-			SrcAccessMask:       0,
-			DstAccessMask:       0,
 			OldLayout:           vk.ImageLayoutUndefined,
 			NewLayout:           vk.ImageLayoutPresentSrc,
 			SrcQueueFamilyIndex: vk.QueueFamilyIgnored,
 			DstQueueFamilyIndex: vk.QueueFamilyIgnored,
 			Image:               c.SwapchainImageResources[i].Image,
 			SubresourceRange: vk.ImageSubresourceRange{
-				AspectMask:     vk.ImageAspectFlags(vk.ImageAspectColorBit),
-				BaseMipLevel:   0,
-				LevelCount:     1,
-				BaseArrayLayer: 0,
-				LayerCount:     1,
+				AspectMask: vk.ImageAspectFlags(vk.ImageAspectColorBit),
+				LevelCount: 1,
+				LayerCount: 1,
 			},
 		}})
+		vk.EndCommandBuffer(cmd)
+	}
+}
+
+// WaitImageAcquired submits a wait on the acquired image's semaphore, which
+// orders every later submission touching the image after the presentation
+// engine releases it. An image's first acquire also transitions it to PRESENT_SRC.
+func (c *VulkanContext) WaitImageAcquired(imageIdx int) error {
+	var cmds []vk.CommandBuffer
+	if !c.SwapchainImageReady[imageIdx] {
+		cmds = []vk.CommandBuffer{c.SwapchainInitCmds[imageIdx]}
+		c.SwapchainImageReady[imageIdx] = true
 	}
 
-	vk.EndCommandBuffer(cmd[0])
-
-	c.GraphicsQueue.Submit([]vk.SubmitInfo{{
+	return NewError(c.GraphicsQueue.Submit([]vk.SubmitInfo{{
 		SType:              vk.StructureTypeSubmitInfo,
-		CommandBufferCount: 1,
-		PCommandBuffers:    cmd,
-	}}, vk.NullFence)
-	c.GraphicsQueue.WaitIdle()
-	vk.FreeCommandBuffers(c.Device, c.CmdPool, 1, cmd)
+		WaitSemaphoreCount: 1,
+		PWaitSemaphores:    []vk.Semaphore{c.ImageAcquiredSemaphores[c.FrameIndex]},
+		PWaitDstStageMask:  []vk.PipelineStageFlags{vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit)},
+		CommandBufferCount: uint32(len(cmds)),
+		PCommandBuffers:    cmds,
+	}}, vk.NullFence))
 }
 
 func (c *VulkanContext) CurrentFrameFence() vk.Fence {
@@ -687,16 +698,12 @@ func (c *VulkanContext) PresentImage(imageIdx int) (outdated bool, err error) {
 	}
 }
 
+// Submit signals the image's draw-complete semaphore and the frame fence
+// after the frame's earlier submissions; WaitImageAcquired already waited on
+// the acquire semaphore.
 func (c *VulkanContext) Submit(imageIdx int) error {
 	submitInfo := vk.SubmitInfo{
-		SType: vk.StructureTypeSubmitInfo,
-		PWaitDstStageMask: []vk.PipelineStageFlags{
-			vk.PipelineStageFlags(vk.PipelineStageColorAttachmentOutputBit),
-		},
-		WaitSemaphoreCount: 1,
-		PWaitSemaphores: []vk.Semaphore{
-			c.ImageAcquiredSemaphores[c.FrameIndex],
-		},
+		SType:                vk.StructureTypeSubmitInfo,
 		SignalSemaphoreCount: 1,
 		PSignalSemaphores: []vk.Semaphore{
 			c.DrawCompleteSemaphores[imageIdx],
@@ -720,6 +727,9 @@ func dbgCallbackFunc(flags vk.DebugReportFlags, objectType vk.DebugReportObjectT
 		return vk.Bool32(vk.False)
 	}
 	if uint32(messageCode) == 0xf00e92a8 { // BestPractices-NVIDIA-CreateImage-Depth32Format (PS4 requires 32-bit depth)
+		return vk.Bool32(vk.False)
+	}
+	if uint32(messageCode) == 0x46877e3e { // Undefined-Value-ShaderOutputNotConsumed-DynamicRendering (exports to unbound targets are discarded)
 		return vk.Bool32(vk.False)
 	}
 

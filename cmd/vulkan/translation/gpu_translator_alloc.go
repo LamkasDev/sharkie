@@ -73,7 +73,8 @@ func (t *GpuTranslator) allocateDirectMemory(offset uintptr, length uint64) {
 
 	buffer, mem, err := vulkan.AllocateExternalBuffer(t.handles, vk.DeviceSize(length),
 		vk.BufferUsageFlags(directAllocationUsage),
-		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit|vk.MemoryPropertyHostCachedBit))
+		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit|vk.MemoryPropertyHostCachedBit),
+		vulkan.MemoryPriorityGpuWritten)
 	if err != nil {
 		panic(fmt.Errorf("GpuTranslator: allocate external buffer: %w", err))
 	}

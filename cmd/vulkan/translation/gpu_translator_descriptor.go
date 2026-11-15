@@ -47,8 +47,12 @@ func viewImageDimension(view *vulkan.VulkanImageView) imageDimension {
 	}
 }
 
-// createDescriptorPools creates the shared pipeline layout and the global
-// and image descriptor pools, whose sets start as copies of the default set.
+// imageTableFallbackSlot is the image table slot holding the fallback
+// textures; shaders read it for every dimension an image does not have.
+const imageTableFallbackSlot = 0
+
+// createDescriptorPools creates the shared pipeline layout, the per-bind
+// address translation sets and one image table set per frame slot.
 func (t *GpuTranslator) createDescriptorPools() error {
 	var globalLayout, imageLayout vk.DescriptorSetLayout
 	var err error
@@ -63,40 +67,23 @@ func (t *GpuTranslator) createDescriptorPools() error {
 	if err != nil {
 		return fmt.Errorf("GpuTranslator: global descriptor pool: %w", err)
 	}
-	t.globalDescriptorPool.SetCopyTemplate([]vk.CopyDescriptorSet{
-		descriptorCopy(spirvStructs.GlobalBindingAddressTranslation, 1),
-	})
 
+	// Each pool holds only its default set, which is the frame's image table.
+	tableDescriptors := uint32(imageDimensionCount) * spirvStructs.ImageTableSize
 	t.imageDescriptorPool, err = vulkan.CreateDescriptorPool2(t.handles, imageLayout, []vk.DescriptorPoolSize{
-		{Type: vk.DescriptorTypeCombinedImageSampler, DescriptorCount: spirvStructs.MaxSampleImageBindingsPerFrame},
-		{Type: vk.DescriptorTypeStorageImage, DescriptorCount: spirvStructs.MaxStorageImageBindingsPerFrame},
-	}, spirvStructs.MaxSampleImageBindingsPerFrame)
+		{Type: vk.DescriptorTypeCombinedImageSampler, DescriptorCount: tableDescriptors},
+		{Type: vk.DescriptorTypeStorageImage, DescriptorCount: tableDescriptors},
+	}, 1)
 	if err != nil {
 		return fmt.Errorf("GpuTranslator: image descriptor pool: %w", err)
 	}
-	var imageCopies []vk.CopyDescriptorSet
-	for _, bindings := range imageBindings {
-		imageCopies = append(imageCopies,
-			descriptorCopy(bindings.sampled, spirvStructs.MaxStaticBindings),
-			descriptorCopy(bindings.storage, spirvStructs.MaxStaticBindings))
-	}
-	t.imageDescriptorPool.SetCopyTemplate(imageCopies)
 
 	return nil
 }
 
-// descriptorCopy copies a whole binding array between sets of one layout.
-func descriptorCopy(binding uint32, count uint32) vk.CopyDescriptorSet {
-	return vk.CopyDescriptorSet{
-		SType:           vk.StructureTypeCopyDescriptorSet,
-		SrcBinding:      binding,
-		DstBinding:      binding,
-		DescriptorCount: count,
-	}
-}
-
 // initDescriptorSets fills every pool's default sets: the first address
-// translation block, and the fallback view of each dimension in every image slot.
+// translation block, and the fallback view of each dimension in the image
+// tables' fallback slot.
 func (t *GpuTranslator) initDescriptorSets(views [imageDimensionCount]vk.ImageView, sampler vk.Sampler) {
 	for i, pool := range t.globalDescriptorPool.Pools {
 		ring := t.addressTranslationRing.Buffers
@@ -113,61 +100,47 @@ func (t *GpuTranslator) initDescriptorSets(views [imageDimensionCount]vk.ImageVi
 		}}, 0, nil)
 	}
 
-	// Every set shares the same image infos; only the destination differs.
-	sampledInfos := make([][]vk.DescriptorImageInfo, imageDimensionCount)
-	storageInfos := make([][]vk.DescriptorImageInfo, imageDimensionCount)
-	for dimension, view := range views {
-		sampledInfos[dimension] = repeatImageInfo(vk.DescriptorImageInfo{Sampler: sampler, ImageView: view, ImageLayout: vk.ImageLayoutGeneral})
-		storageInfos[dimension] = repeatImageInfo(vk.DescriptorImageInfo{ImageView: view, ImageLayout: vk.ImageLayoutGeneral})
-	}
+	t.fallbackViews = views
 	for _, pool := range t.imageDescriptorPool.Pools {
-		var writes []vk.WriteDescriptorSet
-		for dimension, bindings := range imageBindings {
-			writes = append(writes,
-				imageArrayWrite(pool.DefaultSet, bindings.sampled, vk.DescriptorTypeCombinedImageSampler, sampledInfos[dimension]),
-				imageArrayWrite(pool.DefaultSet, bindings.storage, vk.DescriptorTypeStorageImage, storageInfos[dimension]))
-		}
+		writes := appendFallbackImageWrites(nil, pool.DefaultSet, imageTableFallbackSlot, views, sampler, true)
+		writes = appendFallbackImageWrites(writes, pool.DefaultSet, imageTableFallbackSlot, views, sampler, false)
 		vk.UpdateDescriptorSets(t.handles.Device, uint32(len(writes)), writes, 0, nil)
 	}
 }
 
-// repeatImageInfo returns one image info per static binding slot.
-func repeatImageInfo(info vk.DescriptorImageInfo) []vk.DescriptorImageInfo {
-	infos := make([]vk.DescriptorImageInfo, spirvStructs.MaxStaticBindings)
-	for i := range infos {
-		infos[i] = info
+// appendFallbackImageWrites appends writes binding each dimension's fallback
+// view at a table slot, to the sampled or the storage arrays.
+func appendFallbackImageWrites(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, slot uint32, views [imageDimensionCount]vk.ImageView, sampler vk.Sampler, sampled bool) []vk.WriteDescriptorSet {
+	for dimension, view := range views {
+		bindings := imageBindings[dimension]
+		if sampled {
+			info := []vk.DescriptorImageInfo{{Sampler: sampler, ImageView: view, ImageLayout: vk.ImageLayoutGeneral}}
+			writes = append(writes, imageElementWrite(set, bindings.sampled, slot, vk.DescriptorTypeCombinedImageSampler, info))
+		} else {
+			info := []vk.DescriptorImageInfo{{ImageView: view, ImageLayout: vk.ImageLayoutGeneral}}
+			writes = append(writes, imageElementWrite(set, bindings.storage, slot, vk.DescriptorTypeStorageImage, info))
+		}
 	}
 
-	return infos
-}
-
-// imageArrayWrite writes a whole image binding array of a set.
-func imageArrayWrite(set vk.DescriptorSet, binding uint32, descriptorType vk.DescriptorType, infos []vk.DescriptorImageInfo) vk.WriteDescriptorSet {
-	return vk.WriteDescriptorSet{
-		SType:           vk.StructureTypeWriteDescriptorSet,
-		DstSet:          set,
-		DstBinding:      binding,
-		DescriptorCount: uint32(len(infos)),
-		DescriptorType:  descriptorType,
-		PImageInfo:      infos,
-	}
+	return writes
 }
 
 // appendImageDescriptorWrites appends writes binding the sampled and/or
-// storage view at an array index, using infos[0:2] as their backing storage.
-func appendImageDescriptorWrites(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, index uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler, infos []vk.DescriptorImageInfo) []vk.WriteDescriptorSet {
+// storage view at a table slot, using infos[0:2] as their backing storage.
+// It reports false when no write was made because the view is unusable.
+func appendImageDescriptorWrites(writes []vk.WriteDescriptorSet, set vk.DescriptorSet, slot uint32, sampledView *vulkan.VulkanImageView, storageView *vulkan.VulkanImageView, sampler vk.Sampler, infos []vk.DescriptorImageInfo) ([]vk.WriteDescriptorSet, bool) {
 	if sampledView != nil && sampledView.ImageView != vk.NullImageView {
 		infos[0] = vk.DescriptorImageInfo{Sampler: sampler, ImageView: sampledView.ImageView, ImageLayout: vk.ImageLayoutGeneral}
 		binding := imageBindings[viewImageDimension(sampledView)].sampled
-		writes = append(writes, imageElementWrite(set, binding, index, vk.DescriptorTypeCombinedImageSampler, infos[:1]))
+		return append(writes, imageElementWrite(set, binding, slot, vk.DescriptorTypeCombinedImageSampler, infos[:1])), true
 	}
 	if storageView != nil && storageView.StorageImageView != vk.NullImageView {
 		infos[1] = vk.DescriptorImageInfo{ImageView: storageView.StorageImageView, ImageLayout: vk.ImageLayoutGeneral}
 		binding := imageBindings[viewImageDimension(storageView)].storage
-		writes = append(writes, imageElementWrite(set, binding, index, vk.DescriptorTypeStorageImage, infos[1:2]))
+		return append(writes, imageElementWrite(set, binding, slot, vk.DescriptorTypeStorageImage, infos[1:2])), true
 	}
 
-	return writes
+	return writes, false
 }
 
 // imageElementWrite writes one element of an image binding array.

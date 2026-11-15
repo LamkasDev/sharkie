@@ -153,7 +153,7 @@ func GetDetilePipeline(handles *VulkanHandles, bpp int, tilingIndex uint8) (*Det
 			{
 				StageFlags: vk.ShaderStageFlags(vk.ShaderStageComputeBit),
 				Offset:     0,
-				Size:       128,
+				Size:       uint32(DetilePushConstantsSize),
 			},
 		},
 	}, nil, &pipelineLayout)
