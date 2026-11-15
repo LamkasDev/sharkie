@@ -241,6 +241,13 @@ func (b *SpvBuilder) EmitImageGather(resultType, sampledImage, coordinate, compo
 	return id
 }
 
+// EmitImageDrefGather emits OpImageDrefGather, comparing four texels against dref, and returns the result ID.
+func (b *SpvBuilder) EmitImageDrefGather(resultType, sampledImage, coordinate, dref SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpImageDrefGather, uint32(resultType), uint32(id), uint32(sampledImage), uint32(coordinate), uint32(dref))
+	return id
+}
+
 // EmitImageRead emits OpImageRead and returns the result ID.
 func (b *SpvBuilder) EmitImageRead(resultType, image, coordinate SpirvId) SpirvId {
 	id := b.AllocId()

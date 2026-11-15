@@ -111,14 +111,17 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 	)
 	t.RecordDrawDebug(frame, draw, pushDataVs)
 
-	// Push constants to fragment shader.
+	// Push constants to fragment shader; its high control bits carry per-target export remaps.
+	fragmentControl := t.activeVteControl |
+		t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift |
+		t.activeColorExportAlphaMask<<spirvStructs.FragmentColorAlphaToRedShift
 	pushDataFs := spirvStructs.PushConstants{
 		UserDataAddress:         t.userDataBufferAddress + uint64(userDataOffset),
 		OnionMemoryBaseAddress:  GlobalAllocator.DeviceAddress,
 		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
 		UserSgprCount:           gpu.DecodeUserSgprCount(draw.PixelShRsrc2),
 		ShaderRsrc2:             draw.PixelShRsrc2,
-		VteControl:              t.activeVteControl | t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift,
+		VteControl:              fragmentControl,
 		ClipControl:             clipControl,
 		VpXScale:                pushDataVs.VpXScale,
 		VpXOffset:               pushDataVs.VpXOffset,

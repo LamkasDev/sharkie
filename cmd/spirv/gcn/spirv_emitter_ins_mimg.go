@@ -40,41 +40,9 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	}
 	bindingIndex := b.EmitConstantUint(typeUint, binding.BindingIndex)
 	switch details.Op {
-	case gcnSpec.MimgOpGather4Lz:
-		if bits.OnesCount32(details.Dmask) != 1 {
-			panic(fmt.Sprintf("gather4 requires one component in dmask: 0x%X", details.Dmask))
-		}
-
-		// Gather reads four texels, while DMASK selects their common component.
-		// Vulkan gather uses the view's base mip, matching GCN's LZ variant.
-		component := b.EmitConstantUint(typeUint, uint32(bits.TrailingZeros32(details.Dmask)))
-		loadImage := func(pointerType, variable, imageType SpirvId) SpirvId {
-			pointer := b.EmitAccessChain(pointerType, variable, bindingIndex)
-			return b.EmitLoad(imageType, pointer)
-		}
-		image2D := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2d), ctx.GetId(BlockContextIdStaticTextures2d), ctx.GetId(BlockContextIdTypeSampledImage2d))
-		imageArray := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray), ctx.GetId(BlockContextIdStaticTextures2dArray), ctx.GetId(BlockContextIdTypeSampledImage2dArray))
-		loadCoordinate := func(index uint32) SpirvId {
-			return b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+index))
-		}
-		u, v, layer := loadCoordinate(0), loadCoordinate(1), loadCoordinate(2)
-		coord2D := b.EmitCompositeConstruct(typeV2Float, u, v)
-		coordArray := b.EmitCompositeConstruct(typeV3Float, u, v, layer)
-		result := EmitResourceTypeSwitch(b, typeV4Float, is1D, is3D, isCubeOrArray,
-			0, image2D, 0, imageArray, 0, coord2D, 0, coordArray,
-			func(image, coordinate SpirvId, resourceType int) SpirvId {
-				if resourceType == ResType1D || resourceType == ResType3D {
-					return ctx.GetId(BlockContextIdTypeZeroVec4)
-				}
-				return b.EmitImageGather(typeV4Float, image, coordinate, component)
-			})
-
-		// Store result.
-		for i := range uint32(4) {
-			value := b.EmitCompositeExtract(typeFloat, result, i)
-			ctx.StoreRegisterPointerMasked(b, gcnSpec.OpVgpr0+details.Vdata+i, b.EmitBitcast(typeUint, value))
-		}
-	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
+	case gcnSpec.MimgOpGather4Lz, gcnSpec.MimgOpGather4LzO, gcnSpec.MimgOpGather4CLz, gcnSpec.MimgOpGather4CLzO:
+		emitGather4Lz(b, details, ctx, bindingIndex, is1D, is3D, isCubeOrArray)
+	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleO, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
 		idStaticTextures1D := ctx.GetId(BlockContextIdStaticTextures1d)
 		idStaticTextures2D := ctx.GetId(BlockContextIdStaticTextures2d)
 		idStaticTextures3D := ctx.GetId(BlockContextIdStaticTextures3d)
@@ -100,7 +68,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		sampledImage2DArray := b.EmitLoad(typeSampledImage2DArray, ptr2DArray)
 
 		// Flags for our supported prefixes.
-		isOffset := details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
+		isOffset := details.Op == gcnSpec.MimgOpSampleO || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
 		isBias := details.Op == gcnSpec.MimgOpSampleB
 		isLz := details.Op == gcnSpec.MimgOpSampleLz || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCLz || details.Op == gcnSpec.MimgOpSampleCLzO
 		isLod := details.Op == gcnSpec.MimgOpSampleL
@@ -770,4 +738,98 @@ func extractResourceType(b *SpvBuilder, ctx *SpirvBlockContext, details *gcnSpec
 	)
 
 	return b.EmitSelect(typeUint, isBuffer, inferredType, resType)
+}
+
+// emitGather4Lz emits the LZ gather4 family, which returns one component of four
+// base-mip texels and may first offset the footprint or depth-compare each texel.
+func emitGather4Lz(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlockContext, bindingIndex, is1D, is3D, isCubeOrArray SpirvId) {
+	if bits.OnesCount32(details.Dmask) != 1 {
+		panic(fmt.Sprintf("gather4 requires one component in dmask: 0x%X", details.Dmask))
+	}
+	typeInt := ctx.GetId(BlockContextIdTypeInt)
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+	typeV2Int := ctx.GetId(BlockContextIdTypeV2Int)
+	typeV3Int := ctx.GetId(BlockContextIdTypeV3Int)
+	typeV2Float := ctx.GetId(BlockContextIdTypeV2Float)
+	typeV3Float := ctx.GetId(BlockContextIdTypeV3Float)
+	typeV4Float := ctx.GetId(BlockContextIdTypeV4Float)
+	isOffset := details.Op == gcnSpec.MimgOpGather4LzO || details.Op == gcnSpec.MimgOpGather4CLzO
+	isCompare := details.Op == gcnSpec.MimgOpGather4CLz || details.Op == gcnSpec.MimgOpGather4CLzO
+
+	// Address VGPRs are ordered offset, z-compare, then the coordinates.
+	vaddr := details.Vaddr
+	loadAddress := func() SpirvId {
+		value := ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+vaddr)
+		vaddr++
+		return value
+	}
+	var offset, dref SpirvId
+	if isOffset {
+		// Signed 6-bit texel offsets for X and Y live in bits [5:0] and [13:8].
+		raw := b.EmitBitcast(typeInt, loadAddress())
+		width := b.EmitConstantUint(typeUint, 6)
+		offsetX := b.EmitBitFieldSExtract(typeInt, raw, ctx.GetConstId(ConstIdUint0), width)
+		offsetY := b.EmitBitFieldSExtract(typeInt, raw, b.EmitConstantUint(typeUint, 8), width)
+		offset = b.EmitConvertSToF(typeV2Float, b.EmitCompositeConstruct(typeV2Int, offsetX, offsetY))
+	}
+	if isCompare {
+		dref = b.EmitBitcast(typeFloat, loadAddress())
+	}
+	u := b.EmitBitcast(typeFloat, loadAddress())
+	v := b.EmitBitcast(typeFloat, loadAddress())
+	layer := b.EmitBitcast(typeFloat, loadAddress())
+
+	// Gather reads the view's base mip, matching GCN's LZ variants.
+	loadImage := func(pointerType, variable, imageType SpirvId) SpirvId {
+		pointer := b.EmitAccessChain(pointerType, variable, bindingIndex)
+		return b.EmitLoad(imageType, pointer)
+	}
+	image2D := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2d), ctx.GetId(BlockContextIdStaticTextures2d), ctx.GetId(BlockContextIdTypeSampledImage2d))
+	imageArray := loadImage(ctx.GetId(BlockContextIdPtrUniformSampledImage2dArray), ctx.GetId(BlockContextIdStaticTextures2dArray), ctx.GetId(BlockContextIdTypeSampledImage2dArray))
+	component := b.EmitConstantUint(typeUint, uint32(bits.TrailingZeros32(details.Dmask)))
+	gather := func(image, coordinate SpirvId) SpirvId {
+		if isCompare {
+			return b.EmitImageDrefGather(typeV4Float, image, coordinate, dref)
+		}
+
+		return b.EmitImageGather(typeV4Float, image, coordinate, component)
+	}
+
+	// Offsets shift the whole footprint by whole texels of the base mip.
+	shiftUV := func(image, imageType, sizeType SpirvId) (SpirvId, SpirvId) {
+		if !isOffset {
+			return u, v
+		}
+		delta := offset
+		if !details.Unorm {
+			size := b.EmitImageQuerySizeLod(sizeType, b.EmitImage(imageType, image), ctx.GetConstId(ConstIdUint0))
+			if sizeType == typeV3Int {
+				size = b.EmitVectorShuffle(typeV2Int, size, size, 0, 1)
+			}
+			delta = b.EmitFDiv(typeV2Float, offset, b.EmitConvertSToF(typeV2Float, size))
+		}
+
+		return b.EmitFAdd(typeFloat, u, b.EmitCompositeExtract(typeFloat, delta, 0)),
+			b.EmitFAdd(typeFloat, v, b.EmitCompositeExtract(typeFloat, delta, 1))
+	}
+	u2D, v2D := shiftUV(image2D, ctx.GetId(BlockContextIdTypeImage2d), typeV2Int)
+	uArray, vArray := shiftUV(imageArray, ctx.GetId(BlockContextIdTypeImage2dArray), typeV3Int)
+	coord2D := b.EmitCompositeConstruct(typeV2Float, u2D, v2D)
+	coordArray := b.EmitCompositeConstruct(typeV3Float, uArray, vArray, layer)
+	result := EmitResourceTypeSwitch(b, typeV4Float, is1D, is3D, isCubeOrArray,
+		0, image2D, 0, imageArray, 0, coord2D, 0, coordArray,
+		func(image, coordinate SpirvId, resourceType int) SpirvId {
+			if resourceType == ResType1D || resourceType == ResType3D {
+				return ctx.GetId(BlockContextIdTypeZeroVec4)
+			}
+
+			return gather(image, coordinate)
+		})
+
+	// Gather always returns four values, whatever the DMASK component.
+	for i := range uint32(4) {
+		value := b.EmitCompositeExtract(typeFloat, result, i)
+		ctx.StoreRegisterPointerMasked(b, gcnSpec.OpVgpr0+details.Vdata+i, b.EmitBitcast(typeUint, value))
+	}
 }

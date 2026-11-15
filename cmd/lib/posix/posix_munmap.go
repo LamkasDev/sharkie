@@ -53,8 +53,8 @@ func libScePosix_munmap(addr uintptr, length uint64) uintptr {
 	logger.Printf("%-132s %s unmapped %s bytes at %s.\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
 		color.Magenta.Sprint("munmap"),
-		color.Yellow.Sprintf("0x%X", alignedAddr),
 		color.Yellow.Sprintf("0x%X", alignedSize),
+		color.Yellow.Sprintf("0x%X", alignedAddr),
 	)
 	return 0
 }

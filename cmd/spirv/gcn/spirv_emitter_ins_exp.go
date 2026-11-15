@@ -123,6 +123,8 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		red, blue := comps[0], comps[2]
 		comps[0] = b.EmitSelect(typeFloat, swap, blue, red)
 		comps[2] = b.EmitSelect(typeFloat, swap, red, blue)
+		alphaToRed := ctx.TestMask(b, control, 1<<(structs.FragmentColorAlphaToRedShift+details.Target))
+		comps[0] = b.EmitSelect(typeFloat, alphaToRed, comps[3], comps[0])
 	case details.Target >= 12 && details.Target <= 15:
 		// Adjust Z based on DX_CLIP_SPACE_DEF (bit 19).
 		// In Vulkan, clip space depth is [0, W]. If OpenGL [-W, W] is used, map to [0, W].

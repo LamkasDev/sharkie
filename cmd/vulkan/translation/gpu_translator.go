@@ -121,6 +121,7 @@ type GpuTranslator struct {
 	activePrimType                  uint32
 	activeCbMode                    uint32
 	activeColorExportSwapMask       uint32
+	activeColorExportAlphaMask      uint32
 	activeColorTargetMask           reg.CbTargetMask
 	activeClearWord0                uint32
 	activeClearWord1                uint32
@@ -499,6 +500,7 @@ func (t *GpuTranslator) ResetFrameState(frame uint64) {
 	t.activePrimType = 0
 	t.activeCbMode = 0
 	t.activeColorExportSwapMask = 0
+	t.activeColorExportAlphaMask = 0
 	t.activeDynamicState = nil
 	t.activeVertexShader = nil
 	t.activeFragmentShader = nil

@@ -102,6 +102,17 @@ func (ctx *SpirvBlockContext) GetGcnVgprPtr(b *SpvBuilder, reg uint32) SpirvId {
 	return b.EmitAccessChain(idPtrFnUint, ctx.GcnVgprArrayId, ctx.GetConstId(ConstIdUint0+SpirvId(reg)))
 }
 
+// GetGcnVgprPtrRelative returns a pointer to VGPR reg+M0, as MOVREL* address it;
+// the index wraps within the 256-entry register array instead of leaving it.
+func (ctx *SpirvBlockContext) GetGcnVgprPtrRelative(b *SpvBuilder, reg uint32) SpirvId {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	m0 := ctx.LoadRegisterPointer(b, gcnSpec.OpM0)
+	index := b.EmitIAdd(typeUint, m0, b.EmitConstantUint(typeUint, reg))
+	index = b.EmitBitwiseAnd(typeUint, index, b.EmitConstantUint(typeUint, 255))
+
+	return b.EmitAccessChain(ctx.GetId(BlockContextIdPtrFnUint), ctx.GcnVgprArrayId, index)
+}
+
 func (ctx *SpirvBlockContext) GetGcnVgprId(b *SpvBuilder, reg uint32) SpirvId {
 	return b.EmitLoad(ctx.GetId(BlockContextIdTypeUint), ctx.GetGcnVgprPtr(b, reg))
 }

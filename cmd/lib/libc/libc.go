@@ -34,6 +34,18 @@ func RegisterLibcStubs() {
 	elf.RegisterStub("libc", "sceLibcMspaceMallocUsableSize", libc_sceLibcMspaceMallocUsableSize)
 	elf.RegisterStub("libc", "sceLibcMspaceAlignedAlloc", libSceLibcInternal_stub)
 
+	// Replaceable operator new/delete; the align_val_t variants stay with libc.
+	elf.RegisterStub("libc", "_Znwm", libc_operatorNew)
+	elf.RegisterStub("libc", "_ZnwmRKSt9nothrow_t", libc_operatorNewNothrow)
+	elf.RegisterStub("libc", "_Znam", libc_operatorNewArray)
+	elf.RegisterStub("libc", "_ZnamRKSt9nothrow_t", libc_operatorNewArrayNothrow)
+	elf.RegisterStub("libc", "_ZdlPv", libc_operatorDelete)
+	elf.RegisterStub("libc", "_ZdlPvm", libc_operatorDeleteSized)
+	elf.RegisterStub("libc", "_ZdlPvRKSt9nothrow_t", libc_operatorDeleteNothrow)
+	elf.RegisterStub("libc", "_ZdaPv", libc_operatorDeleteArray)
+	elf.RegisterStub("libc", "_ZdaPvm", libc_operatorDeleteArraySized)
+	elf.RegisterStub("libc", "_ZdaPvRKSt9nothrow_t", libc_operatorDeleteArrayNothrow)
+
 	// IO functions.
 	elf.RegisterStub("libc", "fopen", libc_fopen)
 	elf.RegisterStub("libc", "fopen_s", libc_fopen_s)

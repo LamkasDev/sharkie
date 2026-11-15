@@ -24,6 +24,11 @@ type PushConstants struct {
 // exports use its reserved high byte for per-target red/blue exchanges.
 const FragmentColorSwapShift = uint32(24)
 
+// TODO: review
+// FragmentColorAlphaToRedShift marks targets, one bit each in the byte below
+// the swap mask, whose single stored channel takes the shader's alpha export.
+const FragmentColorAlphaToRedShift = uint32(16)
+
 const PushConstantsSize = uint32(unsafe.Sizeof(PushConstants{}))
 
 func init() {

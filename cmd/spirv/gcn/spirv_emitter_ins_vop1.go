@@ -11,6 +11,43 @@ import (
 func EmitVOP1(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 	details := instr.Details.(*gcnSpec.VectorDetails)
 	switch details.Op {
+	case gcnSpec.Vop1OpReadfirstlaneB32:
+		typeUint := ctx.GetId(BlockContextIdTypeUint)
+		typeBool := ctx.GetId(BlockContextIdTypeBool)
+		typeGlsl := ctx.GetId(BlockContextIdTypeGlsl)
+		value := ctx.GetOperandValue(b, details.Src0, instr.Literal)
+
+		// The source lane is the lowest set EXEC bit, or lane 0 when EXEC is empty.
+		execLo := ctx.LoadRegisterPointer(b, gcnSpec.OpExecLo)
+		execHi := ctx.LoadRegisterPointer(b, gcnSpec.OpExecHi)
+		zero := ctx.GetConstId(ConstIdUint0)
+		lowLane := b.EmitExtInst(typeUint, typeGlsl, spec.SpvGlslOpFindILsb, execLo)
+		highLane := b.EmitIAdd(typeUint, b.EmitExtInst(typeUint, typeGlsl, spec.SpvGlslOpFindILsb, execHi), b.EmitConstantUint(typeUint, 32))
+		highOrZero := b.EmitSelect(typeUint, b.EmitINotEqual(typeBool, execHi, zero), highLane, zero)
+		lane := b.EmitSelect(typeUint, b.EmitINotEqual(typeBool, execLo, zero), lowLane, highOrZero)
+		scope := b.EmitConstantUint(typeUint, spec.SpvScopeSubgroup)
+		result := b.EmitGroupNonUniformShuffle(typeUint, scope, value, lane)
+
+		// READFIRSTLANE's destination is scalar (ignores EXEC).
+		ctx.StoreRegisterPointer(b, details.Vdst, result)
+	case gcnSpec.Vop1OpMovrelsB32, gcnSpec.Vop1OpMovreldB32, gcnSpec.Vop1OpMovrelsdB32:
+		typeUint := ctx.GetId(BlockContextIdTypeUint)
+		relativeSource := details.Op != gcnSpec.Vop1OpMovreldB32
+		relativeDest := details.Op != gcnSpec.Vop1OpMovrelsB32
+
+		// MOVRELS reads VGPR[src+M0], MOVRELD writes VGPR[dst+M0], and MOVRELSD does both.
+		var value SpirvId
+		if relativeSource && details.Src0 >= gcnSpec.OpVgpr0 {
+			value = b.EmitLoad(typeUint, ctx.GetGcnVgprPtrRelative(b, details.Src0-gcnSpec.OpVgpr0))
+		} else {
+			value = ctx.GetOperandValue(b, details.Src0, instr.Literal)
+		}
+		if !relativeDest {
+			ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, value)
+			break
+		}
+		pointer := ctx.GetGcnVgprPtrRelative(b, details.Vdst)
+		b.EmitStore(pointer, b.EmitSelect(typeUint, ctx.IsExecLaneActive(b), value, b.EmitLoad(typeUint, pointer)))
 	case gcnSpec.Vop1OpMovB32:
 		val := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, val, false)

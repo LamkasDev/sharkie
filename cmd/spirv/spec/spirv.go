@@ -218,6 +218,7 @@ const (
 	SpvOpImageSampleDrefExplicitLod = uint32(90)
 	SpvOpImageFetch                 = uint32(95)
 	SpvOpImageGather                = uint32(96)
+	SpvOpImageDrefGather            = uint32(97)
 	SpvOpImageRead                  = uint32(98)
 	SpvOpImageWrite                 = uint32(99)
 	SpvOpImage                      = uint32(100)

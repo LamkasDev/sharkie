@@ -25,6 +25,7 @@ const (
 	SpvGlslOpLdexp          = uint32(53)
 	SpvGlslOpPackHalf2x16   = uint32(58)
 	SpvGlslOpUnpackHalf2x16 = uint32(62)
+	SpvGlslOpFindILsb       = uint32(73)
 	SpvGlslOpFindSMsb       = uint32(74)
 	SpvGlslOpFindUMsb       = uint32(75)
 )

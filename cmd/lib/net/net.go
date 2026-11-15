@@ -11,6 +11,7 @@ func RegisterNetStubs() {
 	// Setup functions.
 	elf.RegisterStub("libSceNet", "sceNetGetMacAddress", libSceNet_sceNetGetMacAddress)
 	elf.RegisterStub("libSceNet", "sceNetPoolCreate", libSceNet_sceNetPoolCreate)
+	elf.RegisterStub("libSceNet", "sceNetInetPton", libSceNet_sceNetInetPton)
 
 	// Epoll functions.
 	elf.RegisterStub("libSceNet", "sceNetEpollWait_0", libSceNet_stub2)

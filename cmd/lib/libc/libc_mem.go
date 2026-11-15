@@ -9,6 +9,10 @@ func libc__malloc_init() uintptr {
 // 0x0000000000027950
 // __int64 malloc()
 func libc_malloc(size uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Malloc, size)
+	}
+
 	return libSceLibcInternal_malloc(size)
 }
 
@@ -27,34 +31,58 @@ func libc_memset(dst, c, n uintptr) uintptr {
 // 0x0000000000027970
 // __int64 calloc()
 func libc_calloc(nmemb, size uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Calloc, nmemb, size)
+	}
+
 	return libSceLibcInternal_calloc(nmemb, size)
 }
 
 // 0x0000000000027960
 // __int64 free()
 func libc_free(ptr uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Free, ptr)
+	}
+
 	return libSceLibcInternal_free(ptr)
 }
 
 // 0x0000000000027980
 // __int64 realloc()
 func libc_realloc(ptr, newSize uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Realloc, ptr, newSize)
+	}
+
 	return libSceLibcInternal_realloc(ptr, newSize)
 }
 
 // 0x00000000000279A0
 // __int64 memalign()
 func libc_memalign(alignment, size uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Memalign, alignment, size)
+	}
+
 	return libSceLibcInternal_memalign(alignment, size)
 }
 
 // 0x0000000000027990
 // __int64 __fastcall aligned_alloc(_QWORD, _QWORD)
 func libc_aligned_alloc(alignment, size uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Memalign, alignment, size)
+	}
+
 	return libSceLibcInternal_aligned_alloc(alignment, size)
 }
 
 // __int64 reallocalign()
 func libc_reallocalign(ptr, newSize, alignment uintptr) uintptr {
+	if userMalloc != nil {
+		return callUserMalloc(userMalloc.Reallocalign, ptr, newSize, alignment)
+	}
+
 	return libSceLibcInternal_reallocalign(ptr, newSize, alignment)
 }

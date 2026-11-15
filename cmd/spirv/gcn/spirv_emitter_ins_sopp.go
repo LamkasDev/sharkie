@@ -31,6 +31,10 @@ func EmitSOPP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		valLo, valHi := ctx.GetOperand64Value(b, gcnSpec.OpExecLo, 0)
 		val64 := ctx.Pack64(b, valLo, valHi)
 		ctx.GcnConditionId = b.EmitIEqual(ctx.GetId(BlockContextIdTypeBool), val64, ctx.GetConstId(ConstId64Uint0))
+	case gcnSpec.SoppOpCbranchExecnz:
+		valLo, valHi := ctx.GetOperand64Value(b, gcnSpec.OpExecLo, 0)
+		val64 := ctx.Pack64(b, valLo, valHi)
+		ctx.GcnConditionId = b.EmitINotEqual(ctx.GetId(BlockContextIdTypeBool), val64, ctx.GetConstId(ConstId64Uint0))
 	case gcnSpec.SoppOpCbranchScc0:
 		val32 := ctx.GetOperandUintValue(b, gcnSpec.OpScc, 0)
 		ctx.GcnConditionId = b.EmitIEqual(ctx.GetId(BlockContextIdTypeBool), val32, ctx.GetConstId(ConstIdUint0))

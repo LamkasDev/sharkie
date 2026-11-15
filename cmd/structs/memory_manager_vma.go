@@ -63,10 +63,10 @@ func (m *MemoryManager) updateVMA(start, end uintptr, update func(*VMA)) {
 			last.Name == v.Name &&
 			last.MemoryType == v.MemoryType &&
 			last.IsDirect == v.IsDirect
+		// Each direct mapping stays its own entry, as on hardware: titles
+		// release whatever range VirtualQuery reports for their mapping.
 		if canMerge && last.IsDirect {
-			if last.Offset+uint64(last.End-last.Start) != v.Offset {
-				canMerge = false
-			}
+			canMerge = false
 		}
 		if canMerge {
 			last.End = v.End
@@ -330,4 +330,45 @@ func (m *MemoryManager) AvailableDirectMemorySize(searchStart, searchEnd uintptr
 	*sizeOut = maxSize
 
 	return 0
+}
+
+// DirectRange is a virtual address range backed by direct memory.
+type DirectRange struct {
+	Start uintptr
+	End   uintptr
+}
+
+// DirectMappings returns the virtual ranges that currently map any part of the
+// direct memory range [offset, offset+length).
+func (m *MemoryManager) DirectMappings(offset, length uintptr) []DirectRange {
+	end := uint64(offset + length)
+	m.Lock.Lock()
+	defer m.Lock.Unlock()
+
+	// Clip each direct VMA's backing range to the request, then translate back.
+	var ranges []DirectRange
+	for _, vma := range m.VMAs {
+		if !vma.Mapped || !vma.IsDirect {
+			continue
+		}
+		backingEnd := vma.Offset + uint64(vma.End-vma.Start)
+		first, last := max(vma.Offset, uint64(offset)), min(backingEnd, end)
+		if first >= last {
+			continue
+		}
+		start := vma.Start + uintptr(first-vma.Offset)
+		ranges = append(ranges, DirectRange{Start: start, End: start + uintptr(last-first)})
+	}
+
+	return ranges
+}
+
+// ReleaseDirect returns the direct memory range [offset, offset+length) to the
+// unallocated state; callers unmap any virtual mappings of it first.
+func (m *MemoryManager) ReleaseDirect(offset, length uintptr) {
+	m.Lock.Lock()
+	m.updateDirectVMA(offset, offset+length, func(v *VMA) {
+		*v = VMA{Start: v.Start, End: v.End}
+	})
+	m.Lock.Unlock()
 }

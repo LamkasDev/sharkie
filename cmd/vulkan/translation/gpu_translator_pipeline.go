@@ -20,6 +20,7 @@ import (
 func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) {
 	t.activeCbMode = bind.RtColorControl.Mode()
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, [8]*vulkan.VulkanSurface{})
+	t.activeColorExportAlphaMask = colorExportAlphaMask(bind)
 	rtAddress := bind.ColorTargets[0].Base.Address()
 	dbAddress := bind.DbZWriteBase.Address()
 	if t.activeCbMode == reg.CbModeFmaskDecompress {
@@ -193,7 +194,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		SpiShaderZFormat:          bind.SpiShaderZFormat,
 		SpiVsOutConfig:            bind.SpiVsOutConfig,
 		PaClVsOutCntl:             bind.PaClVsOutCntl,
-		CbTargetMask:              colorTargetWriteMask(bind.RtTargetMask, t.activeColorExportSwapMask),
+		CbTargetMask:              colorTargetWriteMask(bind.RtTargetMask, t.activeColorExportSwapMask, t.activeColorExportAlphaMask),
 		CbShaderMask:              bind.CbShaderMask,
 		CbColorControl:            bind.RtColorControl,
 		PaSuPolyOffsetClamp:       bind.PaSuPolyOffsetClamp,

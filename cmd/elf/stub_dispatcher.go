@@ -770,6 +770,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(ctx.DI, Cstring(ctx.SI), uint32(ctx.DX), int32(ctx.CX), int32(ctx.R8), ctx.R9))
 		}
+	case func(uintptr, Cstring, uintptr) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(ctx.DI, Cstring(ctx.SI), ctx.DX))
+		}
 	case func(uintptr, Cstring, uintptr, uintptr, uintptr) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(ctx.DI, Cstring(ctx.SI), ctx.DX, ctx.CX, ctx.R8))

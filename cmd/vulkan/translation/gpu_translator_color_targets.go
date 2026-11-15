@@ -149,6 +149,18 @@ func colorExportSwapMask(bind *gpu.LiverpoolBindPipeline, surfaces [8]*vulkan.Vu
 	return mask
 }
 
+// colorExportAlphaMask returns the single-channel targets that store the shader's alpha export.
+func colorExportAlphaMask(bind *gpu.LiverpoolBindPipeline) uint32 {
+	var mask uint32
+	for slot, target := range bind.ColorTargets {
+		if vkGcn.ColorExportAlphaToRed(target.Info.Format(), target.Info.CompSwap()) {
+			mask |= 1 << uint(slot)
+		}
+	}
+
+	return mask
+}
+
 // clearColorCompSwap returns the swap mode matching how the surface image stores the clear word.
 func clearColorCompSwap(target gpu.LiverpoolColorTarget, surface *vulkan.VulkanSurface) uint32 {
 	if target.Info.Format() != gcn.GcnDataFormat8_8_8_8 {
@@ -161,15 +173,20 @@ func clearColorCompSwap(target gpu.LiverpoolColorTarget, surface *vulkan.VulkanS
 	return 0
 }
 
-func colorTargetWriteMask(mask reg.CbTargetMask, swaps uint32) reg.CbTargetMask {
+// colorTargetWriteMask remaps guest export write enables onto the host
+// channels that receive them after red/blue and alpha-to-red remapping.
+func colorTargetWriteMask(mask reg.CbTargetMask, swaps, alphaToRed uint32) reg.CbTargetMask {
 	value := uint32(mask)
 	for slot := range uint32(8) {
+		shift := slot * 4
+		channels := value >> shift & 15
 		if swaps&(1<<slot) != 0 {
-			shift := slot * 4
-			channels := value >> shift & 15
 			channels = channels&10 | (channels&1)<<2 | (channels&4)>>2
-			value = value&^(15<<shift) | channels<<shift
 		}
+		if alphaToRed&(1<<slot) != 0 {
+			channels = channels&^1 | channels>>3&1
+		}
+		value = value&^(15<<shift) | channels<<shift
 	}
 
 	return reg.CbTargetMask(value)

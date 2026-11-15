@@ -100,17 +100,6 @@ func EmitSOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 		// SCC = 1 if result is non-zero.
 		emitSccUpdateNonZero64(b, ctx, resLo, resHi)
-	/* case gcnSpec.Sop2OpXorB64:
-	val0Lo, val0Hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
-	val1Lo, val1Hi := ctx.GetOperand64Value(b, details.Src1, instr.Literal)
-
-	resLo := b.EmitBitwiseXor(typeUint, val0Lo, val1Lo)
-	resHi := b.EmitBitwiseXor(typeUint, val0Hi, val1Hi)
-	ctx.StoreRegisterPointer(b, details.Dst, resLo)
-	ctx.StoreRegisterPointer(b, details.Dst+1, resHi)
-
-	// SCC = 1 if result is non-zero.
-	emitSccUpdateNonZero64(b, ctx, resLo, resHi) */
 	case gcnSpec.Sop2OpAndn2B64:
 		val0Lo, val0Hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
 		val1Lo, val1Hi := ctx.GetOperand64Value(b, details.Src1, instr.Literal)
@@ -276,7 +265,7 @@ func EmitSOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 		// SCC = 1 if result is non-zero.
 		emitSccUpdateNonZero(b, ctx, res)
-	case gcnSpec.Sop2OpNandB64, gcnSpec.Sop2OpXnorB64:
+	case gcnSpec.Sop2OpXorB64, gcnSpec.Sop2OpNandB64, gcnSpec.Sop2OpXnorB64:
 		val0Lo, val0Hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
 		val1Lo, val1Hi := ctx.GetOperand64Value(b, details.Src1, instr.Literal)
 		resLo := emitScalarBitwise(b, typeUint, details.Op, val0Lo, val1Lo)
@@ -296,7 +285,7 @@ func emitScalarBitwise(b *SpvBuilder, typeUint SpirvId, op uint32, val0, val1 Sp
 	switch op {
 	case gcnSpec.Sop2OpOrB32:
 		return b.EmitBitwiseOr(typeUint, val0, val1)
-	case gcnSpec.Sop2OpXorB32:
+	case gcnSpec.Sop2OpXorB32, gcnSpec.Sop2OpXorB64:
 		return b.EmitBitwiseXor(typeUint, val0, val1)
 	case gcnSpec.Sop2OpAndn2B32:
 		return b.EmitBitwiseAnd(typeUint, val0, b.EmitNot(typeUint, val1))

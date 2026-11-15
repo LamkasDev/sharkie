@@ -98,7 +98,8 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 	reversed4444 := dataFormat == gcn.GcnDataFormat4_4_4_4 && compSwap == 2
 	if compSwap != 0 && dataFormat != gcn.GcnDataFormat8_8_8_8 &&
 		dataFormat != gcn.GcnDataFormat10_10_10_2 && dataFormat != gcn.GcnDataFormat2_10_10_10 &&
-		!ColorExportRedBlueSwap(uint32(dataFormat), compSwap) && !reversed4444 {
+		!ColorExportRedBlueSwap(uint32(dataFormat), compSwap) &&
+		!ColorExportAlphaToRed(uint32(dataFormat), compSwap) && !reversed4444 {
 		panic(fmt.Sprintf("unhandled comp swap %d for format %d", compSwap, dataFormat))
 	}
 
@@ -390,6 +391,17 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 // the shader's red/blue exports instead of changing the image's format.
 func ColorExportRedBlueSwap(dataFormat, compSwap uint32) bool {
 	return dataFormat == gcn.GcnDataFormat16_16_16_16 && compSwap == 1
+}
+
+// ColorExportAlphaToRed reports whether a single-channel target stores the
+// shader's alpha export; ALT_REV selects W as the only stored component.
+func ColorExportAlphaToRed(dataFormat, compSwap uint32) bool {
+	switch dataFormat {
+	case gcn.GcnDataFormat8, gcn.GcnDataFormat16, gcn.GcnDataFormat32:
+		return compSwap == 3
+	default:
+		return false
+	}
 }
 
 // TranslateComponentMapping maps GCN DataFormat and NumFormat to Vulkan VkFormat and byte size.

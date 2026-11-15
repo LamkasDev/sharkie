@@ -61,6 +61,19 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFma, val0, val1, val2)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
+	case details.Op == gcnSpec.Vop3OpMadLegacyF32:
+		typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+		typeBool := ctx.GetId(BlockContextIdTypeBool)
+		idZeroF := ctx.GetConstId(ConstIdFloat0)
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+		val2 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src2, instr.Literal, 2)
+
+		// Legacy multiply treats a zero factor as an exact zero, even against Inf or NaN.
+		anyZero := b.EmitLogicalOr(typeBool, b.EmitFOrdEqual(typeBool, val0, idZeroF), b.EmitFOrdEqual(typeBool, val1, idZeroF))
+		product := b.EmitSelect(typeFloat, anyZero, idZeroF, b.EmitFMul(typeFloat, val0, val1))
+		resF := b.EmitFAdd(typeFloat, product, val2)
+		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
 	case details.Op >= gcnSpec.Vop3OpCubeidF32 && details.Op <= gcnSpec.Vop3OpCubemaF32:
 		x := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		y := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)

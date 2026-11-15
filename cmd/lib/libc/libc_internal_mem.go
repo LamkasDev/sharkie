@@ -13,10 +13,12 @@ import (
 // 0x0000000000028E70
 // __int64 __fastcall malloc_init(__int64)
 func libSceLibcInternal__malloc_init() uintptr {
+	runUserMallocInit()
 	logger.Printf("%-132s %s initialized allocator.\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
 		color.Magenta.Sprint("_malloc_init"),
 	)
+
 	return 0
 }
 
@@ -32,7 +34,6 @@ func libSceLibcInternal_malloc(size uintptr) uintptr {
 		emu.SetErrno(ENOMEM)
 		return 0
 	}
-
 	if logger.LogAlloc {
 		logger.Printf("%-132s %s allocated %s bytes at %s.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
@@ -41,6 +42,7 @@ func libSceLibcInternal_malloc(size uintptr) uintptr {
 			color.Yellow.Sprintf("0x%X", address),
 		)
 	}
+
 	return address
 }
 
@@ -50,7 +52,6 @@ func libSceLibcInternal_memcpy(dst, src, n uintptr) uintptr {
 	if n == 0 {
 		return dst
 	}
-
 	dstSlice := unsafe.Slice((*byte)(unsafe.Pointer(dst)), n)
 	srcSlice := unsafe.Slice((*byte)(unsafe.Pointer(src)), n)
 	copy(dstSlice, srcSlice)
@@ -64,7 +65,6 @@ func libSceLibcInternal_memset(dst, c, n uintptr) uintptr {
 	if n == 0 {
 		return dst
 	}
-
 	dstSlice := unsafe.Slice((*byte)(unsafe.Pointer(dst)), n)
 	fillValue := byte(c)
 	for i := range dstSlice {
@@ -92,7 +92,6 @@ func libSceLibcInternal_free(ptr uintptr) uintptr {
 	if ptr == 0 {
 		return 0
 	}
-
 	if !GlobalGoAllocator.Free(ptr) {
 		logger.Printf("%-132s %s failed freeing untracked pointer %s.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
@@ -124,7 +123,6 @@ func libSceLibcInternal_realloc(ptr, newSize uintptr) uintptr {
 		emu.SetErrno(ENOMEM)
 		return 0
 	}
-
 	if logger.LogAlloc {
 		logger.Printf("%-132s %s reallocated %s to %s (newSize=%s).\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
@@ -134,6 +132,7 @@ func libSceLibcInternal_realloc(ptr, newSize uintptr) uintptr {
 			color.Yellow.Sprintf("0x%X", newSize),
 		)
 	}
+
 	return address
 }
 
@@ -150,7 +149,6 @@ func libSceLibcInternal_reallocalign(ptr, newSize, alignment uintptr) uintptr {
 		emu.SetErrno(EINVAL)
 		return ERR_PTR
 	}
-
 	address := GlobalGoAllocator.ReallocAligned(ptr, newSize, alignment)
 	if address == 0 {
 		logger.Printf("%-132s %s failed due to allocation error.\n",
@@ -160,7 +158,6 @@ func libSceLibcInternal_reallocalign(ptr, newSize, alignment uintptr) uintptr {
 		emu.SetErrno(ENOMEM)
 		return 0
 	}
-
 	if logger.LogAlloc {
 		logger.Printf("%-132s %s reallocated %s to %s (newSize=%s, alignment=%s).\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
@@ -171,6 +168,7 @@ func libSceLibcInternal_reallocalign(ptr, newSize, alignment uintptr) uintptr {
 			color.Yellow.Sprintf("0x%X", alignment),
 		)
 	}
+
 	return address
 }
 
@@ -187,7 +185,6 @@ func libSceLibcInternal_memalign(alignment, size uintptr) uintptr {
 		emu.SetErrno(EINVAL)
 		return ERR_PTR
 	}
-
 	address := GlobalGoAllocator.MallocAligned(size, alignment)
 	if address == 0 {
 		logger.Printf("%-132s %s failed due to allocation error.\n",
@@ -197,7 +194,6 @@ func libSceLibcInternal_memalign(alignment, size uintptr) uintptr {
 		emu.SetErrno(ENOMEM)
 		return 0
 	}
-
 	if logger.LogAlloc {
 		logger.Printf("%-132s %s allocated %s bytes at %s.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
@@ -206,6 +202,7 @@ func libSceLibcInternal_memalign(alignment, size uintptr) uintptr {
 			color.Yellow.Sprintf("0x%X", address),
 		)
 	}
+
 	return address
 }
 
@@ -233,7 +230,6 @@ func libSceLibcInternal_aligned_alloc(alignment, size uintptr) uintptr {
 			return ERR_PTR
 		}
 	}
-
 	address := GlobalGoAllocator.MallocAligned(size, alignment)
 	if address == 0 {
 		logger.Printf("%-132s %s failed due to allocation error.\n",
@@ -243,7 +239,6 @@ func libSceLibcInternal_aligned_alloc(alignment, size uintptr) uintptr {
 		emu.SetErrno(ENOMEM)
 		return 0
 	}
-
 	if logger.LogAlloc {
 		logger.Printf("%-132s %s allocated %s bytes at %s.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
@@ -252,5 +247,6 @@ func libSceLibcInternal_aligned_alloc(alignment, size uintptr) uintptr {
 			color.Yellow.Sprintf("0x%X", address),
 		)
 	}
+
 	return address
 }

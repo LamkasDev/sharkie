@@ -50,6 +50,11 @@ func NewFilesystem() *SharkieFilesystem {
 		panic(err)
 	}
 
+	// Some titles read their package through the devkit host alias instead.
+	if err := shFs.Fs.Mount(shFs.GetUsablePath("/hostapp"), image0Path, true); err != nil {
+		panic(err)
+	}
+
 	// Mount additional directories.
 	download0Path := config.GetGameDownloadDir()
 	if err := os.MkdirAll(download0Path, 0755); err != nil {

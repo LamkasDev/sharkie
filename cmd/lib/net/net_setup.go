@@ -1,11 +1,13 @@
 package net
 
 import (
+	"net/netip"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/net"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
 )
@@ -49,4 +51,35 @@ func libSceNet_sceNetPoolCreate(name Cstring, size uint64, flags int32) uintptr 
 		color.Yellow.Sprintf("0x%X", id),
 	)
 	return uintptr(id)
+}
+
+// 0x00000000000038D0
+// __int64 __fastcall sceNetInetPton(__int64, __int64, __int64)
+func libSceNet_sceNetInetPton(family uintptr, src Cstring, dst uintptr) uintptr {
+	rawAddress := GoString(src)
+	address, err := netip.ParseAddr(rawAddress)
+	result := uintptr(1)
+	switch {
+	case family != NetFamilyInet && family != NetFamilyInet6:
+		result = posix.ERR_PTR
+	case err != nil || address.Zone() != "":
+		result = 0
+	case family == NetFamilyInet && address.Is4():
+		*(*[4]byte)(unsafe.Pointer(dst)) = address.As4()
+	case family == NetFamilyInet6 && address.Is6():
+		*(*[16]byte)(unsafe.Pointer(dst)) = address.As16()
+	default:
+		result = 0
+	}
+	if logger.LogMisc {
+		logger.Printf("%-132s %s parsed %s (family=%s, result=%s).\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceNetInetPton"),
+			color.Blue.Sprint(rawAddress),
+			color.Yellow.Sprintf("0x%X", family),
+			color.Yellow.Sprintf("0x%X", result),
+		)
+	}
+
+	return result
 }

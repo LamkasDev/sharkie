@@ -87,7 +87,13 @@ func libKernel_sys_sceKernelMapDirectMemory(addrPtr uintptr, length uint64, prot
 	if alignment == 0 {
 		alignment = uintptr(MemoryPageSize)
 	}
-	if isFixed && addr != 0 && (addr&(alignment-1)) != 0 {
+
+	// A fixed address only needs page alignment; alignment steers address searches.
+	addrAlignment := alignment
+	if isFixed {
+		addrAlignment = uintptr(MemoryPageSize)
+	}
+	if isFixed && addr != 0 && (addr&(addrAlignment-1)) != 0 {
 		logger.Printf("%-132s %s failed due to invalid fixed address alignment %s.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sceKernelMapDirectMemory"),
@@ -96,8 +102,8 @@ func libKernel_sys_sceKernelMapDirectMemory(addrPtr uintptr, length uint64, prot
 		emu.SetErrno(EINVAL)
 		return ERR_PTR
 	}
-	alignedAddr := addr & ^(alignment - 1)
-	alignedSize := (length + uint64(alignment) - 1) & ^(uint64(alignment) - 1)
+	alignedAddr := addr & ^(addrAlignment - 1)
+	alignedSize := (length + uint64(addrAlignment) - 1) & ^(uint64(addrAlignment) - 1)
 
 	// Get virtual address.
 	allocatedAddr := alignedAddr
@@ -111,9 +117,10 @@ func libKernel_sys_sceKernelMapDirectMemory(addrPtr uintptr, length uint64, prot
 		}
 	}
 	if allocatedAddr == 0 {
-		logger.Printf("%-132s %s failed mapping memory (addrPtr=%s, length=%s, prot=%s, flags=%s, offset=%s, alignment=%s).\n",
+		logger.Printf("%-132s %s failed mapping memory (addr=%s, addrPtr=%s, length=%s, prot=%s, flags=%s, offset=%s, alignment=%s).\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sceKernelMapDirectMemory"),
+			color.Yellow.Sprintf("0x%X", addr),
 			color.Yellow.Sprintf("0x%X", addrPtr),
 			color.Yellow.Sprintf("0x%X", length),
 			color.Blue.Sprint(MemoryProtName(prot)),
