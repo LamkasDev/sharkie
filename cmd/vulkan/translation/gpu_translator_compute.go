@@ -13,6 +13,7 @@ import (
 
 func (t *GpuTranslator) Dispatch(frame uint64, dispatch *gpu.LiverpoolDispatch) {
 	// Wait for all prior draw work before compute reads rendered attachments.
+	t.EndRenderPass()
 	vk.CmdPipelineBarrier(t.commandBuffer.CommandBuffer,
 		vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit),
 		vk.PipelineStageFlags(vk.PipelineStageComputeShaderBit),

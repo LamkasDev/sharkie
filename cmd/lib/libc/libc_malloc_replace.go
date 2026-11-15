@@ -1,9 +1,11 @@
 package libc
 
 import (
+	"encoding/binary"
 	"sync"
 	"unsafe"
 
+	"github.com/LamkasDev/sharkie/cmd/asm"
 	"github.com/LamkasDev/sharkie/cmd/elf"
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	"github.com/LamkasDev/sharkie/cmd/logger"
@@ -168,6 +170,7 @@ func runUserMallocInit() {
 
 		// libc installs operator new/delete before running user_malloc_init.
 		userNew = findUserNewTable(libcParam)
+		defer bindUserAllocatorImports()
 		replace := findUserMallocTable(libcParam)
 		if replace == nil {
 			return
@@ -187,4 +190,65 @@ func runUserMallocInit() {
 // callUserMalloc invokes a replacement allocator entry on the calling guest thread.
 func callUserMalloc(function uintptr, args ...uintptr) uintptr {
 	return emu.GetCurrentThread().CallAndWaitFromStub(function, args...)
+}
+
+// bindUserAllocatorImports points every resolved import of libc's allocation
+// functions straight at the title's replacements, as calls through real libc
+// reach them natively. The HLE stubs stay registered for later bindings, but
+// their per-call guest round trip is far too slow for allocation-heavy titles.
+func bindUserAllocatorImports() {
+	redirects := map[uint64]uintptr{}
+	redirect := func(symbol string, target uintptr) {
+		stub, ok := asm.Stubs[elf.GetSymbolHashIndex("libc", symbol)]
+		if ok && target != 0 {
+			redirects[uint64(stub.Address)] = target
+		}
+	}
+	if replace := userMalloc; replace != nil {
+		redirect("malloc", replace.Malloc)
+		redirect("free", replace.Free)
+		redirect("calloc", replace.Calloc)
+		redirect("realloc", replace.Realloc)
+		redirect("memalign", replace.Memalign)
+		redirect("aligned_alloc", replace.Memalign)
+		redirect("reallocalign", replace.Reallocalign)
+	}
+	if replace := userNew; replace != nil {
+		redirect("_Znwm", replace.New)
+		redirect("_ZnwmRKSt9nothrow_t", replace.NewNothrow)
+		redirect("_Znam", replace.NewArray)
+		redirect("_ZnamRKSt9nothrow_t", replace.NewArrayNothrow)
+		redirect("_ZdlPv", replace.Delete)
+		redirect("_ZdlPvm", replace.Delete)
+		redirect("_ZdlPvRKSt9nothrow_t", replace.DeleteNothrow)
+		redirect("_ZdaPv", replace.DeleteArray)
+		redirect("_ZdaPvm", replace.DeleteArray)
+		redirect("_ZdaPvRKSt9nothrow_t", replace.DeleteArrayNothrow)
+	}
+	if len(redirects) == 0 {
+		return
+	}
+
+	// Rewrite import slots that currently resolve to one of those stubs.
+	manager := emu.GlobalModuleManager
+	manager.ModulesLock.RLock()
+	defer manager.ModulesLock.RUnlock()
+	rebound := 0
+	for _, module := range manager.Modules {
+		for offset := range module.CallerToFunctionName {
+			if offset+8 > uintptr(len(module.Memory)) {
+				continue
+			}
+			slot := module.Memory[offset : offset+8]
+			if target, ok := redirects[binary.LittleEndian.Uint64(slot)]; ok {
+				binary.LittleEndian.PutUint64(slot, uint64(target))
+				rebound++
+			}
+		}
+	}
+	logger.Printf("%-132s %s bound %s allocator imports to the title's replacements.\n",
+		emu.GlobalModuleManager.GetCallSiteText(),
+		color.Magenta.Sprint("_malloc_init"),
+		color.Yellow.Sprintf("%d", rebound),
+	)
 }

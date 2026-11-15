@@ -5,6 +5,7 @@ const (
 	SpvGlslOpRoundEven      = uint32(2)
 	SpvGlslOpTrunc          = uint32(3)
 	SpvGlslOpFAbs           = uint32(4)
+	SpvGlslOpSAbs           = uint32(5)
 	SpvGlslOpFloor          = uint32(8)
 	SpvGlslOpCeil           = uint32(9)
 	SpvGlslOpFract          = uint32(10)

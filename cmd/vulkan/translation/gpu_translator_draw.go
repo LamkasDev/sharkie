@@ -45,20 +45,25 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 		if draw.DbRenderControl.StencilClearEnable() {
 			aspectMask |= vk.ImageAspectFlags(vk.ImageAspectStencilBit)
 		}
-
 		clearValue := vk.ClearValue{}
 		clearValue.SetDepthStencil(math.Float32frombits(draw.DbDepthClearValue), draw.DbStencilClearValue)
 		clearAttachments := []vk.ClearAttachment{{
 			AspectMask: aspectMask,
 			ClearValue: clearValue,
 		}}
+
 		var clearWidth, clearHeight uint32
-		if t.activeSurface != nil {
-			clearWidth = uint32(t.activeSurface.ImageView.Image.FirstDescriptor.Width)
-			clearHeight = uint32(t.activeSurface.ImageView.Image.FirstDescriptor.Height)
-		} else if t.activeDepthSurface != nil {
+		if t.activeDepthSurface != nil {
 			clearWidth = uint32(t.activeDepthSurface.ImageView.Image.FirstDescriptor.Width)
 			clearHeight = uint32(t.activeDepthSurface.ImageView.Image.FirstDescriptor.Height)
+		}
+		if t.activeSurface != nil {
+			colorWidth := uint32(t.activeSurface.ImageView.Image.FirstDescriptor.Width)
+			colorHeight := uint32(t.activeSurface.ImageView.Image.FirstDescriptor.Height)
+			if t.activeDepthSurface == nil {
+				clearWidth, clearHeight = colorWidth, colorHeight
+			}
+			clearWidth, clearHeight = min(clearWidth, colorWidth), min(clearHeight, colorHeight)
 		}
 		clearRects := []vk.ClearRect{{
 			Rect: vk.Rect2D{

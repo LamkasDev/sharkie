@@ -8,6 +8,7 @@ import (
 	"runtime/pprof"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/LamkasDev/cimgui-go-vulkan/backend"
 	glfwvulkanbackend "github.com/LamkasDev/cimgui-go-vulkan/backend/glfwvulkan-backend"
@@ -92,6 +93,7 @@ type GpuTranslator struct {
 	userDataBufferMem     vk.DeviceMemory
 	userDataBufferData    []byte
 	userDataBufferAddress uint64
+	userDataWriteOffset   uint32
 	userDataOffsets       map[uint32]uint32
 
 	// Command pool/buffer for this frame's GPU work.
@@ -109,6 +111,7 @@ type GpuTranslator struct {
 	activeColorSurfaces             [8]*vulkan.VulkanSurface
 	activeDepthSurface              *vulkan.VulkanSurface
 	insideRenderPass                bool
+	activeRenderingKey              renderingKey
 	activePipeline                  vk.Pipeline
 	activeFragmentShader            *spirv.SpirvShader
 	activeGeometryShader            *spirv.SpirvShader
@@ -147,8 +150,10 @@ type GpuTranslator struct {
 	lastProcessedFrame uint64
 	currentGuestFrame  uint64
 
-	// Debug dump state.
+	// Debug dump state; debugDumpActive mirrors debugDumpEnabled for lock-free
+	// checks on hot paths.
 	debugDumpEnabled      bool
+	debugDumpActive       atomic.Bool
 	debugDumpFrame        uint64
 	debugDumpLog          strings.Builder
 	debugDumpShaders      map[common.SpirvShaderKey]bool
@@ -586,6 +591,7 @@ func (t *GpuTranslator) BeforeTranslate() {
 	t.imageDescriptorPool.Reset(t.currentGuestFrame)
 	vulkan.ResetDetilePipelines(t.currentGuestFrame)
 	t.addressTranslationOffset = 0
+	t.resetUserData()
 }
 
 func (t *GpuTranslator) StartCommandBuffer() {
@@ -605,6 +611,7 @@ func (t *GpuTranslator) ensureGpuCommandBuffer() {
 	}
 	t.commandBuffer.Dependencies = previous.Dependencies
 	t.commandBuffer.OnComplete = previous.OnComplete
+	t.commandBuffer.BeforeOutsideRenderPass = t.EndRenderPass
 	vk.BeginCommandBuffer(t.commandBuffer.CommandBuffer, &vk.CommandBufferBeginInfo{
 		SType: vk.StructureTypeCommandBufferBeginInfo,
 		Flags: vk.CommandBufferUsageFlags(vk.CommandBufferUsageOneTimeSubmitBit),

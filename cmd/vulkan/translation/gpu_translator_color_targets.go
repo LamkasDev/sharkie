@@ -87,6 +87,17 @@ func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPi
 	return attachments
 }
 
+// markColorAttachmentsUsed records frame use of the bound color targets when
+// an open render pass continues; their content is already valid.
+func (t *GpuTranslator) markColorAttachmentsUsed(frame uint64, count uint32) {
+	for _, surface := range t.activeColorSurfaces[:count] {
+		if surface == nil {
+			continue
+		}
+		colorAttachmentLoadOp(surface, frame)
+	}
+}
+
 func colorAttachmentLoadOp(surface *vulkan.VulkanSurface, frame uint64) vk.AttachmentLoadOp {
 	loadOp := vk.AttachmentLoadOpLoad
 	if !surface.ContentValid {

@@ -42,7 +42,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	switch details.Op {
 	case gcnSpec.MimgOpGather4Lz, gcnSpec.MimgOpGather4LzO, gcnSpec.MimgOpGather4CLz, gcnSpec.MimgOpGather4CLzO:
 		emitGather4Lz(b, details, ctx, bindingIndex, is1D, is3D, isCubeOrArray)
-	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleO, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
+	case gcnSpec.MimgOpSample, gcnSpec.MimgOpSampleO, gcnSpec.MimgOpSampleLO, gcnSpec.MimgOpSampleLz, gcnSpec.MimgOpSampleB, gcnSpec.MimgOpSampleLzO, gcnSpec.MimgOpSampleC, gcnSpec.MimgOpSampleCLz, gcnSpec.MimgOpSampleCO, gcnSpec.MimgOpSampleCLzO, gcnSpec.MimgOpSampleL, gcnSpec.MimgOpSampleD, gcnSpec.MimgOpSampleCd:
 		idStaticTextures1D := ctx.GetId(BlockContextIdStaticTextures1d)
 		idStaticTextures2D := ctx.GetId(BlockContextIdStaticTextures2d)
 		idStaticTextures3D := ctx.GetId(BlockContextIdStaticTextures3d)
@@ -68,10 +68,10 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		sampledImage2DArray := b.EmitLoad(typeSampledImage2DArray, ptr2DArray)
 
 		// Flags for our supported prefixes.
-		isOffset := details.Op == gcnSpec.MimgOpSampleO || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
+		isOffset := details.Op == gcnSpec.MimgOpSampleO || details.Op == gcnSpec.MimgOpSampleLO || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
 		isBias := details.Op == gcnSpec.MimgOpSampleB
 		isLz := details.Op == gcnSpec.MimgOpSampleLz || details.Op == gcnSpec.MimgOpSampleLzO || details.Op == gcnSpec.MimgOpSampleCLz || details.Op == gcnSpec.MimgOpSampleCLzO
-		isLod := details.Op == gcnSpec.MimgOpSampleL
+		isLod := details.Op == gcnSpec.MimgOpSampleL || details.Op == gcnSpec.MimgOpSampleLO
 		isPcf := details.Op == gcnSpec.MimgOpSampleC || details.Op == gcnSpec.MimgOpSampleCLz || details.Op == gcnSpec.MimgOpSampleCO || details.Op == gcnSpec.MimgOpSampleCLzO
 		isGrad := details.Op == gcnSpec.MimgOpSampleD || details.Op == gcnSpec.MimgOpSampleCd
 		vaddrOffset := uint32(0)
@@ -121,6 +121,18 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 			sampledImage1D, sampledImage2D, sampledImage3D, sampledImage2DArray,
 			coord1D, coord2D, coord3D, coord2DArray,
 			func(imageId, coord SpirvId, resType int) SpirvId {
+				// { lod } - the explicit LOD follows the coordinates.
+				var userLod SpirvId
+				if isLod {
+					numCoords := uint32(3)
+					switch resType {
+					case ResType1D:
+						numCoords = 1
+					case ResType2D:
+						numCoords = 2
+					}
+					userLod = b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+numCoords))
+				}
 				var gradientX, gradientY SpirvId
 				if isGrad {
 					// Both _D and _CD supply gradients before the coordinates.
@@ -197,6 +209,9 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 						if isLz {
 							// If it's an explicit LOD-zero instruction, we don't need to query LOD.
 							lodInt = ctx.GetConstId(ConstIdUint0)
+						} else if isLod {
+							// Offsets are in texels of the explicitly selected mip.
+							lodInt = b.EmitConvertFToS(typeInt, userLod)
 						} else {
 							// Prepare coordinate for OpImageQueryLod (strips array layer for 2DArray if needed).
 							queryCoord := coord
@@ -281,16 +296,6 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 					args = append(args, ctx.GetConstId(ConstIdFloat0))
 				}
 				if isLod {
-					numCoords := uint32(0)
-					switch resType {
-					case ResType1D:
-						numCoords = 1
-					case ResType2D:
-						numCoords = 2
-					case ResType3D, ResType2DArray:
-						numCoords = 3
-					}
-					userLod := b.EmitBitcast(typeFloat, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+vaddrOffset+numCoords))
 					mask |= spec.SpvImageOperandsLodMask
 					args = append(args, userLod)
 				}

@@ -6,17 +6,10 @@ import (
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 )
 
+// ParseFetchShaderInstructions returns the fetch shader's instructions in
+// reverse post-order; the cached slice is shared and must not be modified.
 func ParseFetchShaderInstructions(shader *gcn.GcnShader) []*gcnSpec.Instruction {
-	var instructions []*gcnSpec.Instruction
-	for _, blockId := range shader.Cfg.ReversePostOrder() {
-		block := &shader.Cfg.Blocks[blockId]
-		for i := range block.Instructions {
-			instruction := &block.Instructions[i]
-			instructions = append(instructions, instruction)
-		}
-	}
-
-	return instructions
+	return getResolvePlan(shader).allInstructions
 }
 
 func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint32) uintptr {
@@ -29,10 +22,9 @@ func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint3
 		}
 	}
 
-	for _, blockId := range shader.Cfg.ReversePostOrder() {
-		block := &shader.Cfg.Blocks[blockId]
-		for i := range block.Instructions {
-			instr := &block.Instructions[i]
+	// The plan keeps only scalar and memory instructions, the ones read here.
+	for _, block := range getResolvePlan(shader).blocks {
+		for _, instr := range block.instructions {
 			switch instr.Encoding {
 			case gcnSpec.EncSOP1:
 				applySOP1(shader, instr, &registers)

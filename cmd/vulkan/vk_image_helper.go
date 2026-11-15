@@ -45,6 +45,9 @@ func ImageBarrier(commandBuffer *VulkanCommandBuffer, image *VulkanImage,
 	dstStage vk.PipelineStageFlags,
 	aspectMask vk.ImageAspectFlags,
 ) {
+	// Everything recorded below is invalid inside a render pass.
+	commandBuffer.LeaveRenderPass()
+
 	vk.CmdPipelineBarrier(commandBuffer.CommandBuffer,
 		image.ImageStage, dstStage,
 		0, 0, nil, 0, nil,

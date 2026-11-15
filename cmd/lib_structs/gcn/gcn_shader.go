@@ -3,6 +3,7 @@ package gcn
 import (
 	"fmt"
 	"hash/fnv"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -55,6 +56,10 @@ type GcnShader struct {
 
 	DwordLength uint64
 	Cfg         GcnShaderCfg
+
+	// ResolvePlan caches consumer-derived data for the immutable Cfg; the GPU
+	// translator stores its resource-resolution plan here on first use.
+	ResolvePlan atomic.Value
 }
 
 func NewGcnShader(stage GcnShaderStage, address uintptr) (*GcnShader, error) {

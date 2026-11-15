@@ -27,6 +27,6 @@ func DefaultConfig() Config {
 		RefreshRate:  time.Second / 60,
 		IconPath:     path.Join("winres", "icon.png"),
 		FontPath:     path.Join("data", "JetBrainsMono-Regular.ttf"),
-		DebugMode:    os.Getenv("SHARKIE_VULKAN_VALIDATION") != "0",
+		DebugMode:    os.Getenv("SHARKIE_VULKAN_VALIDATION") == "1",
 	}
 }

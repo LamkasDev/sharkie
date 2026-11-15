@@ -52,7 +52,7 @@ def capture(args):
     perf = None
     with (out / "perf.log").open("wb") as perf_log, (out / "telemetry.jsonl").open("w") as log:
         if args.perf_seconds:
-            perf = subprocess.Popen(["perf", "record", "-B", "-F", "99", "-e", "cycles:u", "--call-graph", "fp",
+            perf = subprocess.Popen(["perf", "record", "-B", "-F", "99", "-e", "cycles:u", "--call-graph", "fp", "--user-callchains",
                                      "-p", str(pid), "-o", str(out / "cpu.data"), "--", "sleep", str(args.perf_seconds)],
                                     stdout=perf_log, stderr=subprocess.STDOUT)
         samples = []

@@ -372,6 +372,9 @@ func (image *VulkanImage) CanCopyToImage(dst *VulkanImage) bool {
 }
 
 func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, dst *VulkanImage, frame uint64) error {
+	// Everything recorded below is invalid inside a render pass.
+	commandBuffer.LeaveRenderPass()
+
 	if !image.CanCopyToImage(dst) {
 		return fmt.Errorf("incompatible image copy formats: %d to %d", image.ImageFormat, dst.ImageFormat)
 	}

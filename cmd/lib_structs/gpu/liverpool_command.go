@@ -3,6 +3,7 @@ package gpu
 import (
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	"github.com/cespare/xxhash"
+	"unsafe"
 )
 
 type LiverpoolCommandType int
@@ -116,10 +117,16 @@ type LiverpoolBindResources struct {
 	LiverpoolBindResourcesInternal
 }
 
+// Hash identifies the walk-time resource state for stream deduplication. The
+// translator fills the context slices later, so they never take part.
 func (z *LiverpoolBindResources) Hash() uint64 {
-	var scratch [2048]byte
-	data, _ := z.AppendHash(scratch[:0])
-	return xxhash.Sum64(data)
+	state := z.LiverpoolBindResourcesInternal
+	state.VertexContext.MubufFormats = nil
+	state.VertexContext.FetchShaderInstructions = nil
+	state.FragmentContext.MubufFormats = nil
+	state.ComputeContext.MubufFormats = nil
+
+	return hashValueBytes(&state)
 }
 
 type LiverpoolBindComputePipeline struct {
@@ -136,30 +143,27 @@ type LiverpoolBindPipeline struct {
 	LiverpoolBindPipelineInternal
 }
 
+// Hash identifies the pipeline state for stream deduplication.
 func (z *LiverpoolBindPipeline) Hash() uint64 {
-	var scratch [2048]byte
-	data, _ := z.AppendHash(scratch[:0])
-	return xxhash.Sum64(data)
+	return hashValueBytes(&z.LiverpoolBindPipelineInternal)
 }
 
 type LiverpoolSetDynamicState struct {
 	LiverpoolSetDynamicStateInternal
 }
 
+// Hash identifies the dynamic state for stream deduplication.
 func (z *LiverpoolSetDynamicState) Hash() uint64 {
-	var scratch [512]byte
-	data, _ := z.AppendHash(scratch[:0])
-	return xxhash.Sum64(data)
+	return hashValueBytes(&z.LiverpoolSetDynamicStateInternal)
 }
 
 type LiverpoolDraw struct {
 	LiverpoolDrawInternal
 }
 
+// Hash identifies the draw parameters for stream deduplication.
 func (z *LiverpoolDraw) Hash() uint64 {
-	var scratch [512]byte
-	data, _ := z.AppendHash(scratch[:0])
-	return xxhash.Sum64(data)
+	return hashValueBytes(&z.LiverpoolDrawInternal)
 }
 
 type LiverpoolDispatch struct {
@@ -200,4 +204,11 @@ func (z *LiverpoolWriteData) Hash() uint64 {
 	var scratch [256]byte
 	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
+}
+
+// hashValueBytes hashes a value's memory. Callers pass values built from
+// zeroed literals, so padding bytes are zero and equal states hash equally;
+// pointer and slice fields would hash by address and must be cleared first.
+func hashValueBytes[T any](value *T) uint64 {
+	return xxhash.Sum64(unsafe.Slice((*byte)(unsafe.Pointer(value)), unsafe.Sizeof(*value)))
 }

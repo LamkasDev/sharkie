@@ -10,6 +10,9 @@ import (
 )
 
 func (image *VulkanImage) DownloadFromVkImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), frame uint64) error {
+	// Everything recorded below is invalid inside a render pass.
+	commandBuffer.LeaveRenderPass()
+
 	image.SyncLock.Lock()
 	defer image.SyncLock.Unlock()
 

@@ -1,23 +1,26 @@
 package translation
 
 import (
-	"maps"
-
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	spirvCommon "github.com/LamkasDev/sharkie/cmd/spirv/common"
 	vk "github.com/goki/vulkan"
 )
 
+// resourceBindingScratch holds one bind's resolved accesses and the bindings
+// they map to, reusing capacity across binds.
 type resourceBindingScratch struct {
 	images  []ResolvedImageAccess
 	buffers []ResolvedBufferAccess
 	memory  []ResolvedMemoryAccess
 
-	layouts             map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding
-	imagesByInstr       map[*gcnSpec.Instruction]ResolvedImageAccess
-	buffersByInstr      map[*gcnSpec.Instruction]ResolvedBufferAccess
-	memoryByInstr       map[*gcnSpec.Instruction]ResolvedMemoryAccess
+	// layouts references each bound shader's static layout; the *Bindings
+	// slices pair every access with its layout entry (zero when it has none).
+	layouts             []map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding
+	layoutEnds          []resourceAccessCounts
+	imageBindings       []spirvCommon.ShaderResourceBinding
+	bufferBindings      []spirvCommon.ShaderResourceBinding
+	memoryBindings      []spirvCommon.ShaderResourceBinding
 	addressTranslations []deviceAddressTranslation
 
 	writes      []vk.WriteDescriptorSet
@@ -25,72 +28,89 @@ type resourceBindingScratch struct {
 	bufferInfos [1]vk.DescriptorBufferInfo
 }
 
-func (s *resourceBindingScratch) init() {
-	if s.layouts != nil {
-		return
-	}
-	s.layouts = make(map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding)
-	s.imagesByInstr = make(map[*gcnSpec.Instruction]ResolvedImageAccess)
-	s.buffersByInstr = make(map[*gcnSpec.Instruction]ResolvedBufferAccess)
-	s.memoryByInstr = make(map[*gcnSpec.Instruction]ResolvedMemoryAccess)
-}
+// init exists for symmetry with reset; the scratch needs no allocation.
+func (s *resourceBindingScratch) init() {}
 
+// reset drops references to instructions, samplers and descriptor backing
+// slices, retaining only capacities for the next bind.
 func (s *resourceBindingScratch) reset() {
-	// Drop references to instructions, samplers and descriptor backing slices,
-	// retaining only capacities for the next draw.
 	clear(s.images)
 	clear(s.buffers)
 	clear(s.memory)
+	clear(s.layouts)
+	s.layoutEnds = s.layoutEnds[:0]
+	clear(s.imageBindings)
+	clear(s.bufferBindings)
+	clear(s.memoryBindings)
 	clear(s.writes)
 	clear(s.imageInfos)
 	clear(s.bufferInfos[:])
 	s.images = s.images[:0]
 	s.buffers = s.buffers[:0]
 	s.memory = s.memory[:0]
+	s.layouts = s.layouts[:0]
+	s.imageBindings = s.imageBindings[:0]
+	s.bufferBindings = s.bufferBindings[:0]
+	s.memoryBindings = s.memoryBindings[:0]
 	s.writes = s.writes[:0]
 	s.imageInfos = s.imageInfos[:0]
 	s.addressTranslations = s.addressTranslations[:0]
-	clear(s.layouts)
-	clear(s.imagesByInstr)
-	clear(s.buffersByInstr)
-	clear(s.memoryByInstr)
 }
 
+// resourceAccessCounts marks where one shader's accesses end in each slice.
+type resourceAccessCounts struct {
+	images, buffers, memory int
+}
+
+// addLayout records a bound shader's static layout without copying it. Each
+// layout follows its shader's resolve, so it owns the accesses appended since
+// the previous layout.
 func (s *resourceBindingScratch) addLayout(layout map[*gcnSpec.Instruction]spirvCommon.ShaderResourceBinding) {
-	maps.Copy(s.layouts, layout)
+	s.layouts = append(s.layouts, layout)
+	s.layoutEnds = append(s.layoutEnds, resourceAccessCounts{len(s.images), len(s.buffers), len(s.memory)})
 }
 
+// resolve appends a shader's resolved accesses and returns its buffer accesses.
 func (s *resourceBindingScratch) resolve(t *GpuTranslator, shader *gcn.GcnShader, userData []uint32) []ResolvedBufferAccess {
 	start := len(s.buffers)
 	s.images, s.buffers, s.memory = t.resolveResourcesInto(shader, userData, s.images, s.buffers, s.memory)
+
 	return s.buffers[start:]
 }
 
+// indexAccesses pairs every resolved access with its own shader's layout
+// entry; accesses without one get a zero binding and are not bound.
 func (s *resourceBindingScratch) indexAccesses() {
-	for _, access := range s.images {
-		s.imagesByInstr[access.Instruction] = access
+	var start resourceAccessCounts
+	for i, layout := range s.layouts {
+		end := s.layoutEnds[i]
+		for _, access := range s.images[start.images:end.images] {
+			s.imageBindings = append(s.imageBindings, layout[access.Instruction])
+		}
+		for _, access := range s.buffers[start.buffers:end.buffers] {
+			s.bufferBindings = append(s.bufferBindings, layout[access.Instruction])
+		}
+		for _, access := range s.memory[start.memory:end.memory] {
+			s.memoryBindings = append(s.memoryBindings, layout[access.Instruction])
+		}
+		start = end
 	}
-	for _, access := range s.buffers {
-		s.buffersByInstr[access.Instruction] = access
+
+	// Accesses resolved after the last layout have no binding.
+	for range s.images[start.images:] {
+		s.imageBindings = append(s.imageBindings, spirvCommon.ShaderResourceBinding{})
 	}
-	for _, access := range s.memory {
-		s.memoryByInstr[access.Instruction] = access
+	for range s.buffers[start.buffers:] {
+		s.bufferBindings = append(s.bufferBindings, spirvCommon.ShaderResourceBinding{})
+	}
+	for range s.memory[start.memory:] {
+		s.memoryBindings = append(s.memoryBindings, spirvCommon.ShaderResourceBinding{})
 	}
 }
 
-func (s *resourceBindingScratch) bindingAddress(instr *gcnSpec.Instruction, binding spirvCommon.ShaderResourceBinding) uintptr {
-	switch binding.Type {
-	case spirvCommon.SpirvShaderResourceTypeBuffer:
-		return s.buffersByInstr[instr].Descriptor.BaseAddress
-	case spirvCommon.SpirvShaderResourceTypeMemory:
-		return s.memoryByInstr[instr].BaseAddress
-	default:
-		return 0
-	}
-}
-
+// prepareWrites sizes the descriptor write and image info backing storage.
 func (s *resourceBindingScratch) prepareWrites() {
-	count := len(s.layouts)
+	count := len(s.images)
 	if cap(s.writes) < count+1 {
 		s.writes = make([]vk.WriteDescriptorSet, 0, count+1)
 	}

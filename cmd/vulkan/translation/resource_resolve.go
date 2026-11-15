@@ -13,19 +13,33 @@ import (
 	"go101.org/nstd"
 )
 
-type resourceBlockState struct {
-	registers gcnSpec.GcnRegisters
-	resolved  bool
+// resolvePlan is a shader's resource-resolution walk: blocks in reverse
+// post-order with only the instructions that update scalar state or access
+// resources, so binds skip vector ALU work.
+type resolvePlan struct {
+	blocks []resolvePlanBlock
+
+	// allInstructions lists every instruction in reverse post-order.
+	allInstructions []*gcnSpec.Instruction
 }
 
-type resourceResolutionScratch struct {
-	states  []resourceBlockState
-	visited []bool
-	order   []int
+type resolvePlanBlock struct {
+	id           int
+	predecessors []int
+	instructions []*gcnSpec.Instruction
 }
 
-var resourceBlockStates = sync.Pool{New: func() any {
-	return new(resourceResolutionScratch)
+// resolveScratch holds per-resolution register states; blocks without
+// instructions share their predecessor's state instead of copying it.
+type resolveScratch struct {
+	entry    gcnSpec.GcnRegisters
+	states   []*gcnSpec.GcnRegisters
+	storage  []gcnSpec.GcnRegisters
+	resolved []bool
+}
+
+var resolveScratchPool = sync.Pool{New: func() any {
+	return new(resolveScratch)
 }}
 
 // ResolveResources simulates scalar SGPR updates and resolves T# descriptors.
@@ -33,49 +47,72 @@ func (t *GpuTranslator) ResolveResources(shader *gcn.GcnShader, userData []uint3
 	return t.resolveResourcesInto(shader, userData, nil, nil, nil)
 }
 
-// resolveResourcesInto appends to binding-owned scratch. Guest memory is read
-// again on every call; only the output storage is reused.
-func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []uint32, imageAccesses []ResolvedImageAccess, bufferAccesses []ResolvedBufferAccess, memoryAccesses []ResolvedMemoryAccess) ([]ResolvedImageAccess, []ResolvedBufferAccess, []ResolvedMemoryAccess) {
-	stageBase := spirvStructs.GcnStageToUserDataOffset[shader.Stage]
-	registers := gcnSpec.GcnRegisters{}
-	for i := range 16 {
-		offset := int(stageBase) + i
-		registers[i] = userData[offset]
+// getResolvePlan returns the shader's cached resolution plan, building it once.
+func getResolvePlan(shader *gcn.GcnShader) *resolvePlan {
+	if plan, ok := shader.ResolvePlan.Load().(*resolvePlan); ok {
+		return plan
 	}
+	n := len(shader.Cfg.Blocks)
+	plan := &resolvePlan{}
+	for _, blockId := range shader.Cfg.ReversePostOrderInto(make([]bool, n), nil) {
+		block := &shader.Cfg.Blocks[blockId]
+		planBlock := resolvePlanBlock{id: blockId, predecessors: block.Predecessors}
+		for i := range block.Instructions {
+			plan.allInstructions = append(plan.allInstructions, &block.Instructions[i])
+			switch block.Instructions[i].Encoding {
+			case gcnSpec.EncSOP1, gcnSpec.EncSOP2, gcnSpec.EncSOPC, gcnSpec.EncSOPK,
+				gcnSpec.EncSMRD, gcnSpec.EncMIMG, gcnSpec.EncMUBUF, gcnSpec.EncMTBUF:
+				planBlock.instructions = append(planBlock.instructions, &block.Instructions[i])
+			}
+		}
+		plan.blocks = append(plan.blocks, planBlock)
+	}
+	shader.ResolvePlan.Store(plan)
 
-	scratch := resourceBlockStates.Get().(*resourceResolutionScratch)
+	return plan
+}
+
+// resolveResourcesInto walks the shader's plan from the bind's user data,
+// appending every resolved image, buffer and memory access.
+func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []uint32, imageAccesses []ResolvedImageAccess, bufferAccesses []ResolvedBufferAccess, memoryAccesses []ResolvedMemoryAccess) ([]ResolvedImageAccess, []ResolvedBufferAccess, []ResolvedMemoryAccess) {
+	plan := getResolvePlan(shader)
+	scratch := resolveScratchPool.Get().(*resolveScratch)
+	defer resolveScratchPool.Put(scratch)
+	stageBase := spirvStructs.GcnStageToUserDataOffset[shader.Stage]
+	entryRegisters := &scratch.entry
+	*entryRegisters = gcnSpec.GcnRegisters{}
+	copy(entryRegisters[:16], userData[stageBase:stageBase+16])
+
 	n := len(shader.Cfg.Blocks)
 	if cap(scratch.states) < n {
-		scratch.states = make([]resourceBlockState, n)
-		scratch.visited = make([]bool, n)
-		scratch.order = make([]int, 0, n)
+		scratch.states = make([]*gcnSpec.GcnRegisters, n)
+		scratch.storage = make([]gcnSpec.GcnRegisters, n)
+		scratch.resolved = make([]bool, n)
 	}
-	states := scratch.states[:n]
-	for i := range states {
-		states[i].resolved = false
-	}
-	defer resourceBlockStates.Put(scratch)
-	entryRegisters := registers
-	scratch.order = shader.Cfg.ReversePostOrderInto(scratch.visited[:n], scratch.order)
-	for _, blockId := range scratch.order {
-		block := &shader.Cfg.Blocks[blockId]
-		registers = entryRegisters
-
+	states, resolved := scratch.states[:n], scratch.resolved[:n]
+	clear(resolved)
+	for _, block := range plan.blocks {
 		// RPO can visit a loop exit before its body. Inherit a predecessor's
 		// state, never the state of an unrelated block visited immediately
 		// before this one. Ignore backedges not yet evaluated in this pass.
-		for _, predecessor := range block.Predecessors {
-			if states[predecessor].resolved {
-				registers = states[predecessor].registers
+		base := entryRegisters
+		for _, predecessor := range block.predecessors {
+			if resolved[predecessor] {
+				base = states[predecessor]
 				break
 			}
 		}
-		for i := range block.Instructions {
-			instr := &block.Instructions[i]
-			imageAccesses, bufferAccesses, memoryAccesses = t.resolveResourcesIns(shader, instr, &registers, imageAccesses, bufferAccesses, memoryAccesses)
+		if len(block.instructions) != 0 {
+			registers := &scratch.storage[block.id]
+			*registers = *base
+			for _, instr := range block.instructions {
+				imageAccesses, bufferAccesses, memoryAccesses = t.resolveResourcesIns(shader, instr, registers, imageAccesses, bufferAccesses, memoryAccesses)
+			}
+			base = registers
 		}
-		states[blockId] = resourceBlockState{registers: registers, resolved: true}
+		states[block.id], resolved[block.id] = base, true
 	}
+	clear(states)
 
 	return imageAccesses, bufferAccesses, memoryAccesses
 }

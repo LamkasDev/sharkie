@@ -2,7 +2,6 @@ package structs
 
 import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
-	"github.com/cespare/xxhash"
 )
 
 func NewImageDescriptor(dwords []uint32) ImageDescriptor {
@@ -49,12 +48,6 @@ func (z *ImageDescriptor) InferredType() uint8 {
 	}
 
 	return z.Type
-}
-
-func (z *ImageDescriptor) Hash() uint64 {
-	var scratch [512]byte
-	data, _ := z.AppendHash(scratch[:0])
-	return xxhash.Sum64(data)
 }
 
 func (z *ImageDescriptor) ViewHash() uint64 {

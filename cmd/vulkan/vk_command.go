@@ -14,6 +14,18 @@ type VulkanCommandBuffer struct {
 	OnComplete    []func()
 	Submitted     bool
 	HostOnly      bool
+
+	// BeforeOutsideRenderPass lets the recorder close an open render pass
+	// before helpers record commands that are invalid inside one.
+	BeforeOutsideRenderPass func()
+}
+
+// LeaveRenderPass closes the recorder's open render pass, if any, before a
+// transfer, compute or barrier command is recorded.
+func (commandBuffer *VulkanCommandBuffer) LeaveRenderPass() {
+	if commandBuffer.BeforeOutsideRenderPass != nil {
+		commandBuffer.BeforeOutsideRenderPass()
+	}
 }
 
 func CreateCommandBuffer(handles *VulkanHandles) (*VulkanCommandBuffer, error) {

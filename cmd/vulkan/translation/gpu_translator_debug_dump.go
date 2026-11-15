@@ -15,7 +15,9 @@ import (
 )
 
 func (t *GpuTranslator) recordFailureProgress(bind *gpu.LiverpoolBindResources) {
+	t.EndRenderPass()
 	t.failureProgressLabels = append(t.failureProgressLabels, fmt.Sprintf("VS=0x%X FS=0x%X GS=0x%X CS=0x%X UserData=%d", bind.VertexShaderAddress, bind.FragmentShaderAddress, bind.GeometryShaderAddress, bind.ComputeShaderAddress, bind.UserDataHash))
+
 	// This marker executes only after earlier draws/dispatches have finished.
 	// Coherent host memory remains readable when waiting returns DEVICE_LOST.
 	vk.CmdPipelineBarrier(t.commandBuffer.CommandBuffer, vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), vk.PipelineStageFlags(vk.PipelineStageTransferBit), 0, 0, nil, 0, nil, 0, nil)
@@ -122,6 +124,7 @@ func (t *GpuTranslator) EnableDebugDump(frame uint64) {
 	t.debugDumpMutex.Lock()
 	defer t.debugDumpMutex.Unlock()
 	t.debugDumpEnabled = true
+	t.debugDumpActive.Store(true)
 	t.debugDumpFrame = frame
 	t.debugDumpLog.Reset()
 	t.debugDumpShaders = make(map[spirvCommon.SpirvShaderKey]bool)
@@ -132,12 +135,12 @@ func (t *GpuTranslator) DisableDebugDump() {
 	t.debugDumpMutex.Lock()
 	defer t.debugDumpMutex.Unlock()
 	t.debugDumpEnabled = false
+	t.debugDumpActive.Store(false)
 }
 
+// IsDebugDumpEnabled reports whether the current frame records a debug dump.
 func (t *GpuTranslator) IsDebugDumpEnabled() bool {
-	t.debugDumpMutex.Lock()
-	defer t.debugDumpMutex.Unlock()
-	return t.debugDumpEnabled
+	return t.debugDumpActive.Load()
 }
 
 func (t *GpuTranslator) LogDebug(format string, args ...any) {
@@ -153,6 +156,7 @@ func (t *GpuTranslator) GetAndClearDebugDump() (string, uint64) {
 	t.debugDumpMutex.Lock()
 	defer t.debugDumpMutex.Unlock()
 	t.debugDumpEnabled = false
+	t.debugDumpActive.Store(false)
 	frame := t.debugDumpFrame
 	res := t.debugDumpLog.String()
 	t.debugDumpLog.Reset()

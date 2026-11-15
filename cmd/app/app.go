@@ -144,8 +144,7 @@ func RunApplication() error {
 	for {
 		select {
 		case <-exitC:
-			GlobalApplication.Renderer.RingWorkSource.IsClosing.Store(true)
-			close(GlobalApplication.Renderer.RingWorkSource.Channel)
+			GlobalApplication.Renderer.RingWorkSource.Close()
 			GlobalApplication.Renderer.FrameSource.IsClosing.Store(true)
 			close(GlobalApplication.Renderer.FrameSource.Channel)
 			<-consumeRingWorkDone

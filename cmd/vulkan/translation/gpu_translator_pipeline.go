@@ -17,14 +17,49 @@ import (
 	"github.com/gookit/color"
 )
 
+// BindPipeline binds a draw's targets and graphics pipeline. When binding
+// fails or the pipeline only handles metadata, no render pass stays open, so
+// following draws are skipped rather than run with a stale pipeline.
 func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) {
+	if t.bindPipeline(frame, bind) {
+		return
+	}
+	t.EndRenderPass()
+	t.activePipeline = vk.NullPipeline
+}
+
+// renderingKey identifies the attachments and area of an open render pass.
+type renderingKey struct {
+	colorViews    [8]vk.ImageView
+	depthView     vk.ImageView
+	width, height uint32
+}
+
+// attachmentsInitialized reports whether every target already holds valid
+// content, so continuing a render pass skips no load-op clear.
+func attachmentsInitialized(bind *gpu.LiverpoolBindPipeline, colors [8]*vulkan.VulkanSurface, depth *vulkan.VulkanSurface) bool {
+	for _, surface := range colors {
+		if surface != nil && !surface.ContentValid {
+			return false
+		}
+	}
+	if depth == nil {
+		return true
+	}
+	needsDepth := bind.DbDepthControl.ZEnable() || bind.DbDepthControl.ZWriteEnable() || bind.DbRenderControl.DepthClearEnable()
+	needsStencil := bind.DbDepthControl.StencilEnable() || bind.DbRenderControl.StencilClearEnable()
+
+	return (!needsDepth || depth.DepthContentValid) && (!needsStencil || depth.StencilContentValid)
+}
+
+func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) bool {
 	t.activeCbMode = bind.RtColorControl.Mode()
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, [8]*vulkan.VulkanSurface{})
 	t.activeColorExportAlphaMask = colorExportAlphaMask(bind)
 	rtAddress := bind.ColorTargets[0].Base.Address()
 	dbAddress := bind.DbZWriteBase.Address()
 	if t.activeCbMode == reg.CbModeFmaskDecompress {
-		return
+		return false
 	}
 
 	// Handle depth surface.
@@ -54,7 +89,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 			Depth: 1, Pitch: uint16(dbWidth),
 		}, 0)
 		if err != nil {
-			return
+			return false
 		}
 		dbWidth = uint32(depthSurface.ImageView.Image.FirstDescriptor.Width)
 		dbHeight = uint32(depthSurface.ImageView.Image.FirstDescriptor.Height)
@@ -69,7 +104,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	// Bind target 0 separately because it supplies the primary pipeline extent.
 	colorSurface, err := t.bindPrimaryColorTarget(frame, bind)
 	if err != nil {
-		return
+		return false
 	}
 	rtWidth, rtHeight := dbWidth, dbHeight
 	if colorSurface != nil {
@@ -80,17 +115,22 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	if err != nil {
 		panic(err)
 	}
+	if depthSurface != nil {
+		rtWidth, rtHeight = min(rtWidth, dbWidth), min(rtHeight, dbHeight)
+	}
+
+	// Handle metadata surfaces and masks.
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, t.activeColorSurfaces)
 	t.activeColorTargetMask = bind.RtTargetMask
 	t.trackColorCmasks(bind)
 	if rtWidth == 0 || rtHeight == 0 {
 		t.EndRenderPass()
 		t.activePipeline = vk.NullPipeline
-		return
+		return false
 	}
 	t.activePrimType = bind.PrimType
 	if t.handleColorMetadata(frame, bind) {
-		return
+		return false
 	}
 
 	// Get or create framebuffer.
@@ -114,7 +154,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	}
 	fb, err := t.GetFramebuffer(fbRequest)
 	if err != nil {
-		return
+		return false
 	}
 
 	// Gather shaders.
@@ -123,14 +163,14 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	if t.activeVertexShader != nil {
 		vsModule, err = t.GetShaderModule(t.activeVertexShaderKey, t.activeVertexShader)
 		if err != nil {
-			return
+			return false
 		}
 		vertexShaderKey = t.activeVertexShaderKey
 	}
 	if t.activeFragmentShader != nil {
 		psModule, err = t.GetShaderModule(t.activeFragmentShaderKey, t.activeFragmentShader)
 		if err != nil {
-			return
+			return false
 		}
 		fragmentShaderKey = t.activeFragmentShaderKey
 	}
@@ -138,25 +178,25 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	if bind.PrimType == 17 { // RECTLIST
 		tcsModule, err = t.GetRectlistTescShader()
 		if err != nil {
-			return
+			return false
 		}
 		tesModule, err = t.GetRectlistTeseShader()
 		if err != nil {
-			return
+			return false
 		}
 	} else if bind.PrimType == 19 { // QUADLIST
 		tcsModule, err = t.GetQuadlistTescShader()
 		if err != nil {
-			return
+			return false
 		}
 		tesModule, err = t.GetRectlistTeseShader()
 		if err != nil {
-			return
+			return false
 		}
 	} else if t.activeGeometryShader != nil {
 		gsModule, err = t.GetShaderModule(t.activeGeometryShaderKey, t.activeGeometryShader)
 		if err != nil {
-			return
+			return false
 		}
 	}
 
@@ -219,8 +259,25 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		GraphicsPipelineKey: key,
 	})
 	if err != nil {
-		return
+		return false
 	}
+
+	// Keep drawing in the open render pass when the attachments are unchanged
+	// and need no load-op clears; restarting it per draw forces barriers.
+	passKey := renderingKey{colorViews: fb.ColorViews, depthView: fb.DepthView, width: rtWidth, height: rtHeight}
+	if t.insideRenderPass && passKey == t.activeRenderingKey && attachmentsInitialized(bind, t.activeColorSurfaces, depthSurface) {
+		t.markColorAttachmentsUsed(frame, vulkan.ColorAttachmentCount(fb.ColorFormats))
+		if depthSurface != nil {
+			depthStencilLoadOps(depthSurface, frame, bind.DbDepthControl, bind.DbRenderControl)
+		}
+		if pipeline != t.activePipeline {
+			vk.CmdBindPipeline(t.commandBuffer.CommandBuffer, vk.PipelineBindPointGraphics, pipeline)
+			t.activePipeline = pipeline
+		}
+
+		return true
+	}
+	t.EndRenderPass()
 
 	// Prepare rendering info.
 	renderingInfo := &vk.RenderingInfo{
@@ -267,6 +324,7 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	vk.CmdBindPipeline(t.commandBuffer.CommandBuffer, vk.PipelineBindPointGraphics, pipeline)
 
 	t.insideRenderPass = true
+	t.activeRenderingKey = passKey
 	t.activePipeline = pipeline
 
 	if logger.LogRenderer {
@@ -277,6 +335,8 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 			rtAddress, bind.ColorTargets[0].Pitch, rtWidth, rtHeight,
 		)
 	}
+
+	return true
 }
 
 func (t *GpuTranslator) BindComputePipeline(frame uint64, bind *gpu.LiverpoolBindComputePipeline) {

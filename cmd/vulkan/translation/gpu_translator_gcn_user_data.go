@@ -31,12 +31,14 @@ func (t *GpuTranslator) UpdateUserDataBuffers(stream *gpu.LiverpoolCommandStream
 		}
 	}
 
-	// Reset offsets and map the user data buffer.
-	clear(t.userDataOffsets)
-	offset := uint32(0)
-
-	// Create buffers for new active hashes.
+	// Append after earlier streams of this ring work: the compute and graphics
+	// streams share one command buffer, so both read the buffer when it runs.
+	offset := t.userDataWriteOffset
 	for _, hash := range activeHashes {
+		if _, ok := t.userDataOffsets[hash]; ok {
+			continue
+		}
+
 		// Get contents from global state.
 		contents, ok := gpu.GetUserDataSnapshot(hash)
 		if !ok {
@@ -53,6 +55,7 @@ func (t *GpuTranslator) UpdateUserDataBuffers(stream *gpu.LiverpoolCommandStream
 		copy(t.userDataBufferData[offset:], unsafe.Slice((*byte)(unsafe.Pointer(&contents[0])), size))
 		t.userDataOffsets[hash] = offset
 		offset += size
+		t.userDataWriteOffset = offset
 
 		/* logger.Printf("[%s] Created user data with hash %s (vtx=%x, frag=%x, cmp=%x).\n",
 			color.Blue.Sprint("GPU"),
@@ -62,4 +65,12 @@ func (t *GpuTranslator) UpdateUserDataBuffers(stream *gpu.LiverpoolCommandStream
 			contents[gpu.UserDataOffsetCompute:gpu.UserDataOffsetCompute+16],
 		) */
 	}
+}
+
+// resetUserData starts a ring work's user data uploads at the buffer start.
+func (t *GpuTranslator) resetUserData() {
+	t.userDataBuffersMutex.Lock()
+	defer t.userDataBuffersMutex.Unlock()
+	t.userDataWriteOffset = 0
+	clear(t.userDataOffsets)
 }

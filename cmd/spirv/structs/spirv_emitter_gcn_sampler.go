@@ -1,7 +1,5 @@
 package structs
 
-import "github.com/cespare/xxhash"
-
 func NewSamplerDescriptor(dwords []uint32) *SamplerDescriptor {
 	rawLodBias := int32(dwords[2] & 0x1FFF)
 	if (rawLodBias & 0x1000) != 0 {
@@ -43,10 +41,4 @@ func NewSamplerDescriptor(dwords []uint32) *SamplerDescriptor {
 		BorderColorPtr:  uint16(dwords[3] & 0xFFF),
 		BorderColorType: uint8((dwords[3] >> 30) & 0x3),
 	}
-}
-
-func (z *SamplerDescriptor) Hash() uint64 {
-	var scratch [512]byte
-	data, _ := z.AppendHash(scratch[:0])
-	return xxhash.Sum64(data)
 }
