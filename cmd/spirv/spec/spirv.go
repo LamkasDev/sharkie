@@ -28,6 +28,7 @@ const (
 	SpvCapGroupNonUniformBallot               = uint32(64)
 	SpvCapGroupNonUniformShuffle              = uint32(65)
 	SpvCapSubgroupBallotKHR                   = uint32(4423)
+	SpvCapSignedZeroInfNanPreserve            = uint32(4466)
 	SpvCapShaderNonUniform                    = uint32(5301)
 	SpvCapRuntimeDescriptorArray              = uint32(5302)
 	SpvCapSampledImageArrayNonUniformIndexing = uint32(5307)
@@ -88,6 +89,8 @@ const (
 	SpvExecModeEarlyFragmentTests = uint32(9)
 	SpvExecModeDepthReplacing     = uint32(12)
 	SpvExecModeLocalSize          = uint32(17)
+
+	SpvExecModeSignedZeroInfNanPreserve = uint32(4461)
 )
 
 // SPIR-V storage classes.

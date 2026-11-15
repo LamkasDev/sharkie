@@ -17,4 +17,8 @@ func RegisterUserServiceStubs() {
 	elf.RegisterStub("libSceUserService", "sceUserServiceGetUserName", libSceUserService_sceUserServiceGetUserName)
 	elf.RegisterStub("libSceUserService", "sceUserServiceGetUserColor", libSceUserService_sceUserServiceGetUserColor)
 	elf.RegisterStub("libSceUserService", "sceUserServiceGetLoginUserIdList", libSceUserService_sceUserServiceGetLoginUserIdList)
+
+	// NP toolkit event functions.
+	elf.RegisterStub("libSceUserServiceForNpToolkit", "sceUserServiceRegisterEventCallback", libSceUserService_sceUserServiceRegisterEventCallback)
+	elf.RegisterStub("libSceUserServiceForNpToolkit", "sceUserServiceUnregisterEventCallback", libSceUserService_sceUserServiceUnregisterEventCallback)
 }

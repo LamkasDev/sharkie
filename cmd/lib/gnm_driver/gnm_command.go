@@ -72,7 +72,7 @@ func libSceGnmDriver_sceGnmSubmitCommandBuffersForWorkload(workloadId, count uin
 		)
 		return SCE_GNM_ERROR_INVALID_VALUE
 	}
-	GlobalLiverpool.SubmitCommandBuffers(buffers)
+	GlobalLiverpool.SubmitCommandBuffers(withFrameInitSequence(buffers))
 
 	if logger.LogGraphics {
 		logger.Printf("%-132s %s submitted %s indirect buffers.\n",
@@ -169,7 +169,7 @@ func libSceGnmDriver_sceGnmSubmitAndFlipCommandBuffersForWorkload(workloadId, co
 		)
 		return SCE_GNM_ERROR_INVALID_VALUE
 	}
-	GlobalLiverpool.SubmitCommandBuffers(buffers)
+	GlobalLiverpool.SubmitCommandBuffers(withFrameInitSequence(buffers))
 
 	if logger.LogGraphics {
 		logger.Printf("%-132s %s submitted %s indirect buffers and requested flip.\n",
@@ -237,8 +237,9 @@ func libSceGnmDriver_sceGnmRequestFlipAndSubmitDoneForWorkload(ctxPtr, dcbPtr, r
 		)
 		return SCE_GNM_ERROR_INVALID_VALUE
 	}
-	GlobalLiverpool.SubmitCommandBuffers(buffers)
+	GlobalLiverpool.SubmitCommandBuffers(withFrameInitSequence(buffers))
 	GlobalLiverpool.WaitIdleFinish()
+	markFrameInitPending()
 
 	if logger.LogGraphics {
 		logger.Printf("%-132s %s requested flip and signaled done.\n",

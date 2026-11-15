@@ -37,6 +37,10 @@ func RegisterNpManagerStubs() {
 	elf.RegisterStub("libSceNpManager", "sceNpNotifyPlusFeature", libSceNpManager_stub)
 	elf.RegisterStub("libSceNpManager", "sceNpSetNpTitleId", libSceNpManager_stub)
 	elf.RegisterStub("libSceNpManager", "sceNpInGameMessageInitialize", libSceNpManager_stub)
+
+	elf.RegisterStub("libSceNpManagerForToolkit", "sceNpRegisterStateCallbackForToolkit", libSceNpManager_stub)
+	elf.RegisterStub("libSceNpManagerForToolkit", "sceNpUnregisterStateCallbackForToolkit", libSceNpManager_stub)
+	elf.RegisterStub("libSceNpManagerForToolkit", "sceNpCheckCallbackForLib", libSceNpManager_stub)
 }
 
 func libSceNpManager_stub() uintptr {

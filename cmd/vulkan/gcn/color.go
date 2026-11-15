@@ -90,7 +90,8 @@ func ColorBufferHeight(pitch reg.CbColorPitch, sliceReg uint32) uint32 {
 
 func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numFormat uint32, compSwap uint32) []float32 {
 	if compSwap != 0 && dataFormat != gcn.GcnDataFormat2_10_10_10 &&
-		dataFormat != gcn.GcnDataFormat8_8_8_8 && dataFormat != gcn.GcnDataFormat16_16_16_16 {
+		dataFormat != gcn.GcnDataFormat8_8_8_8 && dataFormat != gcn.GcnDataFormat16_16_16_16 &&
+		dataFormat != gcn.GcnDataFormat4_4_4_4 {
 		panic(fmt.Sprintf("unhandled comp swap %d for format %d", compSwap, dataFormat))
 	}
 
@@ -177,6 +178,16 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		if numFormat == gcn.GcnNumFormatSnormOgl || numFormat == gcn.GcnNumFormatSrgb {
 			r, g, b = srgbToLinear(r), srgbToLinear(g), srgbToLinear(b)
 		}
+	case gcn.GcnDataFormat4_4_4_4:
+		// The clear word is in memory order; R4G4B4A4 holds A, B, G, R
+		// from the lowest nibble, independent of the target's swap mode.
+		if numFormat != gcn.GcnNumFormatUnorm {
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
+		}
+		a = float32(word0&0xF) / 15.0
+		b = float32((word0>>4)&0xF) / 15.0
+		g = float32((word0>>8)&0xF) / 15.0
+		r = float32((word0>>12)&0xF) / 15.0
 	case gcn.GcnDataFormat16_16_16_16:
 		switch numFormat {
 		case gcn.GcnNumFormatSfloat:

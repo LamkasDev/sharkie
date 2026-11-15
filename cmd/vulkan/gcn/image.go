@@ -93,9 +93,12 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 	if numFormat == gcn.GcnNumFormatConvertToDepthPls {
 		return TranslateGcnDepthFormat(dataFormat)
 	}
+	// R4G4B4A4 stores A, B, G, R from the lowest nibble, which is exactly
+	// the reversed (STD_REV) 4_4_4_4 layout, so that swap needs no remapping.
+	reversed4444 := dataFormat == gcn.GcnDataFormat4_4_4_4 && compSwap == 2
 	if compSwap != 0 && dataFormat != gcn.GcnDataFormat8_8_8_8 &&
 		dataFormat != gcn.GcnDataFormat10_10_10_2 && dataFormat != gcn.GcnDataFormat2_10_10_10 &&
-		!ColorExportRedBlueSwap(uint32(dataFormat), compSwap) {
+		!ColorExportRedBlueSwap(uint32(dataFormat), compSwap) && !reversed4444 {
 		panic(fmt.Sprintf("unhandled comp swap %d for format %d", compSwap, dataFormat))
 	}
 

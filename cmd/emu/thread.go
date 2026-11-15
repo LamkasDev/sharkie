@@ -174,9 +174,10 @@ func (t *Thread) SetupFake() {
 	sys_struct.SetTlsSlot(asm.PlaystationTlsSlot, uintptr(unsafe.Pointer(t.Tcb)))
 }
 
-// CallAndWait creates a new goroutine, calls a function at specified address and waits until it finishes.
+// CallAndWait calls a guest function on a new locked goroutine and returns its result.
 // The stack it returns on is guaranteed to be safe even after guest execution.
-func (t *Thread) CallAndWait(funcAddr uintptr, arg uintptr) {
+func (t *Thread) CallAndWait(funcAddr uintptr, arg uintptr) uintptr {
+	var ret uintptr
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		runtime.LockOSThread()
@@ -186,10 +187,12 @@ func (t *Thread) CallAndWait(funcAddr uintptr, arg uintptr) {
 
 		t.Setup()
 		asm.GuestEnter()
-		asm.Call(funcAddr, t.Stack.CurrentPointer, arg, 0, 0)
+		ret = asm.Call(funcAddr, t.Stack.CurrentPointer, arg, 0, 0)
 		asm.GuestLeave()
 	})
 	wg.Wait()
+
+	return ret
 }
 
 // CallAndWaitFromStub creates a new goroutine, calls a function at specified address and waits until it finishes.

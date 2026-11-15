@@ -8,6 +8,7 @@ import (
 )
 
 func RegisterNetCtlStubs() {
+	// Setup functions.
 	elf.RegisterStub("libSceNetCtl", "sceNetCtlTerm", libSceNetCtl_stub)
 	elf.RegisterStub("libSceNetCtl", "sceNetCtlGetNatInfo", libSceNetCtl_stub)
 	elf.RegisterStub("libSceNetCtl", "sceNetCtlGetInfo", libSceNetCtl_sceNetCtlGetInfo)
@@ -17,6 +18,11 @@ func RegisterNetCtlStubs() {
 	elf.RegisterStub("libSceNetCtl", "sceNetCtlRegisterCallback", libSceNetCtl_sceNetCtlRegisterCallback)
 	elf.RegisterStub("libSceNetCtl", "sceNetCtlInit", libSceNetCtl_stub)
 	elf.RegisterStub("libSceNetCtl", "sceNetCtlGetState", libSceNetCtl_sceNetCtlGetState)
+
+	// NP toolkit setup functions.
+	elf.RegisterStub("libSceNetCtlForNpToolkit", "sceNetCtlRegisterCallbackForNpToolkit", libSceNetCtl_sceNetCtlRegisterCallbackForNpToolkit)
+	elf.RegisterStub("libSceNetCtlForNpToolkit", "sceNetCtlUnregisterCallbackForNpToolkit", libSceNetCtl_stub)
+	elf.RegisterStub("libSceNetCtlForNpToolkit", "sceNetCtlCheckCallbackForNpToolkit", libSceNetCtl_stub)
 }
 
 func libSceNetCtl_stub() uintptr {

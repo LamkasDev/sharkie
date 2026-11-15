@@ -227,7 +227,7 @@ func libKernel_sys_evf_wait(handle uintptr, waitPattern uint64, waitMode uint32,
 // __int64 sceKernelPollEventFlag()
 func libKernel_sceKernelPollEventFlag(handle uintptr, waitPattern uint64, waitMode uint32, outPatternPtr uintptr) uintptr {
 	err := libKernel_sys_evf_trywait(handle, waitPattern, waitMode, outPatternPtr)
-	if err == ERR_PTR {
+	if err != 0 {
 		return emu.GetErrno() - SonyErrorOffset
 	}
 
@@ -279,14 +279,14 @@ func libKernel_sys_evf_trywait(handle uintptr, waitPattern uint64, waitMode uint
 			GetEventFlagName(eventFlag),
 		)
 	}
-	return SCE_KERNEL_ERROR_TIMEDOUT
+	return SCE_KERNEL_ERROR_EBUSY
 }
 
 // 0x00000000000232E0
 // __int64 sceKernelSetEventFlag()
 func libKernel_sceKernelSetEventFlag(handle uintptr, bits uint64) uintptr {
 	err := libKernel_sys_evf_set(handle, bits)
-	if err == ERR_PTR {
+	if err != 0 {
 		return emu.GetErrno() - SonyErrorOffset
 	}
 
@@ -324,7 +324,7 @@ func libKernel_sys_evf_set(handle uintptr, bits uint64) uintptr {
 // __int64 sceKernelClearEventFlag()
 func libKernel_sceKernelClearEventFlag(handle uintptr, bits uint64) uintptr {
 	err := libKernel_sys_evf_clear(handle, bits)
-	if err == ERR_PTR {
+	if err != 0 {
 		return emu.GetErrno() - SonyErrorOffset
 	}
 
@@ -361,7 +361,7 @@ func libKernel_sys_evf_clear(handle uintptr, bits uint64) uintptr {
 // __int64 sceKernelDeleteEventFlag()
 func libKernel_sceKernelDeleteEventFlag(handle uintptr, bits uint64) uintptr {
 	err := libKernel_sys_evf_delete(handle, bits)
-	if err == ERR_PTR {
+	if err != 0 {
 		return emu.GetErrno() - SonyErrorOffset
 	}
 

@@ -62,8 +62,8 @@ func libScePosix_pthread_create_name_np(threadPtr uintptr, attrHandlePtr *uintpt
 	}
 
 	go pprof.Do(context.Background(), pprof.Labels("name", thread.Name), func(ctx context.Context) {
-		thread.CallAndWait(entryPoint, arg)
-		thread.Exit(0xDEAD)
+		// Returning from the start routine is an implicit pthread_exit.
+		thread.Exit(thread.CallAndWait(entryPoint, arg))
 	})
 
 	logger.Printf("%-132s %s created thread %s at %s (%s at %s, arg=%s).\n",

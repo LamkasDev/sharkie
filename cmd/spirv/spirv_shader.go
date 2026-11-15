@@ -48,6 +48,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitCapability(spec.SpvCapGroupNonUniformBallot)
 	b.EmitCapability(spec.SpvCapGroupNonUniformShuffle)
 	b.EmitCapability(spec.SpvCapSubgroupBallotKHR)
+	b.EmitCapability(spec.SpvCapSignedZeroInfNanPreserve)
 	b.EmitCapability(spec.SpvCapRuntimeDescriptorArray)
 	b.EmitCapability(spec.SpvCapPhysicalStorageBufferAddresses)
 	b.EmitCapability(spec.SpvCapShaderNonUniform)
@@ -58,6 +59,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitExtension("SPV_KHR_shader_ballot")
 	b.EmitExtension("SPV_EXT_descriptor_indexing")
 	b.EmitExtension("SPV_KHR_non_semantic_info")
+	b.EmitExtension("SPV_KHR_float_controls")
 	typeGLSL := b.EmitExtInstImport("GLSL.std.450")
 	typeDebugPrintf := b.EmitExtInstImport("NonSemantic.DebugPrintf")
 	b.EmitMemoryModel(spec.SpvAddrModelPhysicalStorageBuffer64, spec.SpvMemModelGLSL450)
@@ -440,7 +442,9 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	idMain := b.AllocId()
 	b.EmitEntryPoint(spec.GncStageToSpvExecModel[shader.Stage], idMain, "main", interfaceIds...)
 
-	// Execution modes.
+	// Execution modes. GCN keeps IEEE infinities, NaNs and signed zeros; without
+	// this the driver may fold them away (e.g. clamp(x * +inf) as a step function).
+	b.EmitExecutionMode(idMain, spec.SpvExecModeSignedZeroInfNanPreserve, 32)
 	switch shader.Stage {
 	case GcnShaderStageFragment:
 		b.EmitExecutionMode(idMain, spec.SpvExecModeOriginUpperLeft)

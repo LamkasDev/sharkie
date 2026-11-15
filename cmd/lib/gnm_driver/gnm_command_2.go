@@ -23,6 +23,7 @@ func libSceGnmDriver_sceGnmAreSubmitsAllowed() uintptr {
 func libSceGnmDriver_sceGnmSubmitDone() int64 {
 	// Wait for work to finish.
 	GlobalLiverpool.WaitIdleFinish()
+	markFrameInitPending()
 
 	if logger.LogGraphics {
 		logger.Printf("%-132s %s signaled done.\n",
