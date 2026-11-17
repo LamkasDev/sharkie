@@ -38,6 +38,22 @@ func InitStaticCond(condHandlePtr *uintptr) uintptr {
 	return 0
 }
 
+// ensureStaticCond returns the cond a handle refers to, creating it when the
+// handle still holds the static initializer. The handle is read again under
+// CondLock so racing first users share one cond.
+func ensureStaticCond(condHandlePtr *uintptr) (uintptr, uintptr) {
+	CondLock.Lock()
+	defer CondLock.Unlock()
+	if condAddr := *condHandlePtr; condAddr != PthreadCondInitializer {
+		return condAddr, 0
+	}
+	if err := InitStaticCond(condHandlePtr); err != 0 {
+		return 0, err
+	}
+
+	return *condHandlePtr, 0
+}
+
 func Pthread_cond_init(condHandlePtr, attrHandlePtr *uintptr) uintptr {
 	return libScePosix_pthread_cond_init(condHandlePtr, attrHandlePtr)
 }
@@ -142,13 +158,10 @@ func libScePosix_pthread_cond_broadcast(condHandlePtr *uintptr) uintptr {
 	// Try initializing a cond, if it wasn't initialized yet.
 	condAddr := *condHandlePtr
 	if condAddr == PthreadCondInitializer {
-		CondLock.Lock()
-		if err := InitStaticCond(condHandlePtr); err != 0 {
-			CondLock.Unlock()
+		var err uintptr
+		if condAddr, err = ensureStaticCond(condHandlePtr); err != 0 {
 			return err
 		}
-		CondLock.Unlock()
-		condAddr = *condHandlePtr
 	}
 	cond := (*PthreadCond)(unsafe.Pointer(condAddr))
 
@@ -182,13 +195,10 @@ func libScePosix_pthread_cond_signal(condHandlePtr *uintptr) uintptr {
 	// Try initializing a cond, if it wasn't initialized yet.
 	condAddr := *condHandlePtr
 	if condAddr == PthreadCondInitializer {
-		CondLock.Lock()
-		if err := InitStaticCond(condHandlePtr); err != 0 {
-			CondLock.Unlock()
+		var err uintptr
+		if condAddr, err = ensureStaticCond(condHandlePtr); err != 0 {
 			return err
 		}
-		CondLock.Unlock()
-		condAddr = *condHandlePtr
 	}
 	cond := (*PthreadCond)(unsafe.Pointer(condAddr))
 
@@ -222,19 +232,16 @@ func libScePosix_pthread_cond_wait(condHandlePtr, mutexHandlePtr *uintptr) uintp
 	// Try initializing a cond, if it wasn't initialized yet.
 	condAddr := *condHandlePtr
 	if condAddr == PthreadCondInitializer {
-		CondLock.Lock()
-		if err := InitStaticCond(condHandlePtr); err != 0 {
-			CondLock.Unlock()
+		var err uintptr
+		if condAddr, err = ensureStaticCond(condHandlePtr); err != 0 {
 			return err
 		}
-		CondLock.Unlock()
-		condAddr = *condHandlePtr
 	}
 	cond := (*PthreadCond)(unsafe.Pointer(condAddr))
 	hostCond := GetCond(condAddr)
 
 	// Get wait channel.
-	w := hostCond.WaitChan()
+	waiter := hostCond.Enqueue()
 	atomic.AddInt32(&hostCond.Waiters, 1)
 	defer atomic.AddInt32(&hostCond.Waiters, -1)
 
@@ -250,7 +257,7 @@ func libScePosix_pthread_cond_wait(condHandlePtr, mutexHandlePtr *uintptr) uintp
 			GetCondNameText(cond, condAddr),
 		)
 	}
-	<-w
+	<-waiter.Ch
 	err = Pthread_mutex_lock(mutexHandlePtr)
 	if err != 0 {
 		return err
@@ -275,13 +282,10 @@ func libScePosix_pthread_cond_timedwait(condHandlePtr, mutexHandlePtr *uintptr, 
 	// Try initializing a cond, if it wasn't initialized yet.
 	condAddr := *condHandlePtr
 	if condAddr == PthreadCondInitializer {
-		CondLock.Lock()
-		if err := InitStaticCond(condHandlePtr); err != 0 {
-			CondLock.Unlock()
+		var err uintptr
+		if condAddr, err = ensureStaticCond(condHandlePtr); err != 0 {
 			return err
 		}
-		CondLock.Unlock()
-		condAddr = *condHandlePtr
 	}
 	cond := (*PthreadCond)(unsafe.Pointer(condAddr))
 	hostCond := GetCond(condAddr)
@@ -301,7 +305,7 @@ func libScePosix_pthread_cond_timedwait(condHandlePtr, mutexHandlePtr *uintptr, 
 	}
 
 	// Get wait channel.
-	w := hostCond.WaitChan()
+	waiter := hostCond.Enqueue()
 	atomic.AddInt32(&hostCond.Waiters, 1)
 	defer atomic.AddInt32(&hostCond.Waiters, -1)
 
@@ -318,7 +322,7 @@ func libScePosix_pthread_cond_timedwait(condHandlePtr, mutexHandlePtr *uintptr, 
 		)
 	}
 	select {
-	case <-w:
+	case <-waiter.Ch:
 	case <-time.After(timeout):
 		if logger.LogSyncingFail {
 			logger.Printf("%-132s %s timed out on cond %s.\n",
@@ -326,6 +330,10 @@ func libScePosix_pthread_cond_timedwait(condHandlePtr, mutexHandlePtr *uintptr, 
 				color.Magenta.Sprint("pthread_cond_timedwait"),
 				GetCondNameText(cond, condAddr),
 			)
+		}
+		// A signal that raced the timeout was consumed; report the wakeup.
+		if !hostCond.Remove(waiter) {
+			return Pthread_mutex_lock(mutexHandlePtr)
 		}
 		Pthread_mutex_lock(mutexHandlePtr)
 		return ETIMEDOUT
@@ -354,13 +362,10 @@ func libScePosix_pthread_cond_reltimedwait_np(condHandlePtr, mutexHandlePtr *uin
 	// Try initializing a cond, if it wasn't initialized yet.
 	condAddr := *condHandlePtr
 	if condAddr == PthreadCondInitializer {
-		CondLock.Lock()
-		if err := InitStaticCond(condHandlePtr); err != 0 {
-			CondLock.Unlock()
+		var err uintptr
+		if condAddr, err = ensureStaticCond(condHandlePtr); err != 0 {
 			return err
 		}
-		CondLock.Unlock()
-		condAddr = *condHandlePtr
 	}
 	cond := (*PthreadCond)(unsafe.Pointer(condAddr))
 	hostCond := GetCond(condAddr)
@@ -369,7 +374,7 @@ func libScePosix_pthread_cond_reltimedwait_np(condHandlePtr, mutexHandlePtr *uin
 	timeout := time.Duration(micros) * time.Microsecond
 
 	// Get wait channel.
-	w := hostCond.WaitChan()
+	waiter := hostCond.Enqueue()
 	atomic.AddInt32(&hostCond.Waiters, 1)
 	defer atomic.AddInt32(&hostCond.Waiters, -1)
 
@@ -387,7 +392,7 @@ func libScePosix_pthread_cond_reltimedwait_np(condHandlePtr, mutexHandlePtr *uin
 		)
 	}
 	select {
-	case <-w:
+	case <-waiter.Ch:
 	case <-time.After(timeout):
 		if logger.LogSyncingFail {
 			logger.Printf("%-132s %s timed out on cond %s.\n",
@@ -395,6 +400,10 @@ func libScePosix_pthread_cond_reltimedwait_np(condHandlePtr, mutexHandlePtr *uin
 				color.Magenta.Sprint("pthread_cond_reltimedwait_np"),
 				GetCondNameText(cond, condAddr),
 			)
+		}
+		// A signal that raced the timeout was consumed; report the wakeup.
+		if !hostCond.Remove(waiter) {
+			return Pthread_mutex_lock(mutexHandlePtr)
 		}
 		Pthread_mutex_lock(mutexHandlePtr)
 		return ETIMEDOUT

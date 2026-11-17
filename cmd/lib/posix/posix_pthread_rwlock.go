@@ -6,9 +6,35 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/libc"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
+	. "github.com/LamkasDev/sharkie/cmd/lib_structs/rwlock"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
 )
+
+// ensureStaticRwlock returns the rwlock a handle refers to, creating it when
+// the handle still holds a static initializer. The handle is read again under
+// RwlockLock so racing first users share one rwlock.
+func ensureStaticRwlock(rwlockHandlePtr *uintptr, caller string) (uintptr, uintptr) {
+	RwlockLock.Lock()
+	defer RwlockLock.Unlock()
+	rwlockAddr := *rwlockHandlePtr
+	if rwlockAddr > ThrRwlockDestroyed {
+		return rwlockAddr, 0
+	}
+	if rwlockAddr == ThrRwlockDestroyed {
+		logger.Printf("%-132s %s failed trying to lock destroyed rwlock.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint(caller),
+		)
+
+		return 0, EINVAL
+	}
+	if err := InitStaticRwlock(rwlockHandlePtr); err != 0 {
+		return 0, err
+	}
+
+	return *rwlockHandlePtr, 0
+}
 
 func InitStaticRwlock(rwlockHandlePtr *uintptr) uintptr {
 	rwlockAddr := GlobalGoAllocator.Malloc(PthreadRwlockSize)

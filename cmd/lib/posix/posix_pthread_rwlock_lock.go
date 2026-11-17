@@ -26,21 +26,10 @@ func libScePosix_pthread_rwlock_rdlock(rwlockHandlePtr *uintptr) uintptr {
 	// Try initializing a rwlock, if it wasn't initialized yet.
 	rwlockAddr := *rwlockHandlePtr
 	if rwlockAddr <= ThrRwlockDestroyed {
-		RwlockLock.Lock()
-		if rwlockAddr == ThrMutexDestroyed {
-			logger.Printf("%-132s %s failed trying to lock destroyed rwlock.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("pthread_rwlock_rdlock"),
-			)
-			RwlockLock.Unlock()
-			return EINVAL
-		}
-		if err := InitStaticRwlock(rwlockHandlePtr); err != 0 {
-			RwlockLock.Unlock()
+		var err uintptr
+		if rwlockAddr, err = ensureStaticRwlock(rwlockHandlePtr, "pthread_rwlock_rdlock"); err != 0 {
 			return err
 		}
-		RwlockLock.Unlock()
-		rwlockAddr = *rwlockHandlePtr
 	}
 
 	// Lock the rwlock.
@@ -76,21 +65,10 @@ func libScePosix_pthread_rwlock_wrlock(rwlockHandlePtr *uintptr) uintptr {
 	threadPtr := (uintptr)(unsafe.Pointer(thread.Tcb.Thread))
 	rwlockAddr := *rwlockHandlePtr
 	if rwlockAddr <= ThrRwlockDestroyed {
-		RwlockLock.Lock()
-		if rwlockAddr == ThrMutexDestroyed {
-			logger.Printf("%-132s %s failed trying to lock destroyed rwlock.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("pthread_rwlock_wrlock"),
-			)
-			RwlockLock.Unlock()
-			return EINVAL
-		}
-		if err := InitStaticRwlock(rwlockHandlePtr); err != 0 {
-			RwlockLock.Unlock()
+		var err uintptr
+		if rwlockAddr, err = ensureStaticRwlock(rwlockHandlePtr, "pthread_rwlock_wrlock"); err != 0 {
 			return err
 		}
-		RwlockLock.Unlock()
-		rwlockAddr = *rwlockHandlePtr
 	}
 
 	// Lock the rwlock.

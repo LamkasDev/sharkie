@@ -6,6 +6,7 @@ import (
 
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/libc"
+	. "github.com/LamkasDev/sharkie/cmd/lib_structs/mutex"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
@@ -41,6 +42,30 @@ func InitStaticMutex(mutexHandlePtr *uintptr, initType uintptr) uintptr {
 		color.Yellow.Sprintf("0x%X", mutexAddr),
 	)
 	return 0
+}
+
+// ensureStaticMutex returns the mutex a handle refers to, creating it when
+// the handle still holds a static initializer. Threads racing on a first lock
+// must share one mutex, so the handle is read again under MutexLock.
+func ensureStaticMutex(mutexHandlePtr *uintptr, caller string) (uintptr, uintptr) {
+	MutexLock.Lock()
+	defer MutexLock.Unlock()
+	mutexAddr := *mutexHandlePtr
+	if mutexAddr > ThrMutexDestroyed {
+		return mutexAddr, 0
+	}
+	if mutexAddr == ThrMutexDestroyed {
+		logger.Printf("%-132s %s failed trying to lock destroyed mutex.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint(caller),
+		)
+		return 0, EINVAL
+	}
+	if err := InitStaticMutex(mutexHandlePtr, mutexAddr); err != 0 {
+		return 0, err
+	}
+
+	return *mutexHandlePtr, 0
 }
 
 func Pthread_mutex_init(mutexHandlePtr, attrHandlePtr *uintptr) uintptr {

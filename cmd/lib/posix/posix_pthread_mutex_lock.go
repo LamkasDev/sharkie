@@ -32,21 +32,10 @@ func libScePosix_pthread_mutex_lock(mutexHandlePtr *uintptr) uintptr {
 	threadPtr := (uintptr)(unsafe.Pointer(thread.Tcb.Thread))
 	mutexAddr := *(*uintptr)(unsafe.Pointer(mutexHandlePtr))
 	if mutexAddr <= ThrMutexDestroyed {
-		MutexLock.Lock()
-		if mutexAddr == ThrMutexDestroyed {
-			logger.Printf("%-132s %s failed trying to lock destroyed mutex.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("pthread_mutex_lock"),
-			)
-			MutexLock.Unlock()
-			return EINVAL
-		}
-		if err := InitStaticMutex(mutexHandlePtr, mutexAddr); err != 0 {
-			MutexLock.Unlock()
+		var err uintptr
+		if mutexAddr, err = ensureStaticMutex(mutexHandlePtr, "pthread_mutex_lock"); err != 0 {
 			return err
 		}
-		MutexLock.Unlock()
-		mutexAddr = *mutexHandlePtr
 	}
 
 	// Process special mutex types.
@@ -85,6 +74,7 @@ func libScePosix_pthread_mutex_lock(mutexHandlePtr *uintptr) uintptr {
 		for spinCount > 0 {
 			if hostMutex.TryLock() {
 				mutex.Owner = threadPtr
+				mutex.Count = 1
 				if logger.LogSyncing {
 					logger.Printf("%-132s %s locked mutex %s.\n",
 						emu.GlobalModuleManager.GetCallSiteText(),
@@ -102,6 +92,7 @@ func libScePosix_pthread_mutex_lock(mutexHandlePtr *uintptr) uintptr {
 			runtime.Gosched()
 			if hostMutex.TryLock() {
 				mutex.Owner = threadPtr
+				mutex.Count = 1
 				if logger.LogSyncing {
 					logger.Printf("%-132s %s locked mutex %s.\n",
 						emu.GlobalModuleManager.GetCallSiteText(),
@@ -148,21 +139,10 @@ func libScePosix_pthread_mutex_trylock(mutexHandlePtr *uintptr) uintptr {
 	threadPtr := (uintptr)(unsafe.Pointer(thread.Tcb.Thread))
 	mutexAddr := *mutexHandlePtr
 	if mutexAddr <= ThrMutexDestroyed {
-		MutexLock.Lock()
-		if mutexAddr == ThrMutexDestroyed {
-			logger.Printf("%-132s %s failed trying to lock destroyed mutex.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("pthread_mutex_trylock"),
-			)
-			MutexLock.Unlock()
-			return EINVAL
-		}
-		if err := InitStaticMutex(mutexHandlePtr, mutexAddr); err != 0 {
-			MutexLock.Unlock()
+		var err uintptr
+		if mutexAddr, err = ensureStaticMutex(mutexHandlePtr, "pthread_mutex_trylock"); err != 0 {
 			return err
 		}
-		MutexLock.Unlock()
-		mutexAddr = *mutexHandlePtr
 	}
 
 	// Process special mutex types.
@@ -237,18 +217,10 @@ func libScePosix_pthread_mutex_timedlock(mutexHandlePtr *uintptr, timestamp *Tim
 	threadPtr := (uintptr)(unsafe.Pointer(thread.Tcb.Thread))
 	mutexAddr := *mutexHandlePtr
 	if mutexAddr <= ThrMutexDestroyed {
-		if mutexAddr == ThrMutexDestroyed {
-			logger.Printf("%-132s %s failed trying to unlock destroyed mutex.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("pthread_mutex_timedlock"),
-			)
-			return EINVAL
+		var err uintptr
+		if mutexAddr, err = ensureStaticMutex(mutexHandlePtr, "pthread_mutex_timedlock"); err != 0 {
+			return err
 		}
-		logger.Printf("%-132s %s failed trying to unlock uninitialized mutex.\n",
-			emu.GlobalModuleManager.GetCallSiteText(),
-			color.Magenta.Sprint("pthread_mutex_timedlock"),
-		)
-		return EPERM
 	}
 
 	// Process special mutex types.
@@ -287,6 +259,7 @@ func libScePosix_pthread_mutex_timedlock(mutexHandlePtr *uintptr, timestamp *Tim
 		for spinCount > 0 {
 			if hostMutex.TryLock() {
 				mutex.Owner = threadPtr
+				mutex.Count = 1
 				if logger.LogSyncing {
 					logger.Printf("%-132s %s locked mutex %s.\n",
 						emu.GlobalModuleManager.GetCallSiteText(),
@@ -304,6 +277,7 @@ func libScePosix_pthread_mutex_timedlock(mutexHandlePtr *uintptr, timestamp *Tim
 			runtime.Gosched()
 			if hostMutex.TryLock() {
 				mutex.Owner = threadPtr
+				mutex.Count = 1
 				if logger.LogSyncing {
 					logger.Printf("%-132s %s locked mutex %s.\n",
 						emu.GlobalModuleManager.GetCallSiteText(),
@@ -375,18 +349,10 @@ func libScePosix_pthread_mutex_reltimedlock_np(mutexHandlePtr *uintptr, micros u
 	threadPtr := (uintptr)(unsafe.Pointer(thread.Tcb.Thread))
 	mutexAddr := *mutexHandlePtr
 	if mutexAddr <= ThrMutexDestroyed {
-		if mutexAddr == ThrMutexDestroyed {
-			logger.Printf("%-132s %s failed trying to unlock destroyed mutex.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("pthread_mutex_reltimedlock_np"),
-			)
-			return EINVAL
+		var err uintptr
+		if mutexAddr, err = ensureStaticMutex(mutexHandlePtr, "pthread_mutex_reltimedlock_np"); err != 0 {
+			return err
 		}
-		logger.Printf("%-132s %s failed trying to unlock uninitialized mutex.\n",
-			emu.GlobalModuleManager.GetCallSiteText(),
-			color.Magenta.Sprint("pthread_mutex_reltimedlock_np"),
-		)
-		return EPERM
 	}
 
 	// Process special mutex types.
@@ -425,6 +391,7 @@ func libScePosix_pthread_mutex_reltimedlock_np(mutexHandlePtr *uintptr, micros u
 		for spinCount > 0 {
 			if hostMutex.TryLock() {
 				mutex.Owner = threadPtr
+				mutex.Count = 1
 				if logger.LogSyncing {
 					logger.Printf("%-132s %s locked mutex %s.\n",
 						emu.GlobalModuleManager.GetCallSiteText(),
@@ -442,6 +409,7 @@ func libScePosix_pthread_mutex_reltimedlock_np(mutexHandlePtr *uintptr, micros u
 			runtime.Gosched()
 			if hostMutex.TryLock() {
 				mutex.Owner = threadPtr
+				mutex.Count = 1
 				if logger.LogSyncing {
 					logger.Printf("%-132s %s locked mutex %s.\n",
 						emu.GlobalModuleManager.GetCallSiteText(),

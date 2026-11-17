@@ -82,7 +82,7 @@ type HttpRequest struct {
 	StatusCode                  HttpResponseStatusCode
 	AllHeadersBlob              []byte
 	ResponseContentLength       uint64
-	ResponseContentLengthResult uint64
+	ResponseContentLengthResult uint32
 	ResponseBody                []byte
 	ResponseBodyCursor          uint64
 }

@@ -102,6 +102,7 @@ func libSceHttp_sceHttpSendRequest(requestId uint32, postDataPtr uintptr, size u
 	}
 	request.Lock.Lock()
 	if request.State == HttpRequestStateSending || request.State == HttpRequestStateSent {
+		request.Lock.Unlock()
 		logger.Printf("%-132s %s failed due to already send request.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sceHttpSendRequest"),
@@ -109,6 +110,7 @@ func libSceHttp_sceHttpSendRequest(requestId uint32, postDataPtr uintptr, size u
 		return 0x80431066
 	}
 	if request.State == HttpRequestStateAborted {
+		request.Lock.Unlock()
 		logger.Printf("%-132s %s failed due to aborted request.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("sceHttpSendRequest"),
@@ -163,7 +165,7 @@ func libSceHttp_sceHttpSendRequest(requestId uint32, postDataPtr uintptr, size u
 		var outResHeadersBlob []byte
 		var outResBody []byte
 		var outResContentLength uint64
-		outResContentLengthResult := uint64(0x80431071)
+		outResContentLengthResult := uint32(0x80431071)
 		workerErrno := uint64(0)
 
 		// Create http.Request.
@@ -171,7 +173,7 @@ func libSceHttp_sceHttpSendRequest(requestId uint32, postDataPtr uintptr, size u
 			// Synthesize offline response.
 			outResStatusCode = 0
 			outResContentLength = 0
-			outResContentLengthResult = uint64(0x80431071)
+			outResContentLengthResult = uint32(0x80431071)
 			outResBody = nil
 			outResHeadersBlob = nil
 			workerErrno = 0x80436002
@@ -268,7 +270,6 @@ func libSceHttp_sceHttpSendRequest(requestId uint32, postDataPtr uintptr, size u
 		// Notify sceHttpWaitRequest callers blocked on this request.
 		currentRequest.Cond.Broadcast()
 	}(requestId, plan)
-
 	logger.Printf("%-132s %s sent http request %s (postDataPtr=%s, size=%s).\n",
 		callsiteText,
 		color.Magenta.Sprint("sceHttpSendRequest"),
@@ -276,7 +277,23 @@ func libSceHttp_sceHttpSendRequest(requestId uint32, postDataPtr uintptr, size u
 		color.Yellow.Sprintf("0x%X", postDataPtr),
 		color.Green.Sprint(size),
 	)
-	return 0
+
+	// Skip waiting on non-blocking requests.
+	if request.Settings != nil && request.Settings.NonBlocking {
+		return 0
+	}
+
+	// Blocking requests return once the response arrives, with its error.
+	request.Lock.Lock()
+	defer request.Lock.Unlock()
+	for request.State == HttpRequestStateSending {
+		request.Cond.Wait()
+	}
+	if request.State == HttpRequestStateAborted {
+		return 0x80431080
+	}
+
+	return uintptr(request.LastErrno)
 }
 
 // 0x00000000000123F0
@@ -353,7 +370,7 @@ func libSceHttp_sceHttpGetAllResponseHeaders(requestId uint32, headersPtr *Cstri
 
 // 0x0000000000012220
 // __int64 __fastcall sceHttpGetResponseContentLength(unsigned int, _DWORD *, _QWORD *)
-func libSceHttp_sceHttpGetResponseContentLength(requestId uint32, resultPtr, contentLengthPtr *uint64) uintptr {
+func libSceHttp_sceHttpGetResponseContentLength(requestId uint32, resultPtr *uint32, contentLengthPtr *uint64) uintptr {
 	if resultPtr == nil || contentLengthPtr == nil {
 		logger.Printf("%-132s %s failed due to invalid pointers.\n",
 			emu.GlobalModuleManager.GetCallSiteText(),
