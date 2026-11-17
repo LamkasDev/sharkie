@@ -17,7 +17,7 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 	hash := descriptor.Hash()
 	format, _ := vkGcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, 0)
 	if format == vk.FormatUndefined {
-		return nil, fmt.Errorf("invalid format"), false
+		return nil, fmt.Errorf("image 0x%X has no Vulkan format for data format %d, number format %d", descriptor.BaseAddress, descriptor.DataFormat, descriptor.NumFormat), false
 	}
 
 	// A float texture at a rendered Z32 address reads the depth attachment.
@@ -54,8 +54,10 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 		return view, nil, false
 	}
 	recreated := created || ok
+	// Draws recorded earlier in this ring work may still reference the old
+	// view; destroy it only after the work is submitted.
 	if ok && !t.IsOwnedSurfaceImageView(view) {
-		view.Destroy(t.handles.Device)
+		t.handles.DeferDestroyImageView(view)
 	}
 	if ok {
 		delete(t.imageViews, hash)

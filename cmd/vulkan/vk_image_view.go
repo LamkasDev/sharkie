@@ -1,6 +1,8 @@
 package vulkan
 
 import (
+	"fmt"
+
 	"unsafe"
 
 	gcn2 "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
@@ -55,27 +57,38 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 	if storageLayout {
 		format = StorageImageFormat(format)
 	}
+	// Only array types select layers; others ignore BASE_ARRAY.
 	viewType := vk.ImageViewType2d
-	baseArray := uint32(request.Descriptor.BaseArray)
+	baseArray := uint32(0)
 	layerCount := uint32(1)
 	switch request.Descriptor.InferredType() {
 	case gcn2.GcnImageTypeBuffer, gcn2.GcnImageTypeColor1D:
 		viewType = vk.ImageViewType1d
 	case gcn2.GcnImageTypeColor3D:
 		viewType = vk.ImageViewType3d
-		baseArray = 0
 	case gcn2.GcnImageTypeCubeOrArray:
+		baseArray = uint32(request.Descriptor.BaseArray)
 		viewType = vk.ImageViewType2dArray
 		layerCount = (uint32(request.Descriptor.LastArray) + 1) - baseArray
 	case gcn2.GcnImageTypeColor1DArray:
 		viewType = vk.ImageViewType1dArray
+		baseArray = uint32(request.Descriptor.BaseArray)
 		layerCount = (uint32(request.Descriptor.LastArray) + 1) - baseArray
 	case gcn2.GcnImageTypeColor2DMsaa:
 		viewType = vk.ImageViewType2d
 	case gcn2.GcnImageTypeColor2DArray, gcn2.GcnImageTypeColor2DMsaaArray:
 		viewType = vk.ImageViewType2dArray
+		baseArray = uint32(request.Descriptor.BaseArray)
 		layerCount = (uint32(request.Descriptor.LastArray) + 1) - baseArray
 	}
+
+	// Descriptors can select levels or layers the backing image lacks.
+	baseLevel := uint32(request.Descriptor.BaseLevel)
+	if baseLevel >= request.Image.MipLevels || baseArray >= request.Image.ArrayLayers {
+		return vk.NullImageView, fmt.Errorf("view of mip %d, layer %d exceeds the image's %d mips and %d layers",
+			baseLevel, baseArray, request.Image.MipLevels, request.Image.ArrayLayers)
+	}
+	layerCount = max(1, min(layerCount, request.Image.ArrayLayers-baseArray))
 
 	// Filter unsupported usage bits based on format properties.
 	var formatProps vk.FormatProperties
@@ -112,7 +125,7 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 		Components: components,
 		SubresourceRange: vk.ImageSubresourceRange{
 			AspectMask:     aspect,
-			BaseMipLevel:   min(uint32(request.Descriptor.BaseLevel), 15),
+			BaseMipLevel:   baseLevel,
 			LevelCount:     1,
 			BaseArrayLayer: baseArray,
 			LayerCount:     layerCount,

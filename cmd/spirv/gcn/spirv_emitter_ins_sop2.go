@@ -275,9 +275,45 @@ func EmitSOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 		// SCC = 1 if result is non-zero.
 		emitSccUpdateNonZero64(b, ctx, resLo, resHi)
+	case gcnSpec.Sop2OpAshrI32:
+		val0 := ctx.GetOperandUintValue(b, details.Src0, instr.Literal)
+		val1 := ctx.GetOperandUintValue(b, details.Src1, instr.Literal)
+
+		// D.i = S0.i >> S1.u[4:0]
+		shift := b.EmitBitwiseAnd(typeUint, val1, ctx.GetConstId(ConstIdUint31))
+		res := b.EmitShiftRightArithmetic(typeUint, val0, shift)
+		ctx.StoreRegisterPointer(b, details.Dst, res)
+		emitSccUpdateNonZero(b, ctx, res)
+	case gcnSpec.Sop2OpLshlB64, gcnSpec.Sop2OpLshrB64, gcnSpec.Sop2OpAshrI64:
+		emitScalarShift64(b, instr, ctx, details)
 	default:
 		panic(fmt.Sprintf("unknown sop2 op %s", gcnSpec.Mnemotics[gcnSpec.EncSOP2][details.Op]))
 	}
+}
+
+// emitScalarShift64 emits a 64-bit scalar shift of S0 by S1[5:0], setting
+// SCC when the result is non-zero.
+func emitScalarShift64(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.ScalarDetails) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeUint64 := ctx.GetId(BlockContextIdTypeUint64)
+	valLo, valHi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
+	value := ctx.Pack64(b, valLo, valHi)
+	shift := b.EmitBitwiseAnd(typeUint, ctx.GetOperandUintValue(b, details.Src1, instr.Literal), b.EmitConstantUint(typeUint, 63))
+
+	var res SpirvId
+	switch details.Op {
+	case gcnSpec.Sop2OpLshlB64:
+		res = b.EmitShiftLeftLogical(typeUint64, value, shift)
+	case gcnSpec.Sop2OpLshrB64:
+		res = b.EmitShiftRightLogical(typeUint64, value, shift)
+	default:
+		res = b.EmitShiftRightArithmetic(typeUint64, value, shift)
+	}
+	resLo := b.EmitUConvert(typeUint, res)
+	resHi := b.EmitUConvert(typeUint, b.EmitShiftRightLogical(typeUint64, res, ctx.GetConstId(ConstId64Uint32)))
+	ctx.StoreRegisterPointer(b, details.Dst, resLo)
+	ctx.StoreRegisterPointer(b, details.Dst+1, resHi)
+	emitSccUpdateNonZero64(b, ctx, resLo, resHi)
 }
 
 // emitScalarBitwise emits one 32-bit half of a scalar bitwise SOP2 operation.

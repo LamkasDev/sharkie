@@ -23,6 +23,22 @@ func (b *SpvBuilder) EmitISubBorrow(resultType, op1, op2 SpirvId) SpirvId {
 	return id
 }
 
+// EmitUMulExtended emits OpUMulExtended, whose result struct holds the low
+// and high words of the unsigned product, and returns the result ID.
+func (b *SpvBuilder) EmitUMulExtended(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpUMulExtended, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
+// EmitSMulExtended emits OpSMulExtended, whose result struct holds the low
+// and high words of the signed product, and returns the result ID.
+func (b *SpvBuilder) EmitSMulExtended(resultType, op1, op2 SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpSMulExtended, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	return id
+}
+
 // EmitISub emits OpISub and returns the result ID.
 func (b *SpvBuilder) EmitISub(resultType, op1, op2 SpirvId) SpirvId {
 	id := b.AllocId()

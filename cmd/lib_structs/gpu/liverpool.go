@@ -24,6 +24,7 @@ type Liverpool struct {
 	DrawState      LiverpoolDrawState
 	ConstRam       LiverpoolConstRam
 	constantEngine constantEngineState
+	constRamDumps  constRamDumpTracker
 
 	ShadersMutex  sync.Mutex
 	LoadedShaders map[uintptr]*GcnShader

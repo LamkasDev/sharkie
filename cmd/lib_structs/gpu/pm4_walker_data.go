@@ -191,6 +191,12 @@ func (l *Liverpool) handleDumpConstRam(stream *LiverpoolCommandStream, payload [
 
 	// CE publication must precede descriptor resolution for the matching draw.
 	// Guest writes also go through the existing tracked-page invalidation path.
+	// A dump over memory that an earlier draw of this walk reads (a wrapped CE
+	// ring) is deferred into the draw stream, since translation runs later.
+	data := l.ConstRam[offset : offset+count]
+	if l.constRamDumps.queueIfOverlapping(address, data) {
+		return
+	}
 	destination := unsafe.Slice((*uint32)(unsafe.Pointer(address)), int(count))
-	copy(destination, l.ConstRam[offset:offset+count])
+	copy(destination, data)
 }

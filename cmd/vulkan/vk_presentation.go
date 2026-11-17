@@ -39,6 +39,8 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 		ImageLayout:     vk.ImageLayoutUndefined,
 		ImageStage:      vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit),
 		IsSurface:       true,
+		MipLevels:       1,
+		ArrayLayers:     1,
 	}
 	if swapchainFormat := vk.Format(handles.Context.SwapchainDimensions.Format); StorageImageFormat(swapchainFormat) == swapchainFormat {
 		image.ImageFormat = StorageImageFormat(image.ImageFormat)

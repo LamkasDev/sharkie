@@ -107,6 +107,10 @@ func (t *GpuTranslator) translateCommand(frame uint64, stream *gpu.LiverpoolComm
 		t.Dispatch(frame, &stream.Dispatches[command.Index])
 	case gpu.LiverpoolCommandTypeDmaCopy:
 		t.DmaCopy(frame, &stream.DmaCopies[command.Index])
+	case gpu.LiverpoolCommandTypeConstRamDump:
+		t.ConstRamDump(&stream.ConstRamDumps[command.Index])
+	case gpu.LiverpoolCommandTypeZpassDump:
+		t.ZpassDump(&stream.ZpassDumps[command.Index])
 	case gpu.LiverpoolCommandTypeBindPipeline:
 		t.RecordBindPipelineDebug(&stream.Pipelines[command.Index])
 		t.BindPipeline(frame, &stream.Pipelines[command.Index])

@@ -243,6 +243,8 @@ const (
 	SpvOpUMod                       = uint32(137)
 	SpvOpIAddCarry                  = uint32(149)
 	SpvOpISubBorrow                 = uint32(150)
+	SpvOpUMulExtended               = uint32(151)
+	SpvOpSMulExtended               = uint32(152)
 	SpvOpIsNan                      = uint32(156)
 	SpvOpLogicalOr                  = uint32(166)
 	SpvOpLogicalAnd                 = uint32(167)

@@ -78,6 +78,9 @@ type GpuTranslator struct {
 	samplers       lockedCache[samplerKey, vk.Sampler]
 	defaultSampler vk.Sampler
 
+	// Addresses of image descriptors already reported as unbindable.
+	unbindableImages map[uintptr]struct{}
+
 	// Physical buffers for User Data snapshots.
 	userDataBuffersMutex  sync.Mutex
 	userDataBuffer        vk.Buffer
@@ -126,6 +129,9 @@ type GpuTranslator struct {
 	failureProgressMemory vk.DeviceMemory
 	failureProgressData   []byte
 	failureProgressLabels []string
+
+	// Z-pass counting for PIXEL_PIPE_STAT_DUMP; see gpu_translator_zpass.go.
+	zpass zpassCounter
 }
 
 // translationState is the chronological state that commands of a stream
@@ -150,6 +156,11 @@ type translationState struct {
 	// Set by a dispatch's closing barrier until other GPU work is recorded;
 	// a following dispatch then needs no opening barrier.
 	computeWritesVisible bool
+
+	// Dwords of deferred constant RAM dumps translated so far in this ring
+	// work, by address. Scalar loads of later binds read these instead of
+	// guest memory, which the GPU updates only when it reaches each dump.
+	constRamShadow map[uintptr]uint32
 
 	// Image table bases of the last bind of each stage range.
 	activeImageBases imageTableBases
@@ -193,6 +204,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		imageGroups:       map[uintptr]*vulkan.VulkanImageGroup{},
 		imageViews:        map[uint64]*vulkan.VulkanImageView{},
 		samplers:          newLockedCache[samplerKey, vk.Sampler](),
+		unbindableImages:  map[uintptr]struct{}{},
 		userDataOffsets:   map[uint32]uint32{},
 		directAllocations: map[uintptr]DirectAllocation{},
 
@@ -241,6 +253,10 @@ func (t *GpuTranslator) createHostBuffers() error {
 			return fmt.Errorf("GpuTranslator: failure progress buffer: %w", err)
 		}
 		t.failureProgressData = t.handles.MapMemory(t.failureProgressMemory, 4)
+	}
+
+	if err = t.zpass.create(t.handles); err != nil {
+		return fmt.Errorf("GpuTranslator: z-pass counter: %w", err)
 	}
 
 	t.addressTranslationRing, err = vulkan.CreateBufferRing(t.handles, 6,
@@ -319,6 +335,7 @@ func (t *GpuTranslator) destroyPipelines() {
 // destroyBuffers frees the host buffers and every direct allocation.
 func (t *GpuTranslator) destroyBuffers() {
 	device := t.handles.Device
+	t.zpass.destroy(device)
 	if t.failureProgressBuffer != vk.NullBuffer {
 		vk.UnmapMemory(device, t.failureProgressMemory)
 		vk.DestroyBuffer(device, t.failureProgressBuffer, nil)

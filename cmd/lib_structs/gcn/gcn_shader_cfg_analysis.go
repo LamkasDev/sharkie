@@ -12,6 +12,14 @@ func (cfg *GcnShaderCfg) Analyze() {
 	rpo := cfg.ReversePostOrder()
 	idom := cfg.computeDominators(rpo)
 	cfg.detectLoops(rpo, idom)
+
+	// Copying exit tails changes the graph, so analyze it again.
+	if cfg.duplicateExitTails(idom) {
+		cfg.resetLoopAnnotations()
+		rpo = cfg.ReversePostOrder()
+		idom = cfg.computeDominators(rpo)
+		cfg.detectLoops(rpo, idom)
+	}
 	cfg.computeMergeBlocks(idom)
 }
 

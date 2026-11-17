@@ -103,6 +103,13 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 		panic(fmt.Sprintf("unhandled comp swap %d for format %d", compSwap, dataFormat))
 	}
 
+	// Reserved data formats translate to nothing; their T#s are unbound.
+	if dataFormat == gcn.GcnDataFormatReserved_15 ||
+		dataFormat > gcn.GcnDataFormatX24_8_32 && dataFormat < gcn.GcnDataFormatBC1 ||
+		dataFormat > gcn.GcnDataFormatBC7 && dataFormat < gcn.GcnDataFormatFmask8S2F1 {
+		return vk.FormatUndefined, 0
+	}
+
 	switch dataFormat {
 	case gcn.GcnDataFormatInvalid:
 		switch numFormat {

@@ -1,6 +1,7 @@
 package structs
 
 import (
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
@@ -145,12 +146,18 @@ func CalculateBufferOffset(b *SpvBuilder, ctx *SpirvBlockContext, res BufferReso
 	return b.EmitSelect(typeUint, res.SwizzleEnable, swizzledOffset, linearOffset)
 }
 
-// CalculateBufferRangeCheck returns a boolean ID which is true if the access is out of range.
-func CalculateBufferRangeCheck(_ *SpvBuilder, ctx *SpirvBlockContext, _ BufferResource, _, _, _, _, _ SpirvId) SpirvId {
-	// Software bounds checking in SPIR-V is intentionally disabled.
-	// Hardware/Vulkan handles buffer access safety. Software range checks against
-	// num_records/stride frequently produce false out-of-bounds results due to differences
-	// in GCN descriptor interpretation (e.g. linear buffers measuring num_records in bytes vs elements,
-	// or buffer wrapping), causing valid vertices to be zeroed and geometry to collapse.
-	return ctx.GetId(BlockContextIdFalse)
+// CalculateBufferRangeCheck returns a boolean ID which is true if a
+// structured (indexed) access lies past the buffer's records.
+func CalculateBufferRangeCheck(b *SpvBuilder, ctx *SpirvBlockContext, res BufferResource, index, _, _, _, idxenOrAddTidEnable SpirvId) SpirvId {
+	// Only the structured check runs: with a stride, num_records counts
+	// elements and an index at or past it reads zero. Raw byte-range checks
+	// stay off, since their GCN interpretation produced false positives that
+	// zeroed valid vertices. Vertex fetches skip the check for the same reason.
+	if ctx.Stage == gcn.GcnShaderStageVertex {
+		return ctx.GetId(BlockContextIdFalse)
+	}
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
+	structured := b.EmitLogicalAnd(typeBool, idxenOrAddTidEnable, b.EmitINotEqual(typeBool, res.Stride, ctx.GetConstId(ConstIdUint0)))
+
+	return b.EmitLogicalAnd(typeBool, structured, b.EmitUGreaterThanEqual(typeBool, index, res.NumRecords))
 }

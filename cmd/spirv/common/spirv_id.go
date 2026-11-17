@@ -111,6 +111,7 @@ const (
 	BlockContextIdPosOut
 	BlockContextIdClipDistanceOut
 	BlockContextIdCullDistanceOut
+	BlockContextIdPointSizeOut
 	BlockContextIdFragDepthOut
 	BlockContextIdColorOut0
 	BlockContextIdColorOut1

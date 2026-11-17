@@ -53,6 +53,7 @@ func (l *Liverpool) SetupPM4Handlers() {
 func (l *Liverpool) Walk(ringWork *RingWork, graphicsStream, computeStream *LiverpoolCommandStream) {
 	graphicsStream.Reset()
 	computeStream.Reset()
+	l.constRamDumps.reset(graphicsStream)
 	resetUserDataSnapshots()
 	asm.GCFence.Store(true)
 	defer asm.GCFence.Store(false)
@@ -305,9 +306,33 @@ func (l *Liverpool) handleEventWriteEop(stream *LiverpoolCommandStream, payload 
 	l.handleEventWriteEopEos(stream, "eop", payload[1], payload[2], data)
 }
 
-// handleEventWrite ignores flush/sync events; submissions already execute in order.
+// Event types of EVENT_WRITE packets with a payload.
+const (
+	eventTypePixelPipeStatControl = 0x38
+	eventTypePixelPipeStatDump    = 0x39
+)
+
+// handleEventWrite records z-pass counter dumps and ignores flush/sync
+// events; submissions already execute in order.
 func (l *Liverpool) handleEventWrite(stream *LiverpoolCommandStream, payload []uint32) {
-	// Longer forms write occlusion or pipeline statistics to memory.
+	if len(payload) == 0 {
+		return
+	}
+	switch payload[0] & 0x3F {
+	case eventTypePixelPipeStatControl:
+		// The counters always run, so their per-DB control has no effect.
+		return
+	case eventTypePixelPipeStatDump:
+		if len(payload) >= 3 {
+			address := uintptr(uint64(payload[1]&^7) | uint64(payload[2]&0xFFFF)<<32)
+			stream.ZpassDumps = append(stream.ZpassDumps, LiverpoolZpassDump{Address: address})
+			stream.Commands = append(stream.Commands, LiverpoolCommand{Type: LiverpoolCommandTypeZpassDump, Index: uint32(len(stream.ZpassDumps) - 1)})
+
+			return
+		}
+	}
+
+	// Other long forms write pipeline or streamout statistics to memory.
 	if len(payload) > 1 {
 		logger.Printf("[%s] unsupported event write type %s.\n",
 			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)),

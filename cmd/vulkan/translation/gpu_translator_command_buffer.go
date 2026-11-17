@@ -33,6 +33,7 @@ func (t *GpuTranslator) ensureGpuCommandBuffer() {
 		SType: vk.StructureTypeCommandBufferBeginInfo,
 		Flags: vk.CommandBufferUsageFlags(vk.CommandBufferUsageOneTimeSubmitBit),
 	})
+	t.resumeZpassCounting()
 }
 
 // EndRenderPass closes the open render pass, if any, which also unbinds the
@@ -53,6 +54,7 @@ func (t *GpuTranslator) EndCommandBuffer() {
 	}
 	t.EndRenderPass()
 	if !t.commandBuffer.HostOnly {
+		t.endZpassSegment()
 		t.commandBuffer.End(t.handles)
 	}
 	t.pendingCommandBuffers = append(t.pendingCommandBuffers, t.commandBuffer)

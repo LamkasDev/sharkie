@@ -17,7 +17,8 @@ func EmitSMRD(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	case details.Op <= gcnSpec.SmrdOpBufferLoadDwordx16:
 		emitSMRDLoadBuffer(b, instr, ctx, count)
 	default:
-		panic(fmt.Sprintf("unknown smrd op %s", gcnSpec.Mnemotics[gcnSpec.EncSMRD][details.Op]))
+		panic(fmt.Sprintf("unknown smrd op 0x%X %q (dword 0x%08X) in shader 0x%X at 0x%X",
+			details.Op, gcnSpec.Mnemotics[gcnSpec.EncSMRD][details.Op], instr.Dwords[0], ctx.Address, instr.DwordOffset*4))
 	}
 }
 

@@ -34,6 +34,7 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 	offset := smrdOffset(instr, details, registers)
 	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(translated+offset)), spirvGcn.SmrdLoadDwordCount(details.Op))
 	copy(registers[details.Dst:], dwords)
+	t.applyConstRamShadow(translated+offset, registers[details.Dst:details.Dst+uint32(len(dwords))])
 
 	if t.IsDebugDumpEnabled() {
 		values := make([]float32, len(dwords))

@@ -53,6 +53,7 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 		// Load vertex index and instance index into v0 and v1.
 		if ctx.Stage == GcnShaderStageVertex {
 			vertex := ctx.Context.(SpirvVertexShaderContext)
+			b.EmitStore(ctx.GetId(BlockContextIdPointSizeOut), ctx.GetConstId(ConstIdFloat1))
 
 			// Unexported enabled distances must not contain undefined values.
 			for _, output := range []struct {

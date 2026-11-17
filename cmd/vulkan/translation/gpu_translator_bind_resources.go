@@ -146,13 +146,8 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 		}
 	}
 
-	storeTargets, err := t.ResolveImageTargets(scratch.images, spirvCommon.ImageAccessStore)
-	if err != nil {
-		return boundResources{}, err
-	}
-
 	return boundResources{
-		storeTargets:       storeTargets,
+		storeTargets:       t.ResolveImageTargets(scratch.images, spirvCommon.ImageAccessStore),
 		storeBufferTargets: t.ResolveBufferTargets(scratch.buffers, spirvCommon.BufferAccessStore),
 		globalSet:          globalSet,
 		imageBases:         imageBases,
@@ -232,7 +227,7 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 		}
 		slot := bases[scratch.imageRanges[i]] + binding.BindingIndex
 		storage := binding.Kind == spirvCommon.ImageAccessStore
-		if access.Descriptor.BaseAddress == 0 {
+		if !access.Bound() {
 			if reserved {
 				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
 			}
@@ -240,7 +235,11 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 		}
 		view, sampler, err := t.imageAccessView(access)
 		if err != nil {
-			return err
+			t.reportUnbindableImage(access, err)
+			if reserved {
+				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
+			}
+			continue
 		}
 
 		// Barriers are recorded even when the table is full.

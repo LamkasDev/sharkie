@@ -297,7 +297,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 
 	interfaceIds := []SpirvId{typeSubgroupLocalInvocationId}
 	var typePosOut, typeFragDepthOut SpirvId
-	var idClipDist, idCullDist SpirvId
+	var idClipDist, idCullDist, idPointSize SpirvId
 	var idColorOuts [8]SpirvId
 	var idParamOuts [32]SpirvId
 	var idParamIns [32]SpirvId
@@ -312,6 +312,12 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		b.EmitDecorate(typePosOut, spec.SpvDecorationBuiltIn, spec.SpvBuiltInPosition)
 
 		interfaceIds = append(interfaceIds, typePosOut)
+
+		// Point lists need a defined size; GCN's default is one pixel.
+		idPointSize = b.EmitVariable(idPtrOutF, spec.SpvStorageOutput)
+		b.EmitName(idPointSize, "point_size")
+		b.EmitDecorate(idPointSize, spec.SpvDecorationBuiltIn, spec.SpvBuiltInPointSize)
+		interfaceIds = append(interfaceIds, idPointSize)
 
 		if ctxVs.ClipDistEnable != 0 {
 			count := uint32(bits.OnesCount8(ctxVs.ClipDistEnable))
@@ -686,6 +692,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		BlockContextIdPosOut:          {Id: typePosOut, Name: "pos_out_t"},
 		BlockContextIdClipDistanceOut: {Id: idClipDist, Name: "clip_distance_out"},
 		BlockContextIdCullDistanceOut: {Id: idCullDist, Name: "cull_distance_out"},
+		BlockContextIdPointSizeOut:    {Id: idPointSize, Name: "point_size_out"},
 		BlockContextIdFragDepthOut:    {Id: typeFragDepthOut, Name: "frag_depth_out_t"},
 	}
 	for i, id := range idColorOuts {

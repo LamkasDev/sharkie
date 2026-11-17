@@ -83,6 +83,10 @@ type VulkanImage struct {
 	Layouts   []MipLayout
 	GuestSize uintptr
 
+	// The Vulkan image's mip levels and array layers.
+	MipLevels   uint32
+	ArrayLayers uint32
+
 	SyncFlags ImageSyncFlags
 	SyncLock  sync.Mutex
 }
@@ -119,7 +123,9 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 	}
 	defer pinner.Unpin()
 
-	if err := NewError(vk.CreateImage(handles.Device, imageCreateInfo(request.Descriptor, format, usage.flags, uint32(len(image.Layouts))), nil, &image.Image)); err != nil {
+	createInfo := imageCreateInfo(request.Descriptor, format, usage.flags, uint32(len(image.Layouts)))
+	image.MipLevels, image.ArrayLayers = createInfo.MipLevels, createInfo.ArrayLayers
+	if err := NewError(vk.CreateImage(handles.Device, createInfo, nil, &image.Image)); err != nil {
 		return nil, err
 	}
 	priority := MemoryPriorityTexture
@@ -213,7 +219,7 @@ func filterSupportedImageUsage(handles *VulkanHandles, format vk.Format, usage v
 }
 
 // imageCreateInfo describes the Vulkan image for a descriptor's type,
-// extent and array layers.
+// extent and array layers, with at most the extent's full mip chain.
 func imageCreateInfo(descriptor spirvStructs.ImageDescriptor, format vk.Format, usage vk.ImageUsageFlags, mipLevels uint32) *vk.ImageCreateInfo {
 	imageType := vk.ImageType2d
 	depth, layers := uint32(1), uint32(1)
@@ -242,6 +248,9 @@ func imageCreateInfo(descriptor spirvStructs.ImageDescriptor, format vk.Format, 
 		flags |= vk.ImageCreateFlags(vk.ImageCreateCubeCompatibleBit)
 	}
 
+	// Guest chains can be longer than Vulkan allows for the extent.
+	mipLevels = min(mipLevels, fullMipChain(uint32(descriptor.Width), uint32(descriptor.Height), depth))
+
 	return &vk.ImageCreateInfo{
 		SType:         vk.StructureTypeImageCreateInfo,
 		Flags:         flags,
@@ -255,6 +264,16 @@ func imageCreateInfo(descriptor spirvStructs.ImageDescriptor, format vk.Format, 
 		Usage:         usage,
 		InitialLayout: vk.ImageLayoutUndefined,
 	}
+}
+
+// fullMipChain returns the mip levels of a complete chain for an extent.
+func fullMipChain(width, height, depth uint32) uint32 {
+	levels := uint32(1)
+	for size := max(width, height, depth); size > 1; size /= 2 {
+		levels++
+	}
+
+	return levels
 }
 
 // allocateMemory allocates and binds device-local memory of a priority for the image.

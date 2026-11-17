@@ -133,6 +133,17 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
 		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFMax, val0, val1)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
+	case gcnSpec.Vop2OpMinLegacyF32, gcnSpec.Vop2OpMaxLegacyF32:
+		// DX9 rules: an ordered compare picks S0, so a NaN operand yields S1.
+		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		typeBool := ctx.GetId(BlockContextIdTypeBool)
+		pickSrc0 := b.EmitFOrdLessThan(typeBool, val0, val1)
+		if details.Op == gcnSpec.Vop2OpMaxLegacyF32 {
+			pickSrc0 = b.EmitFOrdGreaterThan(typeBool, val0, val1)
+		}
+		resF := b.EmitSelect(ctx.GetId(BlockContextIdTypeFloat), pickSrc0, val0, val1)
+		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
 	case gcnSpec.Vop2OpMacF32:
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
@@ -270,6 +281,8 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		res := b.EmitIMul(typeInt, val0Ext, val1Ext)
 
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
+	case gcnSpec.Vop2OpMulU32U24, gcnSpec.Vop2OpMulHiU32U24, gcnSpec.Vop2OpMulHiI32I24:
+		emitVOP2Mul24(b, instr, ctx, details)
 	case gcnSpec.Vop2OpOrB32:
 		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
@@ -315,4 +328,33 @@ func emitMaskedBitCount(b *SpvBuilder, typeUint, typeUint64, mask, accumulator, 
 	count := b.EmitBitCount(typeUint, b.EmitBitwiseAnd(typeUint, mask, selectedHalf))
 
 	return b.EmitIAdd(typeUint, count, accumulator)
+}
+
+// emitVOP2Mul24 emits the 24-bit multiplies: the low word of the unsigned
+// product, or bits 63:32 of the unsigned or signed 48-bit product.
+func emitVOP2Mul24(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.VectorDetails) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeInt := ctx.GetId(BlockContextIdTypeInt)
+	typeStruct := ctx.GetId(BlockContextIdTypeStructUintUint)
+	val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+	val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+	offset := b.EmitConstantUint(typeUint, 0)
+	count := b.EmitConstantUint(typeUint, 24)
+
+	var res SpirvId
+	switch details.Op {
+	case gcnSpec.Vop2OpMulU32U24:
+		res = b.EmitIMul(typeUint, b.EmitBitFieldUExtract(typeUint, val0, offset, count), b.EmitBitFieldUExtract(typeUint, val1, offset, count))
+	case gcnSpec.Vop2OpMulHiU32U24:
+		product := b.EmitUMulExtended(typeStruct, b.EmitBitFieldUExtract(typeUint, val0, offset, count), b.EmitBitFieldUExtract(typeUint, val1, offset, count))
+		res = b.EmitCompositeExtract(typeUint, product, 1)
+	default:
+		// The signed form multiplies sign-extended operands; its struct
+		// members share the unsigned word type, as SPIR-V allows.
+		ext0 := b.EmitBitcast(typeUint, b.EmitBitFieldSExtract(typeInt, b.EmitBitcast(typeInt, val0), offset, count))
+		ext1 := b.EmitBitcast(typeUint, b.EmitBitFieldSExtract(typeInt, b.EmitBitcast(typeInt, val1), offset, count))
+		product := b.EmitSMulExtended(typeStruct, ext0, ext1)
+		res = b.EmitCompositeExtract(typeUint, product, 1)
+	}
+	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
 }

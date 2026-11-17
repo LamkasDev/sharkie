@@ -319,6 +319,7 @@ func (app *Application) VulkanDeviceCreateNext() unsafe.Pointer {
 	vulkan12Features := &vk.PhysicalDeviceVulkan12Features{
 		SType:                           vk.StructureTypePhysicalDeviceVulkan12Features,
 		PNext:                           unsafe.Pointer(vulkanDynamicRenderingFeatures),
+		SamplerMirrorClampToEdge:        vk.True,
 		RuntimeDescriptorArray:          vk.True,
 		DescriptorBindingPartiallyBound: vk.True,
 		DescriptorBindingSampledImageUpdateAfterBind:       vk.True,
@@ -339,6 +340,7 @@ func (app *Application) VulkanDeviceCreateNext() unsafe.Pointer {
 		Features: vk.PhysicalDeviceFeatures{
 			ShaderInt16:                          vk.True,
 			ShaderInt64:                          vk.True,
+			OcclusionQueryPrecise:                vk.True,
 			ShaderClipDistance:                   vk.True,
 			ShaderCullDistance:                   vk.True,
 			SampleRateShading:                    vk.True,

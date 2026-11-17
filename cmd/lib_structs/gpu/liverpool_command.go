@@ -19,6 +19,8 @@ const (
 	LiverpoolCommandTypeWriteData
 	LiverpoolCommandTypeWaitRegMemory
 	LiverpoolCommandTypeFlip
+	LiverpoolCommandTypeConstRamDump
+	LiverpoolCommandTypeZpassDump
 )
 
 type LiverpoolCommand struct {
@@ -40,6 +42,8 @@ type LiverpoolCommandStream struct {
 	DmaCopies        []LiverpoolDmaCopy
 	WriteDatas       []LiverpoolWriteData
 	WaitRegMems      []LiverpoolWaitRegMemory
+	ConstRamDumps    []LiverpoolConstRamDump
+	ZpassDumps       []LiverpoolZpassDump
 
 	PipelinesMap        map[uint64]uint32
 	ComputePipelinesMap map[uint64]uint32
@@ -66,6 +70,8 @@ func NewLiverpoolCommandStream(name string) *LiverpoolCommandStream {
 		DmaCopies:        []LiverpoolDmaCopy{},
 		WriteDatas:       []LiverpoolWriteData{},
 		WaitRegMems:      []LiverpoolWaitRegMemory{},
+		ConstRamDumps:    []LiverpoolConstRamDump{},
+		ZpassDumps:       []LiverpoolZpassDump{},
 
 		PipelinesMap:        map[uint64]uint32{},
 		ComputePipelinesMap: map[uint64]uint32{},
@@ -83,6 +89,7 @@ func (s *LiverpoolCommandStream) Reset() {
 	s.CommandIndex = 0
 	clear(s.BindResources)
 	clear(s.WriteDatas)
+	clear(s.ConstRamDumps)
 	s.Commands = s.Commands[:0]
 	s.Pipelines = s.Pipelines[:0]
 	s.ComputePipelines = s.ComputePipelines[:0]
@@ -93,6 +100,8 @@ func (s *LiverpoolCommandStream) Reset() {
 	s.DmaCopies = s.DmaCopies[:0]
 	s.WriteDatas = s.WriteDatas[:0]
 	s.WaitRegMems = s.WaitRegMems[:0]
+	s.ConstRamDumps = s.ConstRamDumps[:0]
+	s.ZpassDumps = s.ZpassDumps[:0]
 
 	clear(s.PipelinesMap)
 	clear(s.ComputePipelinesMap)
@@ -204,6 +213,19 @@ func (z *LiverpoolWriteData) Hash() uint64 {
 	var scratch [256]byte
 	data, _ := z.AppendHash(scratch[:0])
 	return xxhash.Sum64(data)
+}
+
+// LiverpoolConstRamDump is a constant RAM dump over memory that an earlier
+// draw of the same walk still reads, so it must be applied in draw order.
+type LiverpoolConstRamDump struct {
+	Address uintptr
+	Data    []uint32
+}
+
+// LiverpoolZpassDump is a PIXEL_PIPE_STAT_DUMP event: every DB writes its
+// running z-pass sample counter, with the valid bit set, to Address.
+type LiverpoolZpassDump struct {
+	Address uintptr
 }
 
 // hashValueBytes hashes a value's memory. Callers pass values built from
