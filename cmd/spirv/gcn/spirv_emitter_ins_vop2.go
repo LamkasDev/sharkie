@@ -64,9 +64,12 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		result, carryOut := emitAddcU32(b, typeUint, typeUint64, ctx.GetId(BlockContextIdTypeBool), x, y, carryIn)
 		ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, result)
 		emitComparisonResultUpdate(b, ctx, carryOut, details.Sdst)
-	case gcnSpec.Vop2OpSubI32:
+	case gcnSpec.Vop2OpSubI32, gcnSpec.Vop2OpSubrevI32:
 		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+		if details.Op == gcnSpec.Vop2OpSubrevI32 {
+			val0, val1 = val1, val0
+		}
 
 		resStruct := b.EmitISubBorrow(ctx.GetId(BlockContextIdTypeStructUintUint), val0, val1)
 		resDiff := b.EmitCompositeExtract(ctx.GetId(BlockContextIdTypeUint), resStruct, 0)
@@ -156,24 +159,19 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		vec := b.EmitCompositeConstruct(ctx.GetId(BlockContextIdTypeV2Float), val0, val1)
 		resU := b.EmitExtInst(ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpPackHalf2x16, vec)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
-	case gcnSpec.Vop2OpLshlrevB32:
+	case gcnSpec.Vop2OpLshlB32, gcnSpec.Vop2OpLshlrevB32, gcnSpec.Vop2OpLshrB32, gcnSpec.Vop2OpLshrrevB32,
+		gcnSpec.Vop2OpAshrI32, gcnSpec.Vop2OpAshrrevI32:
+		emitVOP2Shift(b, instr, ctx, details)
+	case gcnSpec.Vop2OpBfmB32:
+		// D = ((1 << S0[4:0]) - 1) << S1[4:0].
+		typeUint := ctx.GetId(BlockContextIdTypeUint)
 		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
-		shift := b.EmitBitwiseAnd(ctx.GetId(BlockContextIdTypeUint), val0, ctx.GetConstId(ConstIdUint31))
-		resU := b.EmitShiftLeftLogical(ctx.GetId(BlockContextIdTypeUint), val1, shift)
+		width := b.EmitBitwiseAnd(typeUint, val0, ctx.GetConstId(ConstIdUint31))
+		offset := b.EmitBitwiseAnd(typeUint, val1, ctx.GetConstId(ConstIdUint31))
+		mask := b.EmitISub(typeUint, b.EmitShiftLeftLogical(typeUint, ctx.GetConstId(ConstIdUint1), width), ctx.GetConstId(ConstIdUint1))
+		resU := b.EmitShiftLeftLogical(typeUint, mask, offset)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
-	case gcnSpec.Vop2OpLshrrevB32:
-		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
-		val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
-		shift := b.EmitBitwiseAnd(ctx.GetId(BlockContextIdTypeUint), val0, ctx.GetConstId(ConstIdUint31))
-		resU := b.EmitShiftRightLogical(ctx.GetId(BlockContextIdTypeUint), val1, shift)
-		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
-	case gcnSpec.Vop2OpAshrrevI32:
-		val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
-		val1 := GetOperandIntValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
-		shift := b.EmitBitwiseAnd(ctx.GetId(BlockContextIdTypeUint), val0, ctx.GetConstId(ConstIdUint31))
-		resI := b.EmitShiftRightArithmetic(ctx.GetId(BlockContextIdTypeInt), val1, shift)
-		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resI, false)
 	case gcnSpec.Vop2OpBcntU32B32:
 		typeUint := ctx.GetId(BlockContextIdTypeUint)
 
@@ -355,6 +353,32 @@ func emitVOP2Mul24(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockCon
 		ext1 := b.EmitBitcast(typeUint, b.EmitBitFieldSExtract(typeInt, b.EmitBitcast(typeInt, val1), offset, count))
 		product := b.EmitSMulExtended(typeStruct, ext0, ext1)
 		res = b.EmitCompositeExtract(typeUint, product, 1)
+	}
+	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
+}
+
+// emitVOP2Shift emits the 32-bit shifts. The plain forms shift S0 by S1[4:0]
+// and the rev forms shift S1 by S0[4:0].
+func emitVOP2Shift(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.VectorDetails) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+	val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+	value, amount := val0, val1
+	switch details.Op {
+	case gcnSpec.Vop2OpLshlrevB32, gcnSpec.Vop2OpLshrrevB32, gcnSpec.Vop2OpAshrrevI32:
+		value, amount = val1, val0
+	}
+	shift := b.EmitBitwiseAnd(typeUint, amount, ctx.GetConstId(ConstIdUint31))
+
+	var res SpirvId
+	switch details.Op {
+	case gcnSpec.Vop2OpLshlB32, gcnSpec.Vop2OpLshlrevB32:
+		res = b.EmitShiftLeftLogical(typeUint, value, shift)
+	case gcnSpec.Vop2OpLshrB32, gcnSpec.Vop2OpLshrrevB32:
+		res = b.EmitShiftRightLogical(typeUint, value, shift)
+	default:
+		typeInt := ctx.GetId(BlockContextIdTypeInt)
+		res = b.EmitShiftRightArithmetic(typeInt, b.EmitBitcast(typeInt, value), shift)
 	}
 	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
 }

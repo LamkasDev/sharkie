@@ -165,6 +165,9 @@ type translationState struct {
 	// Image table bases of the last bind of each stage range.
 	activeImageBases imageTableBases
 
+	// Address translation region bases of the last bind, per stage range.
+	activeTranslationBases imageTableBases
+
 	// Images the bound compute shader writes through image or buffer stores.
 	activeComputeStoreTargets       []*vulkan.VulkanImage
 	activeComputeStoreBufferTargets []*vulkan.VulkanImage

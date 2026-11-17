@@ -512,29 +512,16 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		b.EmitBranch(mergeLabel)
 		b.EmitLabel(mergeLabel)
 	case gcnSpec.MimgOpAtomicAdd, gcnSpec.MimgOpAtomicUmin:
-		idStaticStorageTextures1D := ctx.GetId(BlockContextIdStaticStorageTextures1d)
-		idStaticStorageTextures2D := ctx.GetId(BlockContextIdStaticStorageTextures2d)
-		idStaticStorageTextures3D := ctx.GetId(BlockContextIdStaticStorageTextures3d)
-		idStaticStorageTextures2DArray := ctx.GetId(BlockContextIdStaticStorageTextures2dArray)
-
-		typeStorageImage1D := ctx.GetId(BlockContextIdTypeStorageImage1d)
-		typeStorageImage2D := ctx.GetId(BlockContextIdTypeStorageImage2d)
-		typeStorageImage3D := ctx.GetId(BlockContextIdTypeStorageImage3d)
-		typeStorageImage2DArray := ctx.GetId(BlockContextIdTypeStorageImage2dArray)
-
-		typePtrUniformStorageImage1D := ctx.GetId(BlockContextIdPtrUniformStorageImage1d)
-		typePtrUniformStorageImage2D := ctx.GetId(BlockContextIdPtrUniformStorageImage2d)
-		typePtrUniformStorageImage3D := ctx.GetId(BlockContextIdPtrUniformStorageImage3d)
-		typePtrUniformStorageImage2DArray := ctx.GetId(BlockContextIdPtrUniformStorageImage2dArray)
-
-		ptr1D := b.EmitAccessChain(typePtrUniformStorageImage1D, idStaticStorageTextures1D, indices[imageDimension1D])
-		storageImage1D := b.EmitLoad(typeStorageImage1D, ptr1D)
-		ptr2D := b.EmitAccessChain(typePtrUniformStorageImage2D, idStaticStorageTextures2D, indices[imageDimension2D])
-		storageImage2D := b.EmitLoad(typeStorageImage2D, ptr2D)
-		ptr3D := b.EmitAccessChain(typePtrUniformStorageImage3D, idStaticStorageTextures3D, indices[imageDimension3D])
-		storageImage3D := b.EmitLoad(typeStorageImage3D, ptr3D)
-		ptr2DArray := b.EmitAccessChain(typePtrUniformStorageImage2DArray, idStaticStorageTextures2DArray, indices[imageDimension2DArray])
-		storageImage2DArray := b.EmitLoad(typeStorageImage2DArray, ptr2DArray)
+		// Atomics read the storage bindings through their R32ui views, and
+		// OpImageTexelPointer takes a pointer to the image, not a loaded image.
+		idStaticAtomicTextures1D := ctx.GetId(BlockContextIdStaticAtomicTextures1d)
+		idStaticAtomicTextures2D := ctx.GetId(BlockContextIdStaticAtomicTextures2d)
+		idStaticAtomicTextures3D := ctx.GetId(BlockContextIdStaticAtomicTextures3d)
+		idStaticAtomicTextures2DArray := ctx.GetId(BlockContextIdStaticAtomicTextures2dArray)
+		storageImage1D := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrUniformAtomicImage1d), idStaticAtomicTextures1D, indices[imageDimension1D])
+		storageImage2D := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrUniformAtomicImage2d), idStaticAtomicTextures2D, indices[imageDimension2D])
+		storageImage3D := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrUniformAtomicImage3d), idStaticAtomicTextures3D, indices[imageDimension3D])
+		storageImage2DArray := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrUniformAtomicImage2dArray), idStaticAtomicTextures2DArray, indices[imageDimension2DArray])
 
 		// Coordinates from VGPRs (X, Y).
 		coordX := b.EmitBitcast(typeInt, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr))
@@ -574,6 +561,8 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		if details.Glc {
 			ctx.StoreRegisterPointer(b, gcnSpec.OpVgpr0+details.Vdata, res)
 		}
+	case gcnSpec.MimgOpGetResinfo:
+		emitGetResinfo(b, details, ctx, indices, is1D, is3D, isCubeOrArray)
 	case gcnSpec.MimgOpGetLod:
 		idStaticTextures1D := ctx.GetId(BlockContextIdStaticTextures1d)
 		idStaticTextures2D := ctx.GetId(BlockContextIdStaticTextures2d)
@@ -864,4 +853,60 @@ func imageTableIndices(b *SpvBuilder, ctx *SpirvBlockContext, binding uint32, is
 	}
 
 	return indices
+}
+
+// emitGetResinfo emits IMAGE_GET_RESINFO: the width, height and depth (or
+// layer count) of the mip level in VADDR and the mip count, as integers in
+// the dmask-selected VGPRs. Missing dimensions read as 1.
+func emitGetResinfo(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlockContext, indices [imageDimensionCount]SpirvId, is1D, is3D, isCubeOrArray SpirvId) {
+	typeInt := ctx.GetId(BlockContextIdTypeInt)
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeV2Int := ctx.GetId(BlockContextIdTypeV2Int)
+	typeV3Int := ctx.GetId(BlockContextIdTypeV3Int)
+	typeV4Int := ctx.GetId(BlockContextIdTypeV4Int)
+	images := [imageDimensionCount]SpirvId{}
+	for dimension, ids := range [imageDimensionCount][4]SpirvId{
+		imageDimension1D:      {BlockContextIdStaticTextures1d, BlockContextIdTypeSampledImage1d, BlockContextIdPtrUniformSampledImage1d, BlockContextIdTypeImage1d},
+		imageDimension2D:      {BlockContextIdStaticTextures2d, BlockContextIdTypeSampledImage2d, BlockContextIdPtrUniformSampledImage2d, BlockContextIdTypeImage2d},
+		imageDimension3D:      {BlockContextIdStaticTextures3d, BlockContextIdTypeSampledImage3d, BlockContextIdPtrUniformSampledImage3d, BlockContextIdTypeImage3d},
+		imageDimension2DArray: {BlockContextIdStaticTextures2dArray, BlockContextIdTypeSampledImage2dArray, BlockContextIdPtrUniformSampledImage2dArray, BlockContextIdTypeImage2dArray},
+	} {
+		ptr := b.EmitAccessChain(ctx.GetId(ids[2]), ctx.GetId(ids[0]), indices[dimension])
+		images[dimension] = b.EmitImage(ctx.GetId(ids[3]), b.EmitLoad(ctx.GetId(ids[1]), ptr))
+	}
+
+	// The mip level is the first VADDR register.
+	lod := b.EmitBitcast(typeInt, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr))
+	one := b.EmitBitcast(typeInt, ctx.GetConstId(ConstIdUint1))
+	info := EmitResourceTypeSwitch(b, typeV4Int, is1D, is3D, isCubeOrArray,
+		images[imageDimension1D], images[imageDimension2D], images[imageDimension3D], images[imageDimension2DArray],
+		lod, lod, lod, lod,
+		func(image, lod SpirvId, resType int) SpirvId {
+			levels := b.EmitImageQueryLevels(typeInt, image)
+			switch resType {
+			case ResType1D:
+				width := b.EmitImageQuerySizeLod(typeInt, image, lod)
+
+				return b.EmitCompositeConstruct(typeV4Int, width, one, one, levels)
+			case ResType2D:
+				size := b.EmitImageQuerySizeLod(typeV2Int, image, lod)
+
+				return b.EmitCompositeConstruct(typeV4Int, b.EmitCompositeExtract(typeInt, size, 0), b.EmitCompositeExtract(typeInt, size, 1), one, levels)
+			default:
+				size := b.EmitImageQuerySizeLod(typeV3Int, image, lod)
+
+				return b.EmitCompositeConstruct(typeV4Int, b.EmitCompositeExtract(typeInt, size, 0), b.EmitCompositeExtract(typeInt, size, 1), b.EmitCompositeExtract(typeInt, size, 2), levels)
+			}
+		},
+	)
+
+	// Write the dmask-selected components to consecutive VGPRs.
+	vgprOffset := uint32(0)
+	for i := range uint32(4) {
+		if (details.Dmask>>i)&1 == 1 {
+			val := b.EmitBitcast(typeUint, b.EmitCompositeExtract(typeInt, info, i))
+			ctx.StoreRegisterPointerMasked(b, gcnSpec.OpVgpr0+details.Vdata+vgprOffset, val)
+			vgprOffset++
+		}
+	}
 }

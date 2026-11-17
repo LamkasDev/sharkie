@@ -79,7 +79,8 @@ func analyzeInstruction(instr *gcnSpec.Instruction) *SpirvShaderResource {
 
 func MimgAccessKind(op uint32) ImageAccessKind {
 	switch op {
-	case gcnSpec.MimgOpLoad, gcnSpec.MimgOpLoadMip:
+	case gcnSpec.MimgOpLoad, gcnSpec.MimgOpLoadMip, gcnSpec.MimgOpGetResinfo:
+		// GET_RESINFO reads only the T#, like a load.
 		return ImageAccessLoad
 	case gcnSpec.MimgOpStore, gcnSpec.MimgOpStoreMip:
 		return ImageAccessStore

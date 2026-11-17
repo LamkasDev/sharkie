@@ -233,9 +233,11 @@ func (cfg *GcnShaderCfg) computeMergeBlocks(immDom []int) {
 		}
 
 		if block.Term == TermCBranch {
+			// The post-dominator is where both paths join, even when another
+			// path reaches it too; a trampoline then gives this header a merge
+			// block of its own. Reachability below would follow back edges.
 			bestM := -1
 			if pd := postImmDom[block.Id]; pd != -1 && pd != block.Id &&
-				cfg.dominates(immDom, block.Id, pd) &&
 				!cfg.isContinueOfEnclosingLoop(immDom, block.Id, pd) {
 				bestM = pd
 			}
@@ -271,7 +273,10 @@ func (cfg *GcnShaderCfg) computeMergeBlocks(immDom []int) {
 	}
 
 	// Dummy injection for shared merges, missing merges or merges that are continue targets of an enclosing loop.
+	// Headers are visited outer first, and trampolineTargets maps each dummy
+	// to the block it branches to, so nested trampolines can chain.
 	mergeToHeader := make(map[int]int)
+	trampolineTargets := make(map[int]int)
 	for _, blockId := range cfg.ReversePostOrder() {
 		block := &cfg.Blocks[blockId]
 		m := block.MergeBlockId
@@ -283,6 +288,9 @@ func (cfg *GcnShaderCfg) computeMergeBlocks(immDom []int) {
 			}
 		} else {
 			if _, exists := mergeToHeader[m]; exists {
+				needsDummy = true
+			} else if !cfg.dominates(immDom, blockId, m) {
+				// A merge must be dominated by its header.
 				needsDummy = true
 			} else if cfg.isContinueOfEnclosingLoop(immDom, blockId, m) {
 				// Inner construct cannot merge to outer continue.
@@ -343,8 +351,11 @@ func (cfg *GcnShaderCfg) computeMergeBlocks(immDom []int) {
 		cfg.Blocks = append(cfg.Blocks, dummyBlock)
 		immDom = append(immDom, blockId) // Dummy is strictly dominated by the header.
 
-		// Redirect every edge that matches the target onto the dummy.
+		// Redirect every edge that matches the target onto the dummy. An
+		// enclosing header's trampoline may already have taken those edges;
+		// this dummy then branches to that trampoline instead.
 		if targetToRedirect != -1 {
+			trampolineTargets[newBlockId] = targetToRedirect
 			for i := range cfg.Blocks {
 				if i >= newBlockId {
 					continue
@@ -354,6 +365,12 @@ func (cfg *GcnShaderCfg) computeMergeBlocks(immDom []int) {
 				}
 				b := &cfg.Blocks[i]
 				for j, succ := range b.Successors {
+					if succ != targetToRedirect && trampolineTargetOf(trampolineTargets, succ) == targetToRedirect {
+						b.Successors[j] = newBlockId
+						cfg.Blocks[newBlockId].Successors = []int{succ}
+
+						continue
+					}
 					if succ == targetToRedirect {
 						b.Successors[j] = newBlockId
 						// Safely intercept and update the loop's continue target if we redirected a back-edge.
@@ -366,6 +383,22 @@ func (cfg *GcnShaderCfg) computeMergeBlocks(immDom []int) {
 		}
 
 		cfg.Blocks[blockId].MergeBlockId = newBlockId
+	}
+}
+
+// trampolineTargetOf follows a chain of trampolines from blockId and returns
+// the block it ends at, or -1 when blockId is not a trampoline.
+func trampolineTargetOf(trampolineTargets map[int]int, blockId int) int {
+	target, ok := trampolineTargets[blockId]
+	if !ok {
+		return -1
+	}
+	for {
+		next, ok := trampolineTargets[target]
+		if !ok {
+			return target
+		}
+		target = next
 	}
 }
 

@@ -2,6 +2,7 @@ package spirv
 
 import (
 	"fmt"
+	"maps"
 	"math"
 	"math/bits"
 
@@ -168,12 +169,13 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	//  float_t VpYScale;
 	//  float_t VpYOffset;
 	//  uint_t ImageTableBase;
+	//  uint_t AddressTranslationBase;
 	// }
 	typePc := b.EmitTypeStruct(
 		typePtrPsbUint, typeUint64, typeUint64, typeUint64,
 		typeUint, typeUint, typeUint, typeUint,
 		typeFloat, typeFloat, typeFloat, typeFloat,
-		typeUint,
+		typeUint, typeUint,
 	)
 	typePtrPcPsbUint := b.EmitTypePointer(spec.SpvStoragePushConstant, typePtrPsbUint)
 	typePtrPcUint64 := b.EmitTypePointer(spec.SpvStoragePushConstant, typeUint64)
@@ -201,6 +203,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitMemberDecorate(typePc, 10, spec.SpvDecorationOffset, baseOffset+56)
 	b.EmitMemberDecorate(typePc, 11, spec.SpvDecorationOffset, baseOffset+60)
 	b.EmitMemberDecorate(typePc, 12, spec.SpvDecorationOffset, baseOffset+64)
+	b.EmitMemberDecorate(typePc, 13, spec.SpvDecorationOffset, baseOffset+68)
 
 	// Global push-constant variable.
 	typePtrPc := b.EmitTypePointer(spec.SpvStoragePushConstant, typePc)
@@ -270,9 +273,33 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitDecorate(idStaticStorageTextures2dArray, spec.SpvDecorationDescriptorSet, DescriptorSetSlotImages)
 	b.EmitDecorate(idStaticStorageTextures2dArray, spec.SpvDecorationBinding, ImageBindingStorageImages2DArray)
 
-	// Address translation.
-	idAddressTranslationBlockEntries := b.EmitConstantUint(typeUint, AddressTranslationBlockEntries)
-	typeAddressTranslationArray := b.EmitTypeArray(typeUint64, idAddressTranslationBlockEntries)
+	// Image atomics need R32ui images with a uint sampled type, so they read
+	// the storage image bindings through aliased arrays of their own.
+	atomicIds := map[SpirvId]SpirvUsedId{}
+	for _, declaration := range []struct {
+		dim, arrayed, binding  uint32
+		typeId, ptrId, arrayId SpirvId
+		name                   string
+	}{
+		{0, 0, ImageBindingStorageImages1D, BlockContextIdTypeAtomicImage1d, BlockContextIdPtrUniformAtomicImage1d, BlockContextIdStaticAtomicTextures1d, "1d"},
+		{1, 0, ImageBindingStorageImages2D, BlockContextIdTypeAtomicImage2d, BlockContextIdPtrUniformAtomicImage2d, BlockContextIdStaticAtomicTextures2d, "2d"},
+		{2, 0, ImageBindingStorageImages3D, BlockContextIdTypeAtomicImage3d, BlockContextIdPtrUniformAtomicImage3d, BlockContextIdStaticAtomicTextures3d, "3d"},
+		{1, 1, ImageBindingStorageImages2DArray, BlockContextIdTypeAtomicImage2dArray, BlockContextIdPtrUniformAtomicImage2dArray, BlockContextIdStaticAtomicTextures2dArray, "2d_array"},
+	} {
+		typeAtomicImage := b.EmitTypeImage(typeUint, declaration.dim, 0, declaration.arrayed, 0, 2, spec.SpvImageFormatR32ui)
+		typePtrAtomicImage := b.EmitTypePointer(spec.SpvStorageUniformConstant, typeAtomicImage)
+		typePtrAtomicArray := b.EmitTypePointer(spec.SpvStorageUniformConstant, b.EmitTypeArray(typeAtomicImage, idStaticCount))
+		idAtomicTextures := b.EmitVariable(typePtrAtomicArray, spec.SpvStorageUniformConstant)
+		b.EmitName(idAtomicTextures, "static_atomic_textures_"+declaration.name)
+		b.EmitDecorate(idAtomicTextures, spec.SpvDecorationDescriptorSet, DescriptorSetSlotImages)
+		b.EmitDecorate(idAtomicTextures, spec.SpvDecorationBinding, declaration.binding)
+		atomicIds[declaration.typeId] = SpirvUsedId{Id: typeAtomicImage, Name: "atomic_image_" + declaration.name + "_t"}
+		atomicIds[declaration.ptrId] = SpirvUsedId{Id: typePtrAtomicImage, Name: "ptr_uniform_atomic_image_" + declaration.name + "_t"}
+		atomicIds[declaration.arrayId] = SpirvUsedId{Id: idAtomicTextures, Name: "static_atomic_textures_" + declaration.name}
+	}
+
+	// Address translation. Blocks are sized per bind, so the array is unsized.
+	typeAddressTranslationArray := b.EmitTypeRuntimeArray(typeUint64)
 	b.EmitDecorate(typeAddressTranslationArray, spec.SpvDecorationArrayStride, 8)
 
 	typeAddressTranslationBuffer := b.EmitTypeStruct(typeAddressTranslationArray)
@@ -695,6 +722,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		BlockContextIdPointSizeOut:    {Id: idPointSize, Name: "point_size_out"},
 		BlockContextIdFragDepthOut:    {Id: typeFragDepthOut, Name: "frag_depth_out_t"},
 	}
+	maps.Copy(ids, atomicIds)
 	for i, id := range idColorOuts {
 		ids[BlockContextIdColorOut0+SpirvId(i)] = SpirvUsedId{Id: id, Name: fmt.Sprintf("color_out_%d", i)}
 	}
@@ -776,9 +804,9 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 			continue
 		}
 		switch {
-		case i >= ConstIdFloat0:
+		case i >= ConstIdFloat0 && i <= ConstIdFloatMax:
 			b.EmitDeferredConstantFloat(typeFloat, c.Id, math.Float32frombits(c.Value))
-		case i >= ConstId64Uint0:
+		case i >= ConstId64Uint0 && i < ConstIdFloat0:
 			b.EmitDeferredConstantUint64(typeUint64, c.Id, c.Value64)
 		default:
 			b.EmitDeferredConstantUint(typeUint, c.Id, c.Value)

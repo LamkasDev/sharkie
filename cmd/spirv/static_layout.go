@@ -16,7 +16,14 @@ func BuildStaticLayout(resources []SpirvShaderResource, shader *gcn.GcnShader) S
 	if shader.Stage < gcn.GcnShaderStageVertex || shader.Stage > gcn.GcnShaderStageCompute {
 		panic(fmt.Sprintf("unsupported resource-binding shader stage %s", shader.Stage))
 	}
-	translationBufferIndex := uint32(shader.Stage-gcn.GcnShaderStageVertex) * spirvStructs.MemoryBindingsPerStage
+
+	// Memory slots are relative to the stage's push constant range base.
+	// Stages sharing the vertex range take consecutive regions of it, and a
+	// dispatch binds its compute shader alone.
+	var translationBufferIndex uint32
+	if shader.Stage < gcn.GcnShaderStageFragment {
+		translationBufferIndex = uint32(shader.Stage-gcn.GcnShaderStageVertex) * spirvStructs.MemoryBindingsPerStage
+	}
 	translationBufferEnd := translationBufferIndex + spirvStructs.MemoryBindingsPerStage
 
 	// Image indices are relative to the stage's image table base. Geometry
@@ -36,7 +43,7 @@ func BuildStaticLayout(resources []SpirvShaderResource, shader *gcn.GcnShader) S
 			case ImageAccessLoad, ImageAccessSample:
 				isStorage = false
 				isValid = true
-			case ImageAccessStore:
+			case ImageAccessStore, ImageAccessAtomic:
 				isStorage = true
 				isValid = true
 			}

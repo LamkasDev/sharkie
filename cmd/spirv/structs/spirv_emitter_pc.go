@@ -20,7 +20,10 @@ type PushConstants struct {
 
 	// ImageTableBase is the first image table slot of the stage's images.
 	ImageTableBase uint32
-	_              uint32
+
+	// AddressTranslationBase is the first slot of the stage's memory
+	// bindings in the bind's address translation block.
+	AddressTranslationBase uint32
 }
 
 // TODO: review
@@ -55,8 +58,10 @@ const (
 )
 
 const (
+	// Each bind packs the slots its stages use into one block, aligned to
+	// the largest storage buffer offset alignment Vulkan allows. The buffer
+	// budgets 768 slots per command on average.
 	AddressTranslationBlockEntrySize = 8
-	AddressTranslationBlockEntries   = MaxStaticMemoryBindings
-	AddressTranslationBlockSize      = AddressTranslationBlockEntries * AddressTranslationBlockEntrySize
-	AddressTranslationBufferSize     = AddressTranslationBlockSize * MaxCommandsPerFrame
+	AddressTranslationBlockAlignment = 256
+	AddressTranslationBufferSize     = 768 * AddressTranslationBlockEntrySize * MaxCommandsPerFrame
 )

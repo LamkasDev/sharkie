@@ -27,14 +27,26 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 	base := details.Base * 2
 	address := (uintptr(registers[base]) | uintptr(registers[base+1])<<32) & 0xFFFFFFFFFF
 	access := ResolvedMemoryAccess{Instruction: instr, BaseAddress: address}
-	translated := t.TranslateToHostAddress(address)
-	if translated == 0 {
+	count := spirvGcn.SmrdLoadDwordCount(details.Op)
+	offset := smrdOffset(instr, details, registers) &^ 3
+	dst := registers[details.Dst:min(details.Dst+count, uint32(len(registers)))]
+
+	// Buffer loads past the V#'s records read zero, as on hardware.
+	if details.Op >= gcnSpec.SmrdOpBufferLoadDword && smrdBufferOutOfRange(registers[base+1], registers[base+2], offset) {
+		clear(dst)
+
 		return access
 	}
-	offset := smrdOffset(instr, details, registers)
-	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(translated+offset)), spirvGcn.SmrdLoadDwordCount(details.Op))
-	copy(registers[details.Dst:], dwords)
-	t.applyConstRamShadow(translated+offset, registers[details.Dst:details.Dst+uint32(len(dwords))])
+
+	// Only simulate loads that lie wholly in direct memory; the offset may
+	// come from registers this resolver cannot know.
+	translated := t.TranslateToHostAddress(address)
+	if translated == 0 || t.TranslateToHostAddress(address+offset+uintptr(count)*4-1) == 0 {
+		return access
+	}
+	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(translated+offset)), len(dst))
+	copy(dst, dwords)
+	t.applyConstRamShadow(translated+offset, dst)
 
 	if t.IsDebugDumpEnabled() {
 		values := make([]float32, len(dwords))
@@ -45,6 +57,18 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 	}
 
 	return access
+}
+
+// smrdBufferOutOfRange reports whether an S_BUFFER_LOAD byte offset lies past
+// its V#'s records: num_records bytes without a stride, else that many strides.
+func smrdBufferOutOfRange(dw1, numRecords uint32, offset uintptr) bool {
+	stride := (dw1 >> 16) & 0x3FFF
+	limit := uint64(numRecords)
+	if stride != 0 {
+		limit *= uint64(stride)
+	}
+
+	return uint64(offset) >= limit
 }
 
 // smrdOffset returns an SMRD instruction's byte offset from its literal,

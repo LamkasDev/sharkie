@@ -80,6 +80,9 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		z := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src2, instr.Literal, 2)
 		result := emitCubeOperation(b, ctx, details.Op, x, y, z)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, result, true)
+	case details.Op == gcnSpec.Vop3OpMin3I32, details.Op == gcnSpec.Vop3OpMax3I32, details.Op == gcnSpec.Vop3OpMed3I32,
+		details.Op == gcnSpec.Vop3OpMin3U32, details.Op == gcnSpec.Vop3OpMax3U32, details.Op == gcnSpec.Vop3OpMed3U32:
+		emitVOP3IntMinMax3(b, instr, ctx, details)
 	case details.Op == gcnSpec.Vop3OpMin3F32:
 		// TODO: add SPV_AMD_shader_trinary_minmax optimized version.
 		typeFloat := ctx.GetId(BlockContextIdTypeFloat)
@@ -384,4 +387,35 @@ func applyVop3OutputModifiers(b *SpvBuilder, ctx *SpirvBlockContext, val SpirvId
 	}
 
 	return val
+}
+
+// emitVOP3IntMinMax3 emits the three-operand integer minimum, maximum and
+// median, signed or unsigned.
+func emitVOP3IntMinMax3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.Vop3Details) {
+	typeGlsl := ctx.GetId(BlockContextIdTypeGlsl)
+	typeValue := ctx.GetId(BlockContextIdTypeUint)
+	minOp, maxOp := spec.SpvGlslOpUMin, spec.SpvGlslOpUMax
+	val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+	val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
+	val2 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src2, instr.Literal, 2)
+	switch details.Op {
+	case gcnSpec.Vop3OpMin3I32, gcnSpec.Vop3OpMax3I32, gcnSpec.Vop3OpMed3I32:
+		typeValue = ctx.GetId(BlockContextIdTypeInt)
+		minOp, maxOp = spec.SpvGlslOpSMin, spec.SpvGlslOpSMax
+		val0, val1, val2 = b.EmitBitcast(typeValue, val0), b.EmitBitcast(typeValue, val1), b.EmitBitcast(typeValue, val2)
+	}
+	minOf := func(x, y SpirvId) SpirvId { return b.EmitExtInst(typeValue, typeGlsl, minOp, x, y) }
+	maxOf := func(x, y SpirvId) SpirvId { return b.EmitExtInst(typeValue, typeGlsl, maxOp, x, y) }
+
+	var res SpirvId
+	switch details.Op {
+	case gcnSpec.Vop3OpMin3I32, gcnSpec.Vop3OpMin3U32:
+		res = minOf(minOf(val0, val1), val2)
+	case gcnSpec.Vop3OpMax3I32, gcnSpec.Vop3OpMax3U32:
+		res = maxOf(maxOf(val0, val1), val2)
+	default:
+		// The median is the larger of min(S0, S1) and min(max(S0, S1), S2).
+		res = maxOf(minOf(val0, val1), minOf(maxOf(val0, val1), val2))
+	}
+	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
 }

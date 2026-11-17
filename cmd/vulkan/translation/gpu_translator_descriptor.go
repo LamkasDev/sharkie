@@ -95,7 +95,7 @@ func (t *GpuTranslator) initDescriptorSets(views [imageDimensionCount]vk.ImageVi
 			DescriptorType:  vk.DescriptorTypeStorageBuffer,
 			PBufferInfo: []vk.DescriptorBufferInfo{{
 				Buffer: ring[i%len(ring)].Buffer,
-				Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockSize),
+				Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockAlignment),
 			}},
 		}}, 0, nil)
 	}

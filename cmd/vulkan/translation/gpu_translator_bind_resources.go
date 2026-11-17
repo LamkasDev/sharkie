@@ -21,10 +21,11 @@ type boundResources struct {
 	storeTargets       []*vulkan.VulkanImage
 	storeBufferTargets []*vulkan.VulkanImage
 
-	// The address translation set, or null when nothing was bound, and the
-	// bind's image table bases.
-	globalSet  vk.DescriptorSet
-	imageBases imageTableBases
+	// The address translation set, or null when nothing was bound, the
+	// bind's image table bases and its address translation region bases.
+	globalSet        vk.DescriptorSet
+	imageBases       imageTableBases
+	translationBases imageTableBases
 }
 
 // BindResources translates a draw's or dispatch's shaders and binds the
@@ -51,6 +52,7 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	for _, r := range scratch.layoutRanges {
 		t.activeImageBases[r] = resources.imageBases[r]
 	}
+	t.activeTranslationBases = resources.translationBases
 	t.bindDescriptorSets(frame, resources)
 }
 
@@ -126,7 +128,7 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 	// Write the descriptors of every access paired with a binding.
 	scratch.indexAccesses()
 	scratch.prepareWrites()
-	t.writeAddressTranslationBlock(scratch, globalSet)
+	translationBases := t.writeAddressTranslationBlock(scratch, globalSet)
 	imageBases, tableReserved := t.allocateImageTable(scratch)
 	if err = t.writeImageDescriptors(scratch, imageBases, tableReserved); err != nil {
 		return boundResources{}, err
@@ -147,19 +149,35 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 	}
 
 	return boundResources{
-		storeTargets:       t.ResolveImageTargets(scratch.images, spirvCommon.ImageAccessStore),
+		storeTargets:       append(t.ResolveImageTargets(scratch.images, spirvCommon.ImageAccessStore), t.ResolveImageTargets(scratch.images, spirvCommon.ImageAccessAtomic)...),
 		storeBufferTargets: t.ResolveBufferTargets(scratch.buffers, spirvCommon.BufferAccessStore),
 		globalSet:          globalSet,
 		imageBases:         imageBases,
+		translationBases:   translationBases,
 	}, nil
 }
 
-// writeAddressTranslationBlock fills the next address translation block with
-// the device addresses of buffer and memory accesses and queues its write.
-func (t *GpuTranslator) writeAddressTranslationBlock(scratch *resourceBindingScratch, set vk.DescriptorSet) {
+// writeAddressTranslationBlock packs the device addresses of buffer and
+// memory accesses into the next address translation block, one region per
+// push constant range, queues its write and returns each region's base.
+func (t *GpuTranslator) writeAddressTranslationBlock(scratch *resourceBindingScratch, set vk.DescriptorSet) imageTableBases {
+	needed := addressTranslationSlotsNeeded(scratch)
+	var bases imageTableBases
+	entries := uint32(0)
+	for r, count := range needed {
+		bases[r] = entries
+		entries += count
+	}
+
+	// An empty block still needs a valid descriptor range.
+	size := max(entries, 1) * spirvStructs.AddressTranslationBlockEntrySize
+	size = (size + spirvStructs.AddressTranslationBlockAlignment - 1) &^ (spirvStructs.AddressTranslationBlockAlignment - 1)
+	if t.addressTranslationOffset+size > spirvStructs.AddressTranslationBufferSize {
+		panic(fmt.Sprintf("address translation buffer overflow in frame %d (%d bytes)", t.currentGuestFrame, spirvStructs.AddressTranslationBufferSize))
+	}
 	ring := t.addressTranslationRing.Get(t.currentGuestFrame)
-	block := unsafe.Slice((*uint64)(unsafe.Pointer(&ring.Mapped[t.addressTranslationOffset])), spirvStructs.AddressTranslationBlockEntries)
-	t.writeAddressTranslations(block, scratch)
+	block := unsafe.Slice((*uint64)(unsafe.Pointer(&ring.Mapped[t.addressTranslationOffset])), max(entries, 1))
+	t.writeAddressTranslations(block, bases, scratch)
 	if logger.LogRenderer {
 		var text strings.Builder
 		fmt.Fprintf(&text, "[Frame %d] Bound memory slot", t.currentGuestFrame)
@@ -172,7 +190,7 @@ func (t *GpuTranslator) writeAddressTranslationBlock(scratch *resourceBindingScr
 	scratch.bufferInfos[0] = vk.DescriptorBufferInfo{
 		Buffer: ring.Buffer,
 		Offset: vk.DeviceSize(t.addressTranslationOffset),
-		Range:  vk.DeviceSize(spirvStructs.AddressTranslationBlockSize),
+		Range:  vk.DeviceSize(size),
 	}
 	scratch.writes = append(scratch.writes, vk.WriteDescriptorSet{
 		SType:           vk.StructureTypeWriteDescriptorSet,
@@ -182,27 +200,48 @@ func (t *GpuTranslator) writeAddressTranslationBlock(scratch *resourceBindingScr
 		DescriptorType:  vk.DescriptorTypeStorageBuffer,
 		PBufferInfo:     scratch.bufferInfos[:],
 	})
-	t.addressTranslationOffset += spirvStructs.AddressTranslationBlockSize
+	t.addressTranslationOffset += size
+
+	return bases
+}
+
+// addressTranslationSlotsNeeded returns how many slots each push constant
+// range's memory bindings span.
+func addressTranslationSlotsNeeded(scratch *resourceBindingScratch) imageTableBases {
+	var needed imageTableBases
+	count := func(binding spirvCommon.ShaderResourceBinding, r imageTableRange) {
+		if binding.Type != spirvCommon.SpirvShaderResourceTypeImage && binding.Instruction != nil {
+			needed[r] = max(needed[r], binding.BindingIndex+1)
+		}
+	}
+	for i, binding := range scratch.bufferBindings {
+		count(binding, scratch.bufferRanges[i])
+	}
+	for i, binding := range scratch.memoryBindings {
+		count(binding, scratch.memoryRanges[i])
+	}
+
+	return needed
 }
 
 // writeAddressTranslations clears an address translation block and fills
 // the slots of buffer and memory accesses with their device addresses.
-func (t *GpuTranslator) writeAddressTranslations(addresses []uint64, scratch *resourceBindingScratch) {
+func (t *GpuTranslator) writeAddressTranslations(addresses []uint64, bases imageTableBases, scratch *resourceBindingScratch) {
 	clear(addresses)
 	scratch.addressTranslations = scratch.addressTranslations[:0]
-	add := func(binding spirvCommon.ShaderResourceBinding, address uintptr) {
+	add := func(binding spirvCommon.ShaderResourceBinding, r imageTableRange, address uintptr) {
 		if binding.Type == spirvCommon.SpirvShaderResourceTypeImage || binding.Instruction == nil || address == 0 {
 			return
 		}
 		scratch.addressTranslations = append(scratch.addressTranslations, deviceAddressTranslation{
-			slot: binding.BindingIndex, address: address,
+			slot: bases[r] + binding.BindingIndex, address: address,
 		})
 	}
 	for i, access := range scratch.buffers {
-		add(scratch.bufferBindings[i], access.Descriptor.BaseAddress)
+		add(scratch.bufferBindings[i], scratch.bufferRanges[i], access.Descriptor.BaseAddress)
 	}
 	for i, access := range scratch.memory {
-		add(scratch.memoryBindings[i], access.BaseAddress)
+		add(scratch.memoryBindings[i], scratch.memoryRanges[i], access.BaseAddress)
 	}
 	t.translateDeviceAddresses(scratch.addressTranslations, addresses)
 }
@@ -226,7 +265,7 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 			continue
 		}
 		slot := bases[scratch.imageRanges[i]] + binding.BindingIndex
-		storage := binding.Kind == spirvCommon.ImageAccessStore
+		storage := binding.Kind == spirvCommon.ImageAccessStore || binding.Kind == spirvCommon.ImageAccessAtomic
 		if !access.Bound() {
 			if reserved {
 				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
@@ -285,7 +324,7 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 // imageAccessView returns the image view and sampler an image access binds.
 func (t *GpuTranslator) imageAccessView(access ResolvedImageAccess) (*vulkan.VulkanImageView, vk.Sampler, error) {
 	if access.Kind != spirvCommon.ImageAccessSample {
-		view, err, _ := t.GetImageView(access.Descriptor, 0, access.Kind != spirvCommon.ImageAccessStore)
+		view, err, _ := t.GetImageView(access.Descriptor, 0, !isStorageImageAccess(access.Kind))
 
 		return view, t.defaultSampler, err
 	}

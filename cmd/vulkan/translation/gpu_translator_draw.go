@@ -82,6 +82,7 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 	}
 
 	pushVs := t.basePushConstants(draw.UserDataHash, draw.VertexShRsrc2, t.activeImageBases[imageTableRangeVertex])
+	pushVs.AddressTranslationBase = t.activeTranslationBases[imageTableRangeVertex]
 	pushVs.VteControl = t.activeVteControl
 	pushVs.ClipControl = clipControl
 	pushVs.VpXScale, pushVs.VpXOffset = transform.xScale, transform.xOffset
@@ -95,6 +96,7 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 	pushFs.UserSgprCount = gpu.DecodeUserSgprCount(draw.PixelShRsrc2)
 	pushFs.ShaderRsrc2 = draw.PixelShRsrc2
 	pushFs.ImageTableBase = t.activeImageBases[imageTableRangeFragment]
+	pushFs.AddressTranslationBase = t.activeTranslationBases[imageTableRangeFragment]
 	pushFs.VteControl = t.activeVteControl |
 		t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift |
 		t.activeColorExportAlphaMask<<spirvStructs.FragmentColorAlphaToRedShift

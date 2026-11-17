@@ -308,7 +308,8 @@ func (ctx *SpirvBlockContext) LoadPushConstantValue(b *SpvBuilder, i uint32) Spi
 	case PushConstantOnionMemoryBaseAddress, PushConstantGarlicMemoryBaseAddress, PushConstantGdsMemoryBaseAddress:
 		valType = ctx.GetId(BlockContextIdTypeUint64)
 		ptrType = ctx.GetId(BlockContextIdPtrPcUint64)
-	case PushConstantUserSgprCount, PushConstantShaderRsrc2, PushConstantVteControl, PushConstantClipControl, PushConstantImageTableBase:
+	case PushConstantUserSgprCount, PushConstantShaderRsrc2, PushConstantVteControl, PushConstantClipControl, PushConstantImageTableBase,
+		PushConstantAddressTranslationBase:
 		valType = ctx.GetId(BlockContextIdTypeUint)
 		ptrType = ctx.GetId(BlockContextIdPtrPcUint)
 	case PushConstantVpXScale, PushConstantVpXOffset, PushConstantVpYScale, PushConstantVpYOffset:
@@ -364,8 +365,9 @@ func (ctx *SpirvBlockContext) TranslateAddress(b *SpvBuilder, bindingIndex uint3
 	idPtrStorageUint64 := b.EmitTypePointer(spec.SpvStorageStorageBuffer, typeUint64)
 	idBufferVar := ctx.GetId(BlockContextIdAddressTranslationBuffer)
 
-	// Base pointer.
-	idIndex := b.EmitConstantUint(typeUint, bindingIndex)
+	// Slots are relative to the stage range's base in the bind's block.
+	base := ctx.LoadPushConstantValue(b, PushConstantAddressTranslationBase)
+	idIndex := b.EmitIAdd(typeUint, base, b.EmitConstantUint(typeUint, bindingIndex))
 	idBasePtr := b.EmitAccessChain(idPtrStorageUint64, idBufferVar, ctx.GetConstId(ConstIdUint0), idIndex)
 	idBase := b.EmitLoad(typeUint64, idBasePtr)
 

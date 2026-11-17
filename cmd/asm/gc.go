@@ -27,6 +27,10 @@ var (
 	GuestEnterCallback func()
 	GuestLeaveCallback func()
 
+	// TrackedFaultsInFlight reports whether a thread waits in the tracked-page
+	// fault handler, which a stop-the-world cannot preempt. Nil means never.
+	TrackedFaultsInFlight func() bool
+
 	// GCFence is independently owned by the PM4 walker.
 	GCFence            atomic.Bool
 	NeedsGC            atomic.Bool
@@ -118,6 +122,14 @@ func CheckAndRunGC() {
 				return
 			}
 		}
+	}
+
+	// The fault's worker may need a lock a stopped goroutine holds, so a
+	// collection now could never stop the faulting thread. Retry shortly.
+	if TrackedFaultsInFlight != nil && TrackedFaultsInFlight() {
+		nextGCAttempt.Store(time.Now().Add(10 * time.Millisecond).UnixNano())
+
+		return
 	}
 	runtime.GC()
 	updateHeapGoal()

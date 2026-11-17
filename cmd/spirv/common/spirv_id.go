@@ -78,6 +78,20 @@ const (
 	BlockContextIdPtrUniformStorageImage2dArray
 	BlockContextIdStaticStorageTextures2dArray
 
+	// R32ui views of the storage images, for image atomics.
+	BlockContextIdTypeAtomicImage1d
+	BlockContextIdPtrUniformAtomicImage1d
+	BlockContextIdStaticAtomicTextures1d
+	BlockContextIdTypeAtomicImage2d
+	BlockContextIdPtrUniformAtomicImage2d
+	BlockContextIdStaticAtomicTextures2d
+	BlockContextIdTypeAtomicImage3d
+	BlockContextIdPtrUniformAtomicImage3d
+	BlockContextIdStaticAtomicTextures3d
+	BlockContextIdTypeAtomicImage2dArray
+	BlockContextIdPtrUniformAtomicImage2dArray
+	BlockContextIdStaticAtomicTextures2dArray
+
 	// Pointers.
 	BlockContextIdPtrPcPsbUint
 	BlockContextIdPtrPcUint64
@@ -312,4 +326,5 @@ const (
 	PushConstantVpYScale                = 10
 	PushConstantVpYOffset               = 11
 	PushConstantImageTableBase          = 12
+	PushConstantAddressTranslationBase  = 13
 )

@@ -348,6 +348,13 @@ func (b *SpvBuilder) EmitImageQuerySizeLod(resultType, image, lod SpirvId) Spirv
 	return id
 }
 
+// EmitImageQueryLevels emits OpImageQueryLevels and returns the result ID.
+func (b *SpvBuilder) EmitImageQueryLevels(resultType, image SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, spec.SpvOpImageQueryLevels, uint32(resultType), uint32(id), uint32(image))
+	return id
+}
+
 // EmitImageQueryLod emits OpImageQueryLod and returns the result id (a vec2 float).
 func (b *SpvBuilder) EmitImageQueryLod(resultType, sampledImage, coordinate SpirvId) SpirvId {
 	id := b.AllocId()

@@ -43,6 +43,12 @@ func resolveMIMG(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) Re
 	return access
 }
 
+// isStorageImageAccess reports whether an access binds a storage image:
+// stores and atomics write the image in place.
+func isStorageImageAccess(kind ImageAccessKind) bool {
+	return kind == ImageAccessStore || kind == ImageAccessAtomic
+}
+
 // ResolveImageTargets returns the images accessed by the given kind, each once.
 func (t *GpuTranslator) ResolveImageTargets(accesses []ResolvedImageAccess, kind ImageAccessKind) []*vulkan.VulkanImage {
 	seen := map[uintptr]struct{}{}
@@ -54,7 +60,7 @@ func (t *GpuTranslator) ResolveImageTargets(accesses []ResolvedImageAccess, kind
 		if _, ok := seen[access.Descriptor.BaseAddress]; ok {
 			continue
 		}
-		view, err, _ := t.GetImageView(access.Descriptor, 0, access.Kind != ImageAccessStore)
+		view, err, _ := t.GetImageView(access.Descriptor, 0, !isStorageImageAccess(access.Kind))
 		seen[access.Descriptor.BaseAddress] = struct{}{}
 		if err != nil {
 			t.reportUnbindableImage(access, err)

@@ -81,7 +81,7 @@ func EmitVOP1(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpInverseSqrt, val)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
-	case gcnSpec.Vop1OpCvtI32F32:
+	case gcnSpec.Vop1OpCvtI32F32, gcnSpec.Vop1OpCvtFlrI32F32, gcnSpec.Vop1OpCvtRpiI32F32:
 		typeUint := ctx.GetId(BlockContextIdTypeUint)
 		typeInt := ctx.GetId(BlockContextIdTypeInt)
 		typeFloat := ctx.GetId(BlockContextIdTypeFloat)
@@ -94,6 +94,15 @@ func EmitVOP1(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 		// Evaluate conditions.
 		valF := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+
+		// FLR rounds down and RPI rounds half up before the same conversion.
+		switch details.Op {
+		case gcnSpec.Vop1OpCvtFlrI32F32:
+			valF = b.EmitExtInst(typeFloat, ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFloor, valF)
+		case gcnSpec.Vop1OpCvtRpiI32F32:
+			half := b.EmitFAdd(typeFloat, valF, ctx.GetConstId(ConstIdFloat05))
+			valF = b.EmitExtInst(typeFloat, ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFloor, half)
+		}
 		isNan := b.EmitIsNan(typeBool, valF)
 		isUpper := b.EmitFOrdGreaterThanEqual(typeBool, valF, upperBound)
 		isLower := b.EmitFOrdLessThanEqual(typeBool, valF, lowerBound)
@@ -291,6 +300,12 @@ func EmitVOP1(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		valUint := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		resU := b.EmitBitReverse(typeUint, valUint)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
+	case gcnSpec.Vop1OpFfblB32, gcnSpec.Vop1OpFfbhU32, gcnSpec.Vop1OpFfbhI32:
+		emitVOP1FindBit(b, instr, ctx, details)
+	case gcnSpec.Vop1OpNotB32:
+		valUint := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+		resU := b.EmitNot(ctx.GetId(BlockContextIdTypeUint), valUint)
+		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
 	case gcnSpec.Vop1OpTruncF32:
 		valF := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpTrunc, valF)
@@ -300,4 +315,32 @@ func EmitVOP1(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	default:
 		panic(fmt.Sprintf("unknown vop1 op %s", gcnSpec.Mnemotics[gcnSpec.EncVOP1][details.Op]))
 	}
+}
+
+// emitVOP1FindBit emits the bit scans: FFBL returns the lowest set bit,
+// FFBH_U32 the count of leading zeros and FFBH_I32 the count of leading
+// sign bits. All return -1 when no bit qualifies.
+func emitVOP1FindBit(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.VectorDetails) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	glsl := ctx.GetId(BlockContextIdTypeGlsl)
+	val := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+	if details.Op == gcnSpec.Vop1OpFfblB32 {
+		// FindILsb already returns -1 for zero.
+		res := b.EmitExtInst(typeUint, glsl, spec.SpvGlslOpFindILsb, val)
+		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
+
+		return
+	}
+
+	// The Find*Msb ops count from bit 0 and return -1 when no bit qualifies,
+	// while FFBH counts from bit 31, so convert all but the -1 case.
+	findOp := spec.SpvGlslOpFindUMsb
+	if details.Op == gcnSpec.Vop1OpFfbhI32 {
+		findOp = spec.SpvGlslOpFindSMsb
+	}
+	msb := b.EmitExtInst(typeUint, glsl, findOp, val)
+	none := b.EmitIEqual(ctx.GetId(BlockContextIdTypeBool), msb, ctx.GetConstId(ConstIdUintFFFFFFFF))
+	fromTop := b.EmitISub(typeUint, ctx.GetConstId(ConstIdUint31), msb)
+	res := b.EmitSelect(typeUint, none, msb, fromTop)
+	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, res, false)
 }

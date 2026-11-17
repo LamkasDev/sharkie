@@ -20,12 +20,15 @@ const (
 	// Each bind takes contiguous image table ranges, one per push constant
 	// range, and pushes their bases. Slot 0 holds the fallback textures.
 	// Geometry shaders share the vertex range after the vertex images.
+	// Every image instruction takes its own slot, so the per-stage cap counts
+	// instructions, not distinct T#s; binds allocate only the slots they use.
 	ImageTableSize             = 16384
-	MaxImagesPerStage          = 64
+	MaxImagesPerStage          = 256
 	GeometryImageBindingOffset = MaxImagesPerStage
 
-	// Memory instructions need more slots than sampled images. Keep stages
-	// disjoint even for shaders with more than 64 scalar/buffer loads.
-	MemoryBindingsPerStage  = 128
-	MaxStaticMemoryBindings = MemoryBindingsPerStage * 6
+	// Every buffer and scalar memory instruction takes its own address
+	// translation slot, relative to its push constant range's base. Vertex,
+	// hull, evaluation and geometry shaders share the vertex range, each
+	// starting MemoryBindingsPerStage after the previous one.
+	MemoryBindingsPerStage = 1024
 )

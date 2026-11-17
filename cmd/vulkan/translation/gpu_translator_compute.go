@@ -27,6 +27,7 @@ func (t *GpuTranslator) Dispatch(frame uint64, dispatch *gpu.LiverpoolDispatch) 
 	}
 
 	pushData := t.basePushConstants(dispatch.UserDataHash, dispatch.ComputeShRsrc2, t.activeImageBases[imageTableRangeCompute])
+	pushData.AddressTranslationBase = t.activeTranslationBases[imageTableRangeCompute]
 	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
 		vk.ShaderStageFlags(vk.ShaderStageVertexBit|vk.ShaderStageComputeBit),
 		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushData))

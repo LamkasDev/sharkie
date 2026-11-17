@@ -36,6 +36,10 @@ static uintptr_t pending_sync_addr = 0;
 static int pending_sync_is_write = 0;
 static int sync_done = 0;
 
+// Faults waiting on the Go worker. A stop-the-world cannot finish while a
+// thread blocks in this handler, so the GC checks this before collecting.
+static int faults_in_flight = 0;
+
 static struct sigaction old_segv_sa;
 
 static inline int hash_addr(uintptr_t addr) {
@@ -80,6 +84,7 @@ static void segv_handler(int sig, siginfo_t* info, void* ctx) {
         return;
     }
 
+    __atomic_add_fetch(&faults_in_flight, 1, __ATOMIC_SEQ_CST);
     int is_write = 0;
     ucontext_t *uctx = (ucontext_t *)ctx;
 	if (uctx->uc_mcontext.gregs[REG_ERR] & 2) {
@@ -110,6 +115,11 @@ static void segv_handler(int sig, siginfo_t* info, void* ctx) {
         tracked_pages[page_idx].prot_state = 1;
     }
     pthread_mutex_unlock(&request_mutex);
+    __atomic_sub_fetch(&faults_in_flight, 1, __ATOMIC_SEQ_CST);
+}
+
+static int c_faults_in_flight(void) {
+    return __atomic_load_n(&faults_in_flight, __ATOMIC_SEQ_CST);
 }
 
 static void install_segv_handler() {
@@ -198,8 +208,15 @@ static void c_complete_sync_request() {
 */
 import "C"
 
+import "github.com/LamkasDev/sharkie/cmd/asm"
+
+// SetupMemoryManagerSignalHandler installs the tracked-page fault handler and
+// lets the cooperative GC see faults in flight.
 func SetupMemoryManagerSignalHandler() {
 	C.install_segv_handler()
+	asm.TrackedFaultsInFlight = func() bool {
+		return C.c_faults_in_flight() != 0
+	}
 }
 
 func cTrackPage(addr uintptr, protState int) {

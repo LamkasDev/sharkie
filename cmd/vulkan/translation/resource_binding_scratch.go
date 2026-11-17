@@ -20,7 +20,9 @@ type resourceBindingScratch struct {
 	imageBindings       []spirvCommon.ShaderResourceBinding
 	imageRanges         []imageTableRange
 	bufferBindings      []spirvCommon.ShaderResourceBinding
+	bufferRanges        []imageTableRange
 	memoryBindings      []spirvCommon.ShaderResourceBinding
+	memoryRanges        []imageTableRange
 	addressTranslations []deviceAddressTranslation
 
 	writes      []vk.WriteDescriptorSet
@@ -38,6 +40,8 @@ func (s *resourceBindingScratch) reset() {
 	s.layoutEnds = s.layoutEnds[:0]
 	s.layoutRanges = s.layoutRanges[:0]
 	s.imageRanges = s.imageRanges[:0]
+	s.bufferRanges = s.bufferRanges[:0]
+	s.memoryRanges = s.memoryRanges[:0]
 	clear(s.imageBindings)
 	clear(s.bufferBindings)
 	clear(s.memoryBindings)
@@ -93,9 +97,11 @@ func (s *resourceBindingScratch) indexAccesses() {
 		}
 		for _, access := range s.buffers[start.buffers:end.buffers] {
 			s.bufferBindings = append(s.bufferBindings, layout[access.Instruction])
+			s.bufferRanges = append(s.bufferRanges, s.layoutRanges[i])
 		}
 		for _, access := range s.memory[start.memory:end.memory] {
 			s.memoryBindings = append(s.memoryBindings, layout[access.Instruction])
+			s.memoryRanges = append(s.memoryRanges, s.layoutRanges[i])
 		}
 		start = end
 	}
@@ -107,9 +113,11 @@ func (s *resourceBindingScratch) indexAccesses() {
 	}
 	for range s.buffers[start.buffers:] {
 		s.bufferBindings = append(s.bufferBindings, spirvCommon.ShaderResourceBinding{})
+		s.bufferRanges = append(s.bufferRanges, imageTableRangeVertex)
 	}
 	for range s.memory[start.memory:] {
 		s.memoryBindings = append(s.memoryBindings, spirvCommon.ShaderResourceBinding{})
+		s.memoryRanges = append(s.memoryRanges, imageTableRangeVertex)
 	}
 }
 

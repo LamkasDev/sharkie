@@ -7,6 +7,9 @@ const (
 	SpvMagic   = uint32(0x07230203)
 	SpvVersion = uint32(0x00010300) // 1.3
 	SpvGen     = uint32(0x534B4700) // "SKG\0"
+
+	// SpvImageFormatR32ui is the image format image atomics require.
+	SpvImageFormatR32ui = uint32(33)
 )
 
 // SPIR-V capabilities.
@@ -224,6 +227,7 @@ const (
 	SpvOpImage                      = uint32(100)
 	SpvOpImageQuerySizeLod          = uint32(103)
 	SpvOpImageQueryLod              = uint32(105)
+	SpvOpImageQueryLevels           = uint32(106)
 	SpvOpConvertFToU                = uint32(109)
 	SpvOpConvertFToS                = uint32(110)
 	SpvOpConvertSToF                = uint32(111)
