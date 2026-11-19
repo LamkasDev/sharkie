@@ -6,6 +6,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/irq"
 	"github.com/LamkasDev/sharkie/cmd/logger"
+	vk "github.com/goki/vulkan"
 	"github.com/gookit/color"
 )
 
@@ -13,6 +14,12 @@ import (
 // current command buffer completes.
 func (t *GpuTranslator) WriteData(command *gpu.LiverpoolWriteData) {
 	frame := t.currentGuestFrame
+	if t.pendingWrites == nil {
+		t.pendingWrites = map[uintptr]uint32{}
+	}
+	for i, word := range command.Data {
+		t.pendingWrites[command.Address+uintptr(i)*4] = word
+	}
 	t.commandBuffer.OnComplete = append(t.commandBuffer.OnComplete, func() {
 		if len(command.Data) != 0 {
 			dstSlice := unsafe.Slice((*uint32)(unsafe.Pointer(command.Address)), len(command.Data))
@@ -31,9 +38,22 @@ func (t *GpuTranslator) WriteData(command *gpu.LiverpoolWriteData) {
 	})
 }
 
-// WaitRegMemory starts a new command buffer that is submitted only once the
-// guest memory condition holds.
+// WaitRegMemory orders following work after the guest memory condition.
+// A wait released by this ring work's own latest write to the address
+// becomes a full barrier: the GPU publishes that write only after the
+// preceding work, so the wait means exactly that ordering. Other waits
+// start a new command buffer, submitted only once the condition holds.
 func (t *GpuTranslator) WaitRegMemory(command *gpu.LiverpoolWaitRegMemory) {
+	if value, ok := t.pendingWrites[command.Address]; ok && gpu.WaitRegMemCompare(command.Function, value&command.Mask, command.Reference) {
+		t.ensureGpuCommandBuffer()
+		t.EndRenderPass()
+		t.commandBuffer.MemoryBarrier(vk.PipelineStageAllCommandsBit, vk.PipelineStageAllCommandsBit,
+			vk.AccessMemoryWriteBit, vk.AccessMemoryReadBit|vk.AccessMemoryWriteBit)
+		t.computeWritesVisible = true
+
+		return
+	}
+
 	// Earlier recorded writes have not been published yet. Test the wait at
 	// submission time after those command buffers complete, even if guest
 	// memory currently happens to satisfy it.

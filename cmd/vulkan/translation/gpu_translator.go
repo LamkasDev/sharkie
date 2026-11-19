@@ -63,10 +63,12 @@ type GpuTranslator struct {
 	rectlistTeseShaderModule vk.ShaderModule
 	quadlistTescShaderModule vk.ShaderModule
 
-	// Compiled graphics and compute pipelines, and per-draw framebuffers.
-	pipelines        lockedCache[vulkan.GraphicsPipelineKey, vk.Pipeline]
-	computePipelines lockedCache[vulkan.ComputePipelineKey, vk.Pipeline]
-	framebuffers     lockedCache[vulkan.FramebufferRequest, *vulkan.VulkanFramebuffer]
+	// Compiled graphics and compute pipelines, their driver cache kept
+	// across runs, and per-draw framebuffers.
+	pipelines          lockedCache[vulkan.GraphicsPipelineKey, vk.Pipeline]
+	computePipelines   lockedCache[vulkan.ComputePipelineKey, vk.Pipeline]
+	pipelineCacheStore pipelineCacheStore
+	framebuffers       lockedCache[vulkan.FramebufferRequest, *vulkan.VulkanFramebuffer]
 
 	// Caches for images, image views and samplers.
 	imageGroupsMutex sync.Mutex
@@ -95,6 +97,11 @@ type GpuTranslator struct {
 	commandBuffer         *vulkan.VulkanCommandBuffer
 	pendingCommandBuffers []*vulkan.VulkanCommandBuffer
 	recordedDynamicState  dynamicStateCache
+
+	// Batches submitted while translation continued, oldest first, and the
+	// draws and dispatches recorded since the last such submission.
+	earlyBatches     []vulkan.SubmittedBatch
+	earlySubmitCount int
 
 	// Fence for signaling kernel.
 	fenceChan    chan struct{}
@@ -161,6 +168,11 @@ type translationState struct {
 	// work, by address. Scalar loads of later binds read these instead of
 	// guest memory, which the GPU updates only when it reaches each dump.
 	constRamShadow map[uintptr]uint32
+
+	// Dwords of deferred WRITE_DATA writes translated so far in this ring
+	// work, by address. They reach guest memory only when their command
+	// buffer completes, so waits on them are resolved against these.
+	pendingWrites map[uintptr]uint32
 
 	// Image table bases of the last bind of each stage range.
 	activeImageBases imageTableBases
@@ -281,6 +293,7 @@ func (t *GpuTranslator) Destroy() {
 	t.handles.FlushDeferredDestruction()
 	t.destroyImages()
 	t.destroyPipelines()
+	t.destroyPipelineCache()
 	t.destroyBuffers()
 	if t.pool != vk.NullCommandPool {
 		vk.DestroyCommandPool(device, t.pool, nil)

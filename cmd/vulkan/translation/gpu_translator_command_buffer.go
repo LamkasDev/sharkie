@@ -64,6 +64,9 @@ func (t *GpuTranslator) EndCommandBuffer() {
 // SubmitCommandBuffers submits the queued command buffers in order, waiting
 // for each one's register-memory dependencies, and then frees them.
 func (t *GpuTranslator) SubmitCommandBuffers() {
+	t.WorkMutex.Lock()
+	t.waitEarlyBatches()
+	t.WorkMutex.Unlock()
 	for !t.flushCommandBuffers() {
 		runtime.Gosched()
 	}
@@ -123,4 +126,75 @@ func (t *GpuTranslator) submitBatch(batch []*vulkan.VulkanCommandBuffer) {
 	for _, commandBuffer := range batch {
 		commandBuffer.Submitted = true
 	}
+}
+
+// earlySubmitCommands is how many draws and dispatches a command buffer
+// records before it is submitted while translation continues.
+const earlySubmitCommands = 32
+
+// countEarlySubmitCommand counts a recorded draw or dispatch toward the
+// next early submission.
+func (t *GpuTranslator) countEarlySubmitCommand() {
+	t.earlySubmitCount++
+}
+
+// maybeSubmitEarly submits the command buffers recorded so far without
+// waiting, so the GPU runs them while later commands are translated. It
+// must be called only where the next commands rebind all state, since the
+// new command buffer starts without bindings or an open render pass.
+func (t *GpuTranslator) maybeSubmitEarly() {
+	if t.earlySubmitCount < earlySubmitCommands || t.commandBuffer == nil || t.commandBuffer.HostOnly {
+		return
+	}
+	t.earlySubmitCount = 0
+	t.EndCommandBuffer()
+	t.StartCommandBuffer()
+
+	// As in the final submission, a buffer's register-memory dependencies
+	// are tested once every earlier buffer has completed and run its
+	// callbacks; one that does not hold yet is left for the final one.
+	var batch []*vulkan.VulkanCommandBuffer
+	for _, commandBuffer := range t.pendingCommandBuffers {
+		if commandBuffer.Submitted {
+			continue
+		}
+		if len(commandBuffer.Dependencies) != 0 {
+			t.submitEarlyBatch(batch)
+			batch = nil
+			t.waitEarlyBatches()
+			if !commandBuffer.CanSubmit(t.currentGuestFrame) {
+				return
+			}
+		}
+		batch = append(batch, commandBuffer)
+	}
+	t.submitEarlyBatch(batch)
+}
+
+// submitEarlyBatch submits a batch without waiting and marks it submitted.
+func (t *GpuTranslator) submitEarlyBatch(batch []*vulkan.VulkanCommandBuffer) {
+	if len(batch) == 0 {
+		return
+	}
+	submitted, err := vulkan.SubmitBatch(t.handles.GraphicsQueue, t.handles, batch, t.currentGuestFrame)
+	if err != nil {
+		t.dumpFailedSubmission(err)
+		panic(err)
+	}
+	for _, commandBuffer := range batch {
+		commandBuffer.Submitted = true
+	}
+	t.earlyBatches = append(t.earlyBatches, submitted)
+}
+
+// waitEarlyBatches waits for the early submissions in order and runs their
+// completion callbacks.
+func (t *GpuTranslator) waitEarlyBatches() {
+	for _, submitted := range t.earlyBatches {
+		if err := submitted.Wait(t.handles); err != nil {
+			t.dumpFailedSubmission(err)
+			panic(err)
+		}
+	}
+	t.earlyBatches = t.earlyBatches[:0]
 }

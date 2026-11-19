@@ -138,8 +138,8 @@ func emitSMRDLoadFromBase(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvB
 
 	// If the memory address is out-of-range (clamped), the operation is not performed.
 	b.EmitLabel(invalidLabel)
-	ctx.EmitDebugPrintf(b, "TranslateAddress failed (0x%lx): unmapped address base[%d] + offset 0x%x\n",
-		b.EmitConstantUint64(typeUint64, uint64(ctx.Address)), b.EmitConstantUint(typeUint, bindingIndex), byteOffset)
+	ctx.EmitDebugPrintf(b, "TranslateAddress failed (shader code 0x%lx): unmapped address base[%d] + offset 0x%x\n",
+		b.EmitConstantUint64(typeUint64, ctx.CodeHash), b.EmitConstantUint(typeUint, bindingIndex), byteOffset)
 	b.EmitBranch(mergeLabel)
 
 	b.EmitLabel(mergeLabel)

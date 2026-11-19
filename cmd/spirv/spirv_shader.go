@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"math/bits"
+	"slices"
 
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
@@ -751,6 +752,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	blockContext := SpirvBlockContext{
 		Stage:          shader.Stage,
 		Address:        shader.Address,
+		CodeHash:       shader.CodeHash,
 		LabelIds:       labelIds,
 		Ids:            ids,
 		ConstIds:       constIds,
@@ -783,8 +785,11 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		}
 	}
 
-	// Emit names for internal IDs.
-	for _, c := range blockContext.Ids {
+	// Emit names for internal IDs. Map entries go out in key order so a
+	// shader always assembles to the same words; the driver's shader cache
+	// is keyed by them and missed on every run with random map order.
+	for _, key := range slices.Sorted(maps.Keys(blockContext.Ids)) {
+		c := blockContext.Ids[key]
 		if c.Id == 0 {
 			continue
 		}
@@ -799,7 +804,8 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		b.EmitDeferredConstantUint(typeUint, c.Id, c.Value)
 		b.EmitName(c.Id, fmt.Sprintf("gcn_const_%s", c.Name))
 	}
-	for i, c := range blockContext.ConstIds {
+	for _, i := range slices.Sorted(maps.Keys(blockContext.ConstIds)) {
+		c := blockContext.ConstIds[i]
 		if !c.Used {
 			continue
 		}

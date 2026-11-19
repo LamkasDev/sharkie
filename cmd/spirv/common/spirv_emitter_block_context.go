@@ -15,6 +15,11 @@ type SpirvBlockContext struct {
 	Ids      map[SpirvId]SpirvUsedId
 	ConstIds map[SpirvId]SpirvUsedId
 
+	// CodeHash identifies the shader in diagnostics baked into the module.
+	// Unlike Address it is stable across runs, keeping the module's words,
+	// and so the driver's shader cache key, the same.
+	CodeHash uint64
+
 	GcnSgprArrayId SpirvId
 	GcnVgprArrayId SpirvId
 	GcnSpecialIds  [27]SpirvUsedId

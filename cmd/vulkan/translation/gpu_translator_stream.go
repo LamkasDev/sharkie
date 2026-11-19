@@ -91,6 +91,12 @@ func (t *GpuTranslator) translateCommand(frame uint64, stream *gpu.LiverpoolComm
 		return
 	}
 
+	// Every draw and dispatch starts by binding resources, so submitting
+	// early there loses no bindings.
+	if command.Type == gpu.LiverpoolCommandTypeBindResources {
+		t.maybeSubmitEarly()
+	}
+
 	// Resource binds and state changes leave the last dispatch's barrier
 	// in effect: their uploads and downloads end in barriers of their own.
 	t.ensureGpuCommandBuffer()
@@ -103,8 +109,10 @@ func (t *GpuTranslator) translateCommand(frame uint64, stream *gpu.LiverpoolComm
 	switch command.Type {
 	case gpu.LiverpoolCommandTypeDraw:
 		t.Draw(frame, &stream.Draws[command.Index])
+		t.countEarlySubmitCommand()
 	case gpu.LiverpoolCommandTypeDispatch:
 		t.Dispatch(frame, &stream.Dispatches[command.Index])
+		t.countEarlySubmitCommand()
 	case gpu.LiverpoolCommandTypeDmaCopy:
 		t.DmaCopy(frame, &stream.DmaCopies[command.Index])
 	case gpu.LiverpoolCommandTypeConstRamDump:

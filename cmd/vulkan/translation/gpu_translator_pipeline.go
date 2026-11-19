@@ -202,10 +202,11 @@ func (t *GpuTranslator) GetPipeline(request vulkan.GraphicsPipelineRequest) (vk.
 	if pipeline, ok := t.pipelines.get(request.GraphicsPipelineKey); ok {
 		return pipeline, nil
 	}
-	pipeline, err := vulkan.CreateGraphicsPipeline(t.handles, request, t.pipelineLayout, vk.NullPipelineCache)
+	pipeline, err := vulkan.CreateGraphicsPipeline(t.handles, request, t.pipelineLayout, t.pipelineCache())
 	if err != nil {
 		return vk.NullPipeline, fmt.Errorf("createGraphicsPipeline: %w", err)
 	}
+	t.notePipelineCreated()
 	t.pipelines.put(request.GraphicsPipelineKey, pipeline)
 
 	return pipeline, nil
@@ -216,10 +217,11 @@ func (t *GpuTranslator) GetComputePipeline(request vulkan.ComputePipelineRequest
 	if pipeline, ok := t.computePipelines.get(request.ComputePipelineKey); ok {
 		return pipeline, nil
 	}
-	pipeline, err := vulkan.CreateComputePipeline(t.handles, request, t.pipelineLayout, vk.NullPipelineCache)
+	pipeline, err := vulkan.CreateComputePipeline(t.handles, request, t.pipelineLayout, t.pipelineCache())
 	if err != nil {
 		return vk.NullPipeline, fmt.Errorf("createComputePipeline: %w", err)
 	}
+	t.notePipelineCreated()
 	t.computePipelines.put(request.ComputePipelineKey, pipeline)
 
 	return pipeline, nil

@@ -131,31 +131,65 @@ func (commandBuffer *VulkanCommandBuffer) SubmitAndWait(queue *VulkanQueue, hand
 // submission, waits for it, and then runs every buffer's completion
 // callbacks in order. A batch of host-only buffers only runs callbacks.
 func SubmitBatchAndWait(queue *VulkanQueue, handles *VulkanHandles, batch []*VulkanCommandBuffer, frame uint64) error {
+	submitted, err := SubmitBatch(queue, handles, batch, frame)
+	if err != nil {
+		return err
+	}
+
+	return submitted.Wait(handles)
+}
+
+// SubmittedBatch is a batch submitted to the GPU whose completion has not
+// been waited for, so its completion callbacks have not run yet.
+type SubmittedBatch struct {
+	fence   vk.Fence
+	frame   uint64
+	buffers []*VulkanCommandBuffer
+}
+
+// SubmitBatch submits the GPU command buffers of a batch in one submission
+// without waiting for it.
+func SubmitBatch(queue *VulkanQueue, handles *VulkanHandles, batch []*VulkanCommandBuffer, frame uint64) (SubmittedBatch, error) {
+	submitted := SubmittedBatch{frame: frame, buffers: batch}
 	var commandBuffers []vk.CommandBuffer
 	for _, commandBuffer := range batch {
 		if !commandBuffer.HostOnly {
 			commandBuffers = append(commandBuffers, commandBuffer.CommandBuffer)
 		}
 	}
-	if len(commandBuffers) != 0 {
-		fence, err := handles.FencePool.Get(handles, frame)
+	if len(commandBuffers) == 0 {
+		return submitted, nil
+	}
+	fence, err := handles.FencePool.Get(handles, frame)
+	if err != nil {
+		return submitted, err
+	}
+	err = NewError(queue.Submit([]vk.SubmitInfo{{
+		SType:              vk.StructureTypeSubmitInfo,
+		CommandBufferCount: uint32(len(commandBuffers)),
+		PCommandBuffers:    commandBuffers,
+	}}, fence))
+	if err != nil {
+		handles.FencePool.Put(handles, fence, frame)
+
+		return submitted, err
+	}
+	submitted.fence = fence
+
+	return submitted, nil
+}
+
+// Wait waits for a submitted batch, returns its fence to the pool and then
+// runs every buffer's completion callbacks in order.
+func (submitted SubmittedBatch) Wait(handles *VulkanHandles) error {
+	if submitted.fence != vk.NullFence {
+		err := NewError(vk.WaitForFences(handles.Device, 1, []vk.Fence{submitted.fence}, vk.True, vk.MaxUint64))
+		handles.FencePool.Put(handles, submitted.fence, submitted.frame)
 		if err != nil {
-			return err
-		}
-		defer handles.FencePool.Put(handles, fence, frame)
-		err = NewError(queue.Submit([]vk.SubmitInfo{{
-			SType:              vk.StructureTypeSubmitInfo,
-			CommandBufferCount: uint32(len(commandBuffers)),
-			PCommandBuffers:    commandBuffers,
-		}}, fence))
-		if err != nil {
-			return err
-		}
-		if err = NewError(vk.WaitForFences(handles.Device, 1, []vk.Fence{fence}, vk.True, vk.MaxUint64)); err != nil {
 			return err
 		}
 	}
-	for _, commandBuffer := range batch {
+	for _, commandBuffer := range submitted.buffers {
 		callbacks := commandBuffer.OnComplete
 		commandBuffer.OnComplete = nil
 		for _, callback := range callbacks {
