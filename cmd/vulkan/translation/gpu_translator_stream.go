@@ -18,6 +18,7 @@ func (t *GpuTranslator) ResetFrameState(frame uint64) {
 	t.failureStreams = t.failureStreams[:0]
 	t.currentGuestFrame = frame
 	t.translationState = translationState{}
+	t.constRamShadow.Reset()
 	if frame == t.lastProcessedFrame {
 		return
 	}

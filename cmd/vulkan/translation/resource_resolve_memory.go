@@ -40,13 +40,12 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 
 	// Only simulate loads that lie wholly in direct memory; the offset may
 	// come from registers this resolver cannot know.
-	translated := t.TranslateToHostAddress(address)
-	if translated == 0 || t.TranslateToHostAddress(address+offset+uintptr(count)*4-1) == 0 {
+	if !t.isDirectRange(address, address+offset+uintptr(count)*4-1) {
 		return access
 	}
-	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(translated+offset)), len(dst))
+	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(address+offset)), len(dst))
 	copy(dst, dwords)
-	t.applyConstRamShadow(translated+offset, dst)
+	t.applyConstRamShadow(address+offset, dst)
 
 	if t.IsDebugDumpEnabled() {
 		values := make([]float32, len(dwords))

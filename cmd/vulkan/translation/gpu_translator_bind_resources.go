@@ -47,6 +47,7 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	if err != nil {
 		panic(err)
 	}
+	t.activeGraphicsStores = scratch.graphicsStores()
 	t.activeComputeStoreTargets = resources.storeTargets
 	t.activeComputeStoreBufferTargets = resources.storeBufferTargets
 	for _, r := range scratch.layoutRanges {

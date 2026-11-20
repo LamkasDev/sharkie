@@ -40,11 +40,17 @@ func (t *GpuTranslator) WriteData(command *gpu.LiverpoolWriteData) {
 
 // WaitRegMemory orders following work after the guest memory condition.
 // A wait released by this ring work's own latest write to the address
-// becomes a full barrier: the GPU publishes that write only after the
-// preceding work, so the wait means exactly that ordering. Other waits
-// start a new command buffer, submitted only once the condition holds.
+// orders later work after the earlier work that write follows. Barriers
+// recorded with dispatches, transfers and image transitions already order
+// everything but graphics shader stores, so only those need a full barrier
+// here. Other waits start a new command buffer, submitted only once the
+// condition holds.
 func (t *GpuTranslator) WaitRegMemory(command *gpu.LiverpoolWaitRegMemory) {
 	if value, ok := t.pendingWrites[command.Address]; ok && gpu.WaitRegMemCompare(command.Function, value&command.Mask, command.Reference) {
+		if !t.graphicsWritesPending {
+			return
+		}
+		t.graphicsWritesPending = false
 		t.ensureGpuCommandBuffer()
 		t.EndRenderPass()
 		t.commandBuffer.MemoryBarrier(vk.PipelineStageAllCommandsBit, vk.PipelineStageAllCommandsBit,

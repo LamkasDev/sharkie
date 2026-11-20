@@ -12,15 +12,10 @@ const maxUpdateBufferBytes = 65536
 // point of the GPU timeline and shadows it for the scalar loads of later binds.
 func (t *GpuTranslator) ConstRamDump(dump *gpu.LiverpoolConstRamDump) {
 	buffer, offset, err := t.GetLinearBuffer(dump.Address)
-	if err != nil || offset%4 != 0 {
+	if err != nil || offset%4 != 0 || dump.Address%4 != 0 {
 		return
 	}
-	if t.constRamShadow == nil {
-		t.constRamShadow = map[uintptr]uint32{}
-	}
-	for i, word := range dump.Data {
-		t.constRamShadow[dump.Address+uintptr(i)*4] = word
-	}
+	t.constRamShadow.Store(dump.Address, dump.Data)
 
 	// Earlier draws still read the old descriptors, and later ones must see
 	// the new ones, so the update sits between two barriers.
@@ -39,14 +34,11 @@ func (t *GpuTranslator) ConstRamDump(dump *gpu.LiverpoolConstRamDump) {
 }
 
 // applyConstRamShadow replaces dwords loaded from address with the deferred
-// constant RAM dumps translated so far.
+// constant RAM dumps translated so far. Dumps are dword aligned, so an
+// unaligned load overlaps none.
 func (t *GpuTranslator) applyConstRamShadow(address uintptr, dwords []uint32) {
-	if len(t.constRamShadow) == 0 {
+	if t.constRamShadow.Empty() || address%4 != 0 {
 		return
 	}
-	for i := range dwords {
-		if word, ok := t.constRamShadow[address+uintptr(i)*4]; ok {
-			dwords[i] = word
-		}
-	}
+	t.constRamShadow.Apply(address, dwords)
 }

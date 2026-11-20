@@ -134,3 +134,20 @@ func (s *resourceBindingScratch) prepareWrites() {
 		s.imageInfos = s.imageInfos[:2*count]
 	}
 }
+
+// graphicsStores reports whether the bind's vertex or fragment shaders write
+// buffers or storage images. Accesses of unknown kind count as writes.
+func (s *resourceBindingScratch) graphicsStores() bool {
+	for i, access := range s.buffers {
+		if i < len(s.bufferRanges) && s.bufferRanges[i] != imageTableRangeCompute && access.Kind != spirvCommon.BufferAccessLoad {
+			return true
+		}
+	}
+	for i, access := range s.images {
+		if i < len(s.imageRanges) && s.imageRanges[i] != imageTableRangeCompute && isStorageImageAccess(access.Kind) {
+			return true
+		}
+	}
+
+	return false
+}

@@ -98,6 +98,11 @@ type GpuTranslator struct {
 	pendingCommandBuffers []*vulkan.VulkanCommandBuffer
 	recordedDynamicState  dynamicStateCache
 
+	// Dwords of deferred constant RAM dumps translated so far in this ring
+	// work, by address. Scalar loads of later binds read these instead of
+	// guest memory, which the GPU updates only when it reaches each dump.
+	constRamShadow gpu.DwordBlocks
+
 	// Batches submitted while translation continued, oldest first, and the
 	// draws and dispatches recorded since the last such submission.
 	earlyBatches     []vulkan.SubmittedBatch
@@ -164,10 +169,12 @@ type translationState struct {
 	// a following dispatch then needs no opening barrier.
 	computeWritesVisible bool
 
-	// Dwords of deferred constant RAM dumps translated so far in this ring
-	// work, by address. Scalar loads of later binds read these instead of
-	// guest memory, which the GPU updates only when it reaches each dump.
-	constRamShadow map[uintptr]uint32
+	// Whether the bound vertex or fragment shaders store to memory or
+	// storage images, and whether a draw did since the last full barrier.
+	// Other writes are ordered by barriers recorded with them, so only
+	// these need the barrier of a wait on an earlier end-of-shader label.
+	activeGraphicsStores  bool
+	graphicsWritesPending bool
 
 	// Dwords of deferred WRITE_DATA writes translated so far in this ring
 	// work, by address. They reach guest memory only when their command

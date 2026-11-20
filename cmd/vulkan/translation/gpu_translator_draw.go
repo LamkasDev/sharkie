@@ -43,6 +43,7 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 	}
 	t.recordDraw(draw)
 	t.markDrawTargetsWritten(frame)
+	t.graphicsWritesPending = t.graphicsWritesPending || t.activeGraphicsStores
 }
 
 // clearDepthStencil clears the depth and/or stencil aspects a draw requests

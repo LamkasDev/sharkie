@@ -255,7 +255,6 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 
 		// Initialize thread IDs for compute shader.
 		if ctx.Stage == GcnShaderStageCompute {
-			typePtrFnUint := ctx.GetId(BlockContextIdPtrFnUint)
 			b.EmitString("initialize compute thread ids")
 
 			// Compute shaders may leave M0 at its initial LDS-size value.
@@ -266,41 +265,21 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 
 			// Built-in workgroup ID.
 			workgroupVec := b.EmitLoad(ctx.GetId(BlockContextIdTypeV3Uint), ctx.GetId(BlockContextIdWorkgroupId))
-
-			// Loaded user data registers.
-			userSgprCount := ctx.LoadPushConstantValue(b, PushConstantUserSgprCount)
-			// rsrc2 := ctx.LoadPushConstantValue(b, PushConstantShaderRsrc2)
-			sgprIdx := userSgprCount
-
-			// TGID.X (bit 7)
-			// condX := b.EmitBitwiseAnd(typeUint, b.EmitShiftRightLogical(typeUint, rsrc2, ctx.GetConstId(ConstIdUint7)), ctx.GetConstId(ConstIdUint1))
-			ptrX := b.EmitAccessChain(typePtrFnUint, ctx.GcnSgprArrayId, sgprIdx)
 			wgXRaw := b.EmitCompositeExtract(typeUint, workgroupVec, 0)
 			wgXFinal := wgXRaw
 			if ctx.Context.(SpirvComputeShaderContext).ThreadX > 1024 {
 				splitFactor := b.EmitConstantUint(typeUint, (ctx.Context.(SpirvComputeShaderContext).ThreadX+1023)/1024)
 				wgXFinal = b.EmitUDiv(typeUint, wgXRaw, splitFactor)
 			}
-			b.EmitStore(ptrX, wgXFinal)
-			sgprIdx = b.EmitIAdd(typeUint, sgprIdx, ctx.GetConstId(ConstIdUint1))
 
-			// TGID.Y (bit 8)
-			// condY := b.EmitBitwiseAnd(typeUint, b.EmitShiftRightLogical(typeUint, rsrc2, ctx.GetConstId(ConstIdUint8)), ctx.GetConstId(ConstIdUint1))
-			ptrY := b.EmitAccessChain(typePtrFnUint, ctx.GcnSgprArrayId, sgprIdx)
-			b.EmitStore(ptrY, b.EmitCompositeExtract(typeUint, workgroupVec, 1))
-			sgprIdx = b.EmitIAdd(typeUint, sgprIdx, ctx.GetConstId(ConstIdUint1))
-
-			// TGID.Z (bit 9)
-			// condZ := b.EmitBitwiseAnd(typeUint, b.EmitShiftRightLogical(typeUint, rsrc2, ctx.GetConstId(ConstIdUint9)), ctx.GetConstId(ConstIdUint1))
-			ptrZ := b.EmitAccessChain(typePtrFnUint, ctx.GcnSgprArrayId, sgprIdx)
-			b.EmitStore(ptrZ, b.EmitCompositeExtract(typeUint, workgroupVec, 2))
-			sgprIdx = b.EmitIAdd(typeUint, sgprIdx, ctx.GetConstId(ConstIdUint1))
-
-			// TG_SIZE_EN (bit 10)
-			// condTgSize := b.EmitBitwiseAnd(typeUint, b.EmitShiftRightLogical(typeUint, rsrc2, ctx.GetConstId(ConstIdUint10)), ctx.GetConstId(ConstIdUint1))
-			ptrTgSize := b.EmitAccessChain(typePtrFnUint, ctx.GcnSgprArrayId, sgprIdx)
-			b.EmitStore(ptrTgSize, ctx.GetConstId(ConstIdUint0))
-			sgprIdx = b.EmitIAdd(typeUint, sgprIdx, ctx.GetConstId(ConstIdUint1))
+			// TGID.X, TGID.Y, TGID.Z and TG_SIZE follow the user data SGPRs.
+			userSgprCount := ctx.LoadPushConstantValue(b, PushConstantUserSgprCount)
+			emitComputeSystemSgprs(b, ctx, userSgprCount, [4]SpirvId{
+				wgXFinal,
+				b.EmitCompositeExtract(typeUint, workgroupVec, 1),
+				b.EmitCompositeExtract(typeUint, workgroupVec, 2),
+				ctx.GetConstId(ConstIdUint0),
+			})
 
 			// Builtin local invocation ID.
 			localVec := b.EmitLoad(ctx.GetId(BlockContextIdTypeV3Uint), ctx.GetId(BlockContextIdLocalInvocationId))
@@ -342,10 +321,13 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 		b.EmitLabel(bodyLabel)
 	}
 
-	// Emit instructions for current block.
+	// Emit instructions for current block, unmasking writes where this
+	// lane is known to be active.
 	for i := range block.Instructions {
+		ctx.ExecLaneKnown = ctx.ExecLaneKnownAt[&block.Instructions[i]]
 		emitInstruction(b, &block.Instructions[i], ctx)
 	}
+	ctx.ExecLaneKnown = false
 
 	// Terminate current block.
 	switch block.Term {
@@ -445,4 +427,29 @@ func computeInitialLdsLimit(b *SpvBuilder, typeUint, typeBool, rsrc2 SpirvId) Sp
 	limit := b.EmitSelect(typeUint, b.EmitULessThan(typeBool, size, capacity), size, capacity)
 
 	return b.EmitSelect(typeUint, b.EmitINotEqual(typeBool, units, b.EmitConstantUint(typeUint, 0)), limit, capacity)
+}
+
+// maxUserSgprCount is the most user data SGPRs a GCN shader can request.
+const maxUserSgprCount = 16
+
+// emitComputeSystemSgprs writes values to the SGPRs following the user
+// data SGPRs. The count is only known at run time, so every SGPR the
+// values can land in selects its own value. Constant register indices let
+// the driver keep the register array in registers: a single dynamically
+// indexed access moves it into local memory for the whole shader.
+func emitComputeSystemSgprs(b *SpvBuilder, ctx *SpirvBlockContext, userSgprCount SpirvId, values [4]SpirvId) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
+	count := b.EmitExtInst(typeUint, ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpUMin, userSgprCount,
+		b.EmitConstantUint(typeUint, maxUserSgprCount))
+	for reg := range uint32(maxUserSgprCount + len(values)) {
+		// Position of this SGPR after the user data; it wraps for user SGPRs.
+		position := b.EmitISub(typeUint, b.EmitConstantUint(typeUint, reg), count)
+		value := ctx.GetGcnSgprId(b, reg)
+		for i := len(values) - 1; i >= 0; i-- {
+			isValue := b.EmitIEqual(typeBool, position, b.EmitConstantUint(typeUint, uint32(i)))
+			value = b.EmitSelect(typeUint, isValue, values[i], value)
+		}
+		ctx.SetGcnSgprId(b, reg, value)
+	}
 }

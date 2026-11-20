@@ -62,6 +62,7 @@ func (shFile *SharkieFile) Read(data []byte) (int, error) {
 	if shFile.Flags&os.O_WRONLY != 0 {
 		return 0, errors.New("file not opened for reading")
 	}
+	prepareGuestWrite(data)
 	n, err := shFile.Node.ReadAt(data, shFile.Offset)
 	shFile.Offset += int64(n)
 
@@ -83,7 +84,17 @@ func (shFile *SharkieFile) Pread(data []byte, offset int64) (int, error) {
 		return 0, errors.New("file not opened for reading")
 	}
 
+	prepareGuestWrite(data)
+
 	return shFile.Node.ReadAt(data, offset)
+}
+
+// prepareGuestWrite makes the guest pages of a read buffer writable, since
+// the host kernel fails a read into a write-protected page with EFAULT.
+func prepareGuestWrite(data []byte) {
+	if HookPrepareGuestWrite != nil && len(data) != 0 {
+		HookPrepareGuestWrite(uintptr(unsafe.Pointer(&data[0])), uintptr(len(data)))
+	}
 }
 
 func (shFile *SharkieFile) ReadFull() ([]byte, error) {

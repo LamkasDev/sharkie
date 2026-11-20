@@ -15,6 +15,12 @@ type SpirvBlockContext struct {
 	Ids      map[SpirvId]SpirvUsedId
 	ConstIds map[SpirvId]SpirvUsedId
 
+	// ExecLaneKnownAt says, per instruction, whether this invocation's EXEC
+	// bit is known to be set when it starts; ExecLaneKnown holds it for the
+	// instruction being emitted. Masked writes then store unconditionally.
+	ExecLaneKnownAt map[*gcnSpec.Instruction]bool
+	ExecLaneKnown   bool
+
 	// CodeHash identifies the shader in diagnostics baked into the module.
 	// Unlike Address it is stable across runs, keeping the module's words,
 	// and so the driver's shader cache key, the same.
@@ -194,6 +200,9 @@ func (ctx *SpirvBlockContext) StoreRegisterPointer(b *SpvBuilder, op uint32, val
 // IsExecLaneActive tests the guest EXEC bit for this invocation. Memory writes
 // need the same mask as VGPR writes: inactive lanes retain stale registers.
 func (ctx *SpirvBlockContext) IsExecLaneActive(b *SpvBuilder) SpirvId {
+	if ctx.ExecLaneKnown {
+		return ctx.GetId(BlockContextIdTrue)
+	}
 	typeUint := ctx.GetId(BlockContextIdTypeUint)
 	typeUint64 := ctx.GetId(BlockContextIdTypeUint64)
 	typeBool := ctx.GetId(BlockContextIdTypeBool)
@@ -212,7 +221,13 @@ func (ctx *SpirvBlockContext) IsExecLaneActive(b *SpvBuilder) SpirvId {
 	return b.EmitINotEqual(typeBool, masked, ctx.GetConstId(ConstId64Uint0))
 }
 
+// StoreRegisterPointerMasked stores a register only when this lane is active.
 func (ctx *SpirvBlockContext) StoreRegisterPointerMasked(b *SpvBuilder, reg uint32, newValue SpirvId) {
+	if ctx.ExecLaneKnown {
+		ctx.StoreRegisterPointer(b, reg, newValue)
+
+		return
+	}
 	typeUint := ctx.GetId(BlockContextIdTypeUint)
 	isActive := ctx.IsExecLaneActive(b)
 

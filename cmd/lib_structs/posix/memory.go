@@ -25,6 +25,10 @@ var (
 	HookAllocateDirect func(offset uintptr, length uint64, memType int32)
 	HookName           func(addr uintptr, length uint64, name string)
 
+	// HookPrepareGuestWrite makes guest pages writable before the host
+	// kernel writes them on the guest's behalf.
+	HookPrepareGuestWrite func(addr uintptr, size uintptr)
+
 	HookAllocateMemoryVulkan func(offset uintptr, length uint64)
 	HookFreeMemoryVulkan     func(offset uintptr)
 	HookMapMemoryVulkan      func(addr uintptr, length uint64, offset uintptr)

@@ -226,6 +226,17 @@ func (t *GpuTranslator) TranslateToHostAddress(address uintptr) uintptr {
 	return 0
 }
 
+// isDirectRange reports whether both ends of a range lie in direct memory,
+// under one lock.
+func (t *GpuTranslator) isDirectRange(first, last uintptr) bool {
+	t.directAllocationsMutex.Lock()
+	_, _, firstOk := t.findDirectAllocation(first)
+	_, _, lastOk := t.findDirectAllocation(last)
+	t.directAllocationsMutex.Unlock()
+
+	return firstOk && lastOk
+}
+
 // translateToDeviceAddress returns the device address of a guest address in
 // direct memory, or zero.
 func (t *GpuTranslator) translateToDeviceAddress(address uintptr) uint64 {

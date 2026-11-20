@@ -750,18 +750,19 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 
 	// Prepare block context with all GCN and our internal IDs.
 	blockContext := SpirvBlockContext{
-		Stage:          shader.Stage,
-		Address:        shader.Address,
-		CodeHash:       shader.CodeHash,
-		LabelIds:       labelIds,
-		Ids:            ids,
-		ConstIds:       constIds,
-		GcnSgprArrayId: idSgprArrayVar,
-		GcnVgprArrayId: idVgprArrayVar,
-		GcnSpecialIds:  gcnSpecialIds,
-		GcnConstIds:    gcnConstIds,
-		StaticLayout:   staticLayout,
-		Context:        ctx,
+		Stage:           shader.Stage,
+		Address:         shader.Address,
+		CodeHash:        shader.CodeHash,
+		ExecLaneKnownAt: analyzeExecLane(shader),
+		LabelIds:        labelIds,
+		Ids:             ids,
+		ConstIds:        constIds,
+		GcnSgprArrayId:  idSgprArrayVar,
+		GcnVgprArrayId:  idVgprArrayVar,
+		GcnSpecialIds:   gcnSpecialIds,
+		GcnConstIds:     gcnConstIds,
+		StaticLayout:    staticLayout,
+		Context:         ctx,
 	}
 
 	// Function body.

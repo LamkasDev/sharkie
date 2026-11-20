@@ -35,11 +35,16 @@ func (cond *CondWaitable) Broadcast() {
 	cond.queue = cond.queue[:0]
 }
 
-// Signal wakes the oldest queued waiter. With no waiter the signal is lost,
-// as for a pthread cond: code may rely on one wakeup per signal.
+// Signal wakes the oldest queued waiter and every waiter on the shared
+// channel. Queued waiters get one wakeup per signal, and with none queued
+// the signal is lost, as for a pthread cond. Channel waiters (semaphores,
+// event flags) recheck their state after any wakeup, so waking them all is
+// safe, and leaving them asleep would lose a post they are waiting for.
 func (cond *CondWaitable) Signal() {
 	cond.Mutex.Lock()
 	defer cond.Mutex.Unlock()
+	close(cond.wait)
+	cond.wait = make(chan struct{})
 	if len(cond.queue) == 0 {
 		return
 	}
