@@ -6,13 +6,31 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 )
 
+// MipLayout locates one mip level in guest memory. A level stores its array
+// layers back to back, LayerSize bytes apart, so Size spans all of them.
 type MipLayout struct {
-	Offset int
-	Size   int
-	Pitch  int
-	Height int
-	Width  int
-	Depth  int
+	Offset    int
+	Size      int
+	LayerSize int
+	Layers    int
+	Pitch     int
+	Height    int
+	Width     int
+	Depth     int
+}
+
+// arrayLayerCount returns the array layers of a descriptor's image type;
+// cube faces count as layers. Depth is already decoded from the hardware's
+// count minus one, and overcounting would track neighboring guest memory.
+func arrayLayerCount(descriptor spirvStructs.ImageDescriptor) uint32 {
+	switch descriptor.InferredType() {
+	case gcn2.GcnImageTypeCubeOrArray:
+		return max(uint32(descriptor.Depth), 1) * 6
+	case gcn2.GcnImageTypeColor1DArray, gcn2.GcnImageTypeColor2DArray, gcn2.GcnImageTypeColor2DMsaaArray:
+		return max(uint32(descriptor.Depth), 1)
+	default:
+		return 1
+	}
 }
 
 func bitCeil(v uint32) uint32 {
@@ -126,6 +144,7 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 	bpp *= 8
 	isBlock := descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && descriptor.DataFormat <= gcn2.GcnDataFormatBC7
 
+	layers := arrayLayerCount(descriptor)
 	layouts := make([]MipLayout, numLevels)
 	guestSize := 0
 	for mip := range numLevels {
@@ -182,7 +201,9 @@ func computeMipLayouts(descriptor spirvStructs.ImageDescriptor, numLevels uint8)
 			Width:  int(texW),
 			Depth:  int(depth),
 		}
-		layouts[mip].Size *= int(depth)
+		layouts[mip].LayerSize = layouts[mip].Size * int(depth)
+		layouts[mip].Layers = int(layers)
+		layouts[mip].Size = layouts[mip].LayerSize * int(layers)
 		guestSize += layouts[mip].Size
 	}
 

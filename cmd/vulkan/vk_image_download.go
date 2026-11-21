@@ -29,7 +29,7 @@ func (image *VulkanImage) DownloadFromVkImage(handles *VulkanHandles, commandBuf
 		commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit|vk.PipelineStageHostBit,
 			vk.AccessTransferWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit|vk.AccessHostReadBit)
 		image.BarrierGeneralShaderAccess(commandBuffer)
-	} else if err = image.downloadTiled(handles, commandBuffer, frame, guestBuffer, guestOffset); err != nil {
+	} else if err = image.downloadTiled(handles, commandBuffer, frame, getLinearBuffer); err != nil {
 		return err
 	}
 
@@ -47,7 +47,7 @@ func (image *VulkanImage) DownloadFromVkImage(handles *VulkanHandles, commandBuf
 
 // downloadTiled copies a tiled image's mip level into a staging buffer and
 // retiles it into guest memory.
-func (image *VulkanImage) downloadTiled(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, guestBuffer vk.Buffer, guestOffset uintptr) error {
+func (image *VulkanImage) downloadTiled(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) error {
 	mipLevel, dimensions, err := image.tiledMipLevel()
 	if err != nil {
 		return err
@@ -68,7 +68,7 @@ func (image *VulkanImage) downloadTiled(handles *VulkanHandles, commandBuffer *V
 	commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,
 		vk.AccessTransferWriteBit, vk.AccessShaderReadBit)
 
-	if err = image.recordTileConversion(handles, commandBuffer, frame, mipLevel, dimensions, guestBuffer, guestOffset, staging.Buffer, true); err != nil {
+	if err = image.recordTileConversion(handles, commandBuffer, frame, mipLevel, dimensions, getLinearBuffer, staging.Buffer, true); err != nil {
 		return err
 	}
 	commandBuffer.MemoryBarrier(vk.PipelineStageComputeShaderBit, vk.PipelineStageComputeShaderBit|vk.PipelineStageHostBit,

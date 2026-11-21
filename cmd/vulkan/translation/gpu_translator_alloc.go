@@ -52,7 +52,7 @@ func (t *GpuTranslator) installDirectMemoryHooks() {
 	HookUnmapMemoryVulkan = func(addr uintptr) {
 		t.directAllocationsMutex.Lock()
 		defer t.directAllocationsMutex.Unlock()
-		t.removeDirectAllocation(addr)
+		t.removeDirectMapping(addr)
 	}
 	HookFreeMemoryVulkan = func(offset uintptr) {
 		t.directAllocationsMutex.Lock()
@@ -60,9 +60,21 @@ func (t *GpuTranslator) installDirectMemoryHooks() {
 		if alloc, ok := t.directAllocations[offset]; ok {
 			vk.DestroyBuffer(t.handles.Device, alloc.Buffer, nil)
 			vk.FreeMemory(t.handles.Device, alloc.Memory, nil)
-			t.removeDirectAllocation(offset)
+			delete(t.directAllocations, offset)
+			t.removeDirectMappingsOf(alloc.Buffer)
 		}
 	}
+}
+
+// removeDirectMappingsOf drops the mappings of a buffer that are still
+// indexed when its memory is freed.
+func (t *GpuTranslator) removeDirectMappingsOf(buffer vk.Buffer) {
+	for base, alloc := range t.directMappings {
+		if alloc.Buffer == buffer {
+			delete(t.directMappings, base)
+		}
+	}
+	t.directAllocationLookup.invalidate()
 }
 
 // allocateDirectMemory creates the external buffer backing a direct memory
@@ -78,12 +90,12 @@ func (t *GpuTranslator) allocateDirectMemory(offset uintptr, length uint64) {
 	if err != nil {
 		panic(fmt.Errorf("GpuTranslator: allocate external buffer: %w", err))
 	}
-	t.setDirectAllocation(offset, DirectAllocation{
+	t.directAllocations[offset] = DirectAllocation{
 		Buffer:        buffer,
 		Memory:        mem,
 		DeviceAddress: t.GetBufferAddress(buffer),
 		Length:        length,
-	})
+	}
 }
 
 // mapDirectMemory maps the external memory of the allocation at offset into
@@ -107,22 +119,19 @@ func (t *GpuTranslator) mapDirectMemory(addr uintptr, length uint64, offset uint
 		panic(fmt.Errorf("GpuTranslator: map external buffer: %w", err))
 	}
 
-	// The original offset stays indexed alongside its alias.
-	if addr != offset {
-		t.setDirectAllocation(addr, alloc)
-	}
+	t.setDirectMapping(addr, alloc)
 }
 
-// setDirectAllocation indexes an allocation at base. Like every lookup and
-// mutation helper, it requires directAllocationsMutex.
-func (t *GpuTranslator) setDirectAllocation(base uintptr, alloc DirectAllocation) {
-	t.directAllocations[base] = alloc
+// setDirectMapping indexes an allocation mapped at guest address base. Like
+// every lookup and mutation helper, it requires directAllocationsMutex.
+func (t *GpuTranslator) setDirectMapping(base uintptr, alloc DirectAllocation) {
+	t.directMappings[base] = alloc
 	t.directAllocationLookup.invalidate()
 }
 
-// removeDirectAllocation drops the allocation indexed at base.
-func (t *GpuTranslator) removeDirectAllocation(base uintptr) {
-	delete(t.directAllocations, base)
+// removeDirectMapping drops the mapping indexed at guest address base.
+func (t *GpuTranslator) removeDirectMapping(base uintptr) {
+	delete(t.directMappings, base)
 	t.directAllocationLookup.invalidate()
 }
 
@@ -165,7 +174,7 @@ func (t *GpuTranslator) findDirectAllocation(address uintptr) (DirectAllocation,
 		return lookup.cacheAlloc, address - lookup.cacheBase, true
 	}
 	if !lookup.indexed {
-		lookup.rebuild(t.directAllocations)
+		lookup.rebuild(t.directMappings)
 	}
 
 	// Find the last start at or below address. If ranges overlap, prefer the

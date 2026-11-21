@@ -222,20 +222,13 @@ func filterSupportedImageUsage(handles *VulkanHandles, format vk.Format, usage v
 // extent and array layers, with at most the extent's full mip chain.
 func imageCreateInfo(descriptor spirvStructs.ImageDescriptor, format vk.Format, usage vk.ImageUsageFlags, mipLevels uint32) *vk.ImageCreateInfo {
 	imageType := vk.ImageType2d
-	depth, layers := uint32(1), uint32(1)
+	depth, layers := uint32(1), arrayLayerCount(descriptor)
 	switch descriptor.InferredType() {
-	case gcn2.GcnImageTypeBuffer, gcn2.GcnImageTypeColor1D:
+	case gcn2.GcnImageTypeBuffer, gcn2.GcnImageTypeColor1D, gcn2.GcnImageTypeColor1DArray:
 		imageType = vk.ImageType1d
 	case gcn2.GcnImageTypeColor3D:
 		imageType = vk.ImageType3d
 		depth = mipDepth(descriptor, 0)
-	case gcn2.GcnImageTypeCubeOrArray:
-		layers = (uint32(descriptor.Depth) + 1) * 6
-	case gcn2.GcnImageTypeColor1DArray:
-		imageType = vk.ImageType1d
-		layers = uint32(descriptor.Depth) + 1
-	case gcn2.GcnImageTypeColor2DArray, gcn2.GcnImageTypeColor2DMsaaArray:
-		layers = uint32(descriptor.Depth) + 1
 	}
 
 	// Views may reinterpret the format; the linear storage view of an sRGB
@@ -543,7 +536,27 @@ func (image *VulkanImage) GetStagingBufferSize() vk.DeviceSize {
 		size = dispatchSize
 	}
 
-	return size
+	// Array layers follow each other, one exact layer apart; only the last
+	// needs the dispatch padding.
+	return size + image.tiledLayerStride()*vk.DeviceSize(image.tiledLayerCount()-1)
+}
+
+// tiledLayerStride returns the staging bytes between detiled array layers,
+// matching the buffer layer stride of the copy region.
+func (image *VulkanImage) tiledLayerStride() vk.DeviceSize {
+	dims := image.GetTiledDimensions(int(image.FirstDescriptor.BaseLevel))
+	paddedHeight := (dims.Height + 7) &^ uint32(7)
+
+	return vk.DeviceSize(dims.Width * paddedHeight * dims.Bpp)
+}
+
+// tiledLayerCount returns the array layers a tiled upload or download moves.
+func (image *VulkanImage) tiledLayerCount() uint32 {
+	if image.FirstDescriptor.InferredType() == gcn2.GcnImageTypeColor3D {
+		return 1
+	}
+
+	return max(arrayLayerCount(image.FirstDescriptor), 1)
 }
 
 type ImageDimensions struct {

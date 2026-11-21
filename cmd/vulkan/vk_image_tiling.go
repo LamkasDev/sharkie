@@ -38,7 +38,8 @@ func (image *VulkanImage) linearCopyRegion(offset vk.DeviceSize) vk.BufferImageC
 		pitch = 0
 	}
 
-	return image.mipCopyRegion(offset, pitch, dimensions.Height, dimensions.Width, dimensions.Height)
+	// Linear array layers keep their own guest alignment; only layer 0 is copied.
+	return image.mipCopyRegion(offset, pitch, dimensions.Height, dimensions.Width, dimensions.Height, 1)
 }
 
 // tiledCopyRegion returns the copy between a tiled image's mip level and a
@@ -48,11 +49,12 @@ func (image *VulkanImage) tiledCopyRegion(rowLength, height uint32) vk.BufferIma
 	width := max(uint32(image.FirstDescriptor.Width)>>mipLevel, 1)
 	extentHeight := max(uint32(image.FirstDescriptor.Height)>>mipLevel, 1)
 
-	return image.mipCopyRegion(0, rowLength, height, width, extentHeight)
+	return image.mipCopyRegion(0, rowLength, height, width, extentHeight, image.tiledLayerCount())
 }
 
-// mipCopyRegion returns a buffer/image copy of the image's base mip level.
-func (image *VulkanImage) mipCopyRegion(offset vk.DeviceSize, rowLength, height, extentWidth, extentHeight uint32) vk.BufferImageCopy {
+// mipCopyRegion returns a buffer/image copy of the image's base mip level
+// and its first layers; the buffer holds the layers back to back.
+func (image *VulkanImage) mipCopyRegion(offset vk.DeviceSize, rowLength, height, extentWidth, extentHeight, layers uint32) vk.BufferImageCopy {
 	mipLevel := uint32(image.FirstDescriptor.BaseLevel)
 
 	return vk.BufferImageCopy{
@@ -62,16 +64,17 @@ func (image *VulkanImage) mipCopyRegion(offset vk.DeviceSize, rowLength, height,
 		ImageSubresource: vk.ImageSubresourceLayers{
 			AspectMask: GetFormatAspectFlags(image.ImageFormat),
 			MipLevel:   mipLevel,
-			LayerCount: 1,
+			LayerCount: layers,
 		},
 		ImageExtent: vk.Extent3D{Width: extentWidth, Height: extentHeight, Depth: mipDepth(image.FirstDescriptor, mipLevel)},
 	}
 }
 
 // recordTileConversion dispatches the detile shader converting a mip level
-// between tiled guest memory, whose buffer holds the image at guestOffset,
-// and a linear staging buffer: detiling reads guest memory, retiling writes it.
-func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, mipLevel int, dimensions ImageDimensions, guestBuffer vk.Buffer, guestOffset uintptr, staging vk.Buffer, retile bool) error {
+// between tiled guest memory and a linear staging buffer: detiling reads
+// guest memory, retiling writes it. Each layer's guest buffer is resolved on
+// its own, since an array can span several direct allocations.
+func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, mipLevel int, dimensions ImageDimensions, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), staging vk.Buffer, retile bool) error {
 	tilingIndex := tileModeForMip(image.FirstDescriptor, uint32(mipLevel), dimensions.Bpp)
 	pipeline, err := GetDetilePipeline(handles, int(dimensions.Bpp), tilingIndex)
 	if err != nil {
@@ -82,25 +85,53 @@ func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBu
 		return err
 	}
 
-	// Binding 0 is the shader's input, binding 1 its output.
-	guest := vk.DescriptorBufferInfo{
-		Buffer: guestBuffer,
-		Offset: vk.DeviceSize(guestOffset) + vk.DeviceSize(image.Layouts[mipLevel].Offset),
-		Range:  vk.DeviceSize(^uint64(0)), // VK_WHOLE_SIZE
-	}
-	linear := vk.DescriptorBufferInfo{Buffer: staging, Range: image.GetStagingBufferSize()}
-	input, output := guest, linear
-	if retile {
-		input, output = linear, guest
-	}
 	vk.CmdBindPipeline(commandBuffer.CommandBuffer, vk.PipelineBindPointCompute, pipeline.Pipeline)
-	vk.UpdateDescriptorSets(handles.Device, 2, []vk.WriteDescriptorSet{
-		storageBufferWrite(set, 0, input),
-		storageBufferWrite(set, 1, output),
-	}, 0, nil)
-	vk.CmdBindDescriptorSets(commandBuffer.CommandBuffer, vk.PipelineBindPointCompute,
-		pipeline.PipelineLayout, 0, 1, []vk.DescriptorSet{set}, 0, nil)
+	layers := image.tiledLayerCount()
+	stride := image.tiledLayerStride()
+	layerStaging := image.GetStagingBufferSize() - stride*vk.DeviceSize(layers-1)
+	for layer := range layers {
+		// A padded dispatch may spill into the next layer's start, so each
+		// layer's writes land before the next layer's.
+		if layer != 0 {
+			commandBuffer.MemoryBarrier(vk.PipelineStageComputeShaderBit, vk.PipelineStageComputeShaderBit,
+				vk.AccessShaderWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit)
+			if set, err = pipeline.DescriptorPool.Get(handles, frame); err != nil {
+				return err
+			}
+		}
 
+		// Binding 0 is the shader's input, binding 1 its output. Each guest
+		// layer is a whole tiled slice of the mip level.
+		layout := image.Layouts[mipLevel]
+		guestBuffer, guestOffset, err := getLinearBuffer(image.Address + uintptr(layout.Offset+int(layer)*layout.LayerSize))
+		if err != nil {
+			return err
+		}
+		guest := vk.DescriptorBufferInfo{
+			Buffer: guestBuffer,
+			Offset: vk.DeviceSize(guestOffset),
+			Range:  vk.DeviceSize(^uint64(0)), // VK_WHOLE_SIZE
+		}
+		linear := vk.DescriptorBufferInfo{Buffer: staging, Offset: vk.DeviceSize(layer) * stride, Range: layerStaging}
+		input, output := guest, linear
+		if retile {
+			input, output = linear, guest
+		}
+		vk.UpdateDescriptorSets(handles.Device, 2, []vk.WriteDescriptorSet{
+			storageBufferWrite(set, 0, input),
+			storageBufferWrite(set, 1, output),
+		}, 0, nil)
+		vk.CmdBindDescriptorSets(commandBuffer.CommandBuffer, vk.PipelineBindPointCompute,
+			pipeline.PipelineLayout, 0, 1, []vk.DescriptorSet{set}, 0, nil)
+		image.dispatchTileConversion(commandBuffer, pipeline, mipLevel, dimensions, retile)
+	}
+
+	return nil
+}
+
+// dispatchTileConversion pushes a mip level's tiling constants and
+// dispatches the bound tile conversion over one layer.
+func (image *VulkanImage) dispatchTileConversion(commandBuffer *VulkanCommandBuffer, pipeline *DetilePipeline, mipLevel int, dimensions ImageDimensions, retile bool) {
 	// The shader walks whole 8x8 micro-tiles, 64 texels per workgroup.
 	paddedHeight := (dimensions.Height + 7) &^ uint32(7)
 	depth := uint32(image.Layouts[mipLevel].Depth)
@@ -122,8 +153,6 @@ func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBu
 		groups = (texels*dimensions.Bpp/4 + 63) / 64
 	}
 	vk.CmdDispatch(commandBuffer.CommandBuffer, groups, 1, 1)
-
-	return nil
 }
 
 // storageBufferWrite writes a storage buffer descriptor of a set.

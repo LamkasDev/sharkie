@@ -140,10 +140,17 @@ func (g *VulkanImageGroup) ShouldUploadToVkImage(frame uint64) bool {
 	return g.LeadingImage.ShouldUploadToVkImage(frame)
 }
 
-func (g *VulkanImageGroup) MarkCpuModified(frame uint64) {
+// MarkCpuModified marks the group's images whose own guest range overlaps a
+// CPU-written range. The group spans its largest image ever seen, and the
+// guest may reuse the rest for unrelated data written every frame.
+func (g *VulkanImageGroup) MarkCpuModified(frame uint64, address, size uintptr) {
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()
-	g.LeadingImage.MarkCpuModified(frame)
+	for _, image := range g.Images {
+		if address < image.Address+image.GuestSize && image.Address < address+size {
+			image.MarkCpuModified(frame)
+		}
+	}
 }
 
 func (g *VulkanImageGroup) UploadToVkImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), frame uint64) error {

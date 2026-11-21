@@ -43,7 +43,7 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 		// The staging buffer may still be in use by an earlier conversion.
 		commandBuffer.MemoryBarrier(vk.PipelineStageHostBit|vk.PipelineStageComputeShaderBit|vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,
 			vk.AccessHostWriteBit|vk.AccessShaderWriteBit|vk.AccessTransferReadBit|vk.AccessTransferWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit)
-		if err = image.recordTileConversion(handles, commandBuffer, frame, mipLevel, dimensions, guestBuffer, guestOffset, staging.Buffer, false); err != nil {
+		if err = image.recordTileConversion(handles, commandBuffer, frame, mipLevel, dimensions, getLinearBuffer, staging.Buffer, false); err != nil {
 			return err
 		}
 		commandBuffer.MemoryBarrier(vk.PipelineStageComputeShaderBit, vk.PipelineStageTransferBit,

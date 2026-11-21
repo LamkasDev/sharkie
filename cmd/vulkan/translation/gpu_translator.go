@@ -116,9 +116,13 @@ type GpuTranslator struct {
 	// State of the command stream being translated; reset per ring work.
 	translationState
 
-	// Direct allocations for Option A translation.
+	// Direct allocations for Option A translation, keyed by physical
+	// offset, and their guest mappings, keyed by virtual address. Physical
+	// offsets can collide with unrelated virtual addresses, so only the
+	// mappings are searched by address.
 	directAllocationsMutex   sync.Mutex
 	directAllocations        map[uintptr]DirectAllocation
+	directMappings           map[uintptr]DirectAllocation
 	directAllocationLookup   directAllocationLookup
 	addressTranslationRing   *vulkan.VulkanBufferRing
 	addressTranslationOffset uint32
@@ -229,6 +233,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		unbindableImages:  map[uintptr]struct{}{},
 		userDataOffsets:   map[uint32]uint32{},
 		directAllocations: map[uintptr]DirectAllocation{},
+		directMappings:    map[uintptr]DirectAllocation{},
 
 		fenceChan: make(chan struct{}),
 	}
@@ -377,10 +382,13 @@ func (t *GpuTranslator) destroyBuffers() {
 		t.addressTranslationRing = nil
 	}
 
+	// Each buffer has one physical entry; its mappings only alias it.
 	t.directAllocationsMutex.Lock()
 	for _, alloc := range t.directAllocations {
 		vk.DestroyBuffer(device, alloc.Buffer, nil)
 		vk.FreeMemory(device, alloc.Memory, nil)
 	}
+	t.directAllocations = map[uintptr]DirectAllocation{}
+	t.directMappings = map[uintptr]DirectAllocation{}
 	t.directAllocationsMutex.Unlock()
 }

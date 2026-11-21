@@ -56,7 +56,7 @@ func (t *GpuTranslator) InvalidateMemory(address, size uintptr) bool {
 // markImagesCpuModified schedules re-upload of every image in the range.
 func (t *GpuTranslator) markImagesCpuModified(address, size uintptr) {
 	for _, group := range t.imageGroupsInRange(address, size) {
-		group.MarkCpuModified(t.currentGuestFrame)
+		group.MarkCpuModified(t.currentGuestFrame, address, size)
 	}
 }
 
