@@ -2,11 +2,16 @@ package vulkan
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	vk "github.com/goki/vulkan"
 )
+
+// ImageBindingGeneration counts changes that can make a cached image binding
+// stale: a group switching its leading image, or a view being replaced.
+var ImageBindingGeneration atomic.Uint64
 
 type VulkanImageGroup struct {
 	Address      uintptr
@@ -37,7 +42,7 @@ func (g *VulkanImageGroup) GetImage(handles *VulkanHandles, descriptor spirvStru
 			image.IsSurface = true
 		}
 		g.syncImageFromLeading(handles, image, commandBuffer, frame, getLinearBuffer)
-		g.LeadingImage = image
+		g.setLeadingImage(image)
 
 		return image, nil, false
 	}
@@ -54,7 +59,7 @@ func (g *VulkanImageGroup) GetImage(handles *VulkanHandles, descriptor spirvStru
 	}
 	g.Images[hash] = image
 	g.syncImageFromLeading(handles, image, commandBuffer, frame, getLinearBuffer)
-	g.LeadingImage = image
+	g.setLeadingImage(image)
 
 	// Expand guest size (we update memory tracking in gpu_translator_image.go).
 	if image.GuestSize > g.GuestSize {
@@ -131,7 +136,7 @@ func (g *VulkanImageGroup) Destroy(handles *VulkanHandles, commandBuffer *Vulkan
 		handles.DeferDestroyImage(image)
 	}
 	g.Images = nil
-	g.LeadingImage = nil
+	g.setLeadingImage(nil)
 }
 
 func (g *VulkanImageGroup) ShouldUploadToVkImage(frame uint64) bool {
@@ -169,4 +174,13 @@ func (g *VulkanImageGroup) DownloadFromVkImage(handles *VulkanHandles, commandBu
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()
 	return g.LeadingImage.DownloadFromVkImage(handles, commandBuffer, getLinearBuffer, frame)
+}
+
+// setLeadingImage makes image the group's leading image, invalidating cached
+// bindings when it changes.
+func (g *VulkanImageGroup) setLeadingImage(image *VulkanImage) {
+	if g.LeadingImage != image {
+		ImageBindingGeneration.Add(1)
+	}
+	g.LeadingImage = image
 }

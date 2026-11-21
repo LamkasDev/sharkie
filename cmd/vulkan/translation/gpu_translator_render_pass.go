@@ -77,4 +77,5 @@ func (t *GpuTranslator) beginRenderPass(frame uint64, bind *gpu.LiverpoolBindPip
 	t.insideRenderPass = true
 	t.activeRenderingKey = key
 	t.activePipeline = pipeline
+	t.renderPassSerial++
 }

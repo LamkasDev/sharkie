@@ -28,6 +28,12 @@ func (m *MemoryManager) splitVMA(addr uintptr) {
 			v1.End = addr
 			v2 := m.VMAs[i]
 			v2.Start = addr
+
+			// The right half of a direct mapping is backed further into
+			// its direct memory.
+			if v2.IsDirect {
+				v2.Offset += uint64(addr - v1.Start)
+			}
 			m.VMAs = slices.Replace(m.VMAs, i, i+1, v1, v2)
 			return
 		}

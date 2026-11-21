@@ -4,6 +4,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	spirvCommon "github.com/LamkasDev/sharkie/cmd/spirv/common"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vk "github.com/goki/vulkan"
 )
 
@@ -28,6 +29,12 @@ type resourceBindingScratch struct {
 	writes      []vk.WriteDescriptorSet
 	imageInfos  []vk.DescriptorImageInfo
 	bufferInfos [1]vk.DescriptorBufferInfo
+
+	// imageViews pairs every image access with the view written for it
+	// (nil when none was); imagesReusable reports whether the whole image
+	// table range was written with sampled views only.
+	imageViews     []*vulkan.VulkanImageView
+	imagesReusable bool
 }
 
 // reset drops references to instructions, samplers and descriptor backing
@@ -58,6 +65,9 @@ func (s *resourceBindingScratch) reset() {
 	s.writes = s.writes[:0]
 	s.imageInfos = s.imageInfos[:0]
 	s.addressTranslations = s.addressTranslations[:0]
+	clear(s.imageViews)
+	s.imageViews = s.imageViews[:0]
+	s.imagesReusable = false
 }
 
 // resourceAccessCounts marks where one shader's accesses end in each slice.

@@ -334,6 +334,13 @@ func (image *VulkanImage) BarrierSampledRead(commandBuffer *VulkanCommandBuffer)
 	)
 }
 
+// SampledReadReady reports whether sampling the image needs neither an
+// upload nor a barrier, so a binding recorded earlier can be reused as is.
+func (image *VulkanImage) SampledReadReady(frame uint64) bool {
+	return !image.ShouldUploadToVkImage(frame) && image.ImageLayout == vk.ImageLayoutGeneral &&
+		!image.HasSync(ImageSyncNeedsReadBarrier) && image.readableByAllShaders()
+}
+
 // readableByAllShaders reports whether the image's last barrier made its
 // writes visible to shader reads in every stage: a sampled-read barrier, or
 // a general barrier to all commands such as the one ending an upload.

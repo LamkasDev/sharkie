@@ -148,7 +148,7 @@ func (m *MemoryManager) MapDirect(address, size uintptr, offset uint64, memType 
 		v.Mapped = true
 		v.Reserved = false
 		v.IsDirect = true
-		v.Offset = offset
+		v.Offset = offset + uint64(v.Start-address)
 		v.MemoryType = memType
 		v.Prot = prot
 	})

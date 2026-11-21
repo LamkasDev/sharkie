@@ -158,10 +158,15 @@ type translationState struct {
 	activeColorSurfaces [8]*vulkan.VulkanSurface
 	activeDepthSurface  *vulkan.VulkanSurface
 
-	// The open dynamic render pass and its bound pipeline.
+	// The open dynamic render pass and its bound pipeline. The serial
+	// counts passes begun, so a snapshot of the last pipeline bind is only
+	// reused inside the pass it was recorded in.
 	insideRenderPass   bool
 	activeRenderingKey renderingKey
 	activePipeline     vk.Pipeline
+	renderPassSerial   uint64
+	lastPipelineBind   pipelineBindSnapshot
+	lastImageTable     imageTableSnapshot
 
 	// Shaders from the last resource binding.
 	activeVertexShader   boundShader

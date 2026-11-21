@@ -54,6 +54,7 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 		return view, nil, false
 	}
 	recreated := created || ok
+	vulkan.ImageBindingGeneration.Add(1)
 	// Draws recorded earlier in this ring work may still reference the old
 	// view; destroy it only after the work is submitted.
 	if ok && !t.IsOwnedSurfaceImageView(view) {

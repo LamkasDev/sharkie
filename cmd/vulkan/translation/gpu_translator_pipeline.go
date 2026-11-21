@@ -26,6 +26,14 @@ func (t *GpuTranslator) BindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 // bindPipeline binds targets and the pipeline, continuing the open render
 // pass when possible. It returns false when draws must be skipped.
 func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline) bool {
+	// Consecutive draws mostly repeat the previous pipeline state; only the
+	// user data, which this bind does not use, changes between them.
+	state := bind.LiverpoolBindPipelineInternal
+	state.UserDataHash = 0
+	if t.reuseBoundPipeline(frame, bind, &state) {
+		return true
+	}
+
 	t.activeCbMode = bind.RtColorControl.Mode()
 	t.activeColorExportSwapMask = colorExportSwapMask(bind, [8]*vulkan.VulkanSurface{})
 	t.activeColorExportAlphaMask = colorExportAlphaMask(bind)
@@ -82,9 +90,12 @@ func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 		colorCount: vulkan.ColorAttachmentCount(fb.ColorFormats),
 	}
 	if t.continueRenderPass(frame, bind, key, pipeline) {
+		t.recordPipelineBind(frame, &state, pipeline)
+
 		return true
 	}
 	t.beginRenderPass(frame, bind, fb, key, pipeline)
+	t.recordPipelineBind(frame, &state, pipeline)
 	if logger.LogRenderer {
 		logger.Printf("[%s] Bound pipeline (vertex=%s, fragment=%s, rtAddress=0x%X, rtPitch=%d, rtSize=%dx%d).\n",
 			color.Blue.Sprintf("Frame %d", frame),
@@ -225,4 +236,51 @@ func (t *GpuTranslator) GetComputePipeline(request vulkan.ComputePipelineRequest
 	t.computePipelines.put(request.ComputePipelineKey, pipeline)
 
 	return pipeline, nil
+}
+
+// pipelineBindSnapshot is the last pipeline bind that drew, with the shaders
+// and render pass it bound.
+type pipelineBindSnapshot struct {
+	valid    bool
+	state    gpu.LiverpoolBindPipelineInternal
+	frame    uint64
+	serial   uint64
+	pipeline vk.Pipeline
+	vertex   boundShader
+	fragment boundShader
+	geometry boundShader
+}
+
+// recordPipelineBind remembers a pipeline bind that left its render pass
+// open, for reuse by identical binds that follow.
+func (t *GpuTranslator) recordPipelineBind(frame uint64, state *gpu.LiverpoolBindPipelineInternal, pipeline vk.Pipeline) {
+	t.lastPipelineBind = pipelineBindSnapshot{
+		valid:    true,
+		state:    *state,
+		frame:    frame,
+		serial:   t.renderPassSerial,
+		pipeline: pipeline,
+		vertex:   t.activeVertexShader,
+		fragment: t.activeFragmentShader,
+		geometry: t.activeGeometryShader,
+	}
+}
+
+// reuseBoundPipeline continues the open render pass for a bind identical to
+// the last one in the same pass and frame, skipping target and pipeline
+// lookups. Anything recorded outside the pass ends it, which invalidates
+// the snapshot.
+func (t *GpuTranslator) reuseBoundPipeline(frame uint64, bind *gpu.LiverpoolBindPipeline, state *gpu.LiverpoolBindPipelineInternal) bool {
+	last := &t.lastPipelineBind
+	if !last.valid || !t.insideRenderPass || last.frame != frame || last.serial != t.renderPassSerial {
+		return false
+	}
+	if last.vertex != t.activeVertexShader || last.fragment != t.activeFragmentShader || last.geometry != t.activeGeometryShader {
+		return false
+	}
+	if *state != last.state || !t.attachmentsInitialized(bind) {
+		return false
+	}
+
+	return t.continueRenderPass(frame, bind, t.activeRenderingKey, last.pipeline)
 }

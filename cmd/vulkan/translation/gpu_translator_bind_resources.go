@@ -130,9 +130,14 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 	scratch.indexAccesses()
 	scratch.prepareWrites()
 	translationBases := t.writeAddressTranslationBlock(scratch, globalSet)
-	imageBases, tableReserved := t.allocateImageTable(scratch)
-	if err = t.writeImageDescriptors(scratch, imageBases, tableReserved); err != nil {
-		return boundResources{}, err
+	imageBases, reused := t.reuseImageTable(scratch)
+	if !reused {
+		var tableReserved bool
+		imageBases, tableReserved = t.allocateImageTable(scratch)
+		if err = t.writeImageDescriptors(scratch, imageBases, tableReserved); err != nil {
+			return boundResources{}, err
+		}
+		t.recordImageTable(scratch, imageBases)
 	}
 	vk.UpdateDescriptorSets(t.handles.Device, uint32(len(scratch.writes)), scratch.writes, 0, nil)
 	if logger.LogRenderer {
@@ -260,13 +265,18 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 		fmt.Fprintf(text, "[Frame %d] Bound image slot", t.currentGuestFrame)
 	}
 	infoOffset := 0
+	scratch.imagesReusable = reserved
 	for i, access := range scratch.images {
+		scratch.imageViews = append(scratch.imageViews, nil)
 		binding := scratch.imageBindings[i]
 		if binding.Type != spirvCommon.SpirvShaderResourceTypeImage {
 			continue
 		}
 		slot := bases[scratch.imageRanges[i]] + binding.BindingIndex
 		storage := binding.Kind == spirvCommon.ImageAccessStore || binding.Kind == spirvCommon.ImageAccessAtomic
+		if storage {
+			scratch.imagesReusable = false
+		}
 		if !access.Bound() {
 			if reserved {
 				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
@@ -276,11 +286,13 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 		view, sampler, err := t.imageAccessView(access)
 		if err != nil {
 			t.reportUnbindableImage(access, err)
+			scratch.imagesReusable = false
 			if reserved {
 				scratch.writes = appendFallbackImageWrites(scratch.writes, set, slot, t.fallbackViews, t.defaultSampler, !storage)
 			}
 			continue
 		}
+		scratch.imageViews[i] = view
 
 		// Barriers are recorded even when the table is full.
 		var sampledView, storageView *vulkan.VulkanImageView
