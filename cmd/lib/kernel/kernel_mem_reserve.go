@@ -68,7 +68,16 @@ func libKernel_sceKernelReserveVirtualRange(addrPtr uintptr, length uint64, flag
 	if allocatedAddr == 0 {
 		allocatedAddr = GlobalAllocator.GetNextAlignedAddress(uint64(alignment), length)
 	}
-	if !structs.GlobalMemoryManager.IsAddressRangeFree(alignedAddr, uintptr(alignedSize)) {
+	if isFixed && alignedAddr != 0 {
+		// A fixed reservation replaces whatever the range maps, as
+		// mmap(MAP_FIXED) does; allocators use it to return memory while
+		// keeping its addresses.
+		if !structs.GlobalMemoryManager.IsAddressRangeUnmapped(alignedAddr, uintptr(alignedSize)) {
+			if result := libKernel_sceKernelMunmap(alignedAddr, alignedSize); result != 0 {
+				return result
+			}
+		}
+	} else if !structs.GlobalMemoryManager.IsAddressRangeFree(alignedAddr, uintptr(alignedSize)) {
 		allocatedAddr = 0
 		if !isFixed {
 			allocatedAddr = GlobalAllocator.GetNextAlignedAddress(uint64(alignment), length)

@@ -64,6 +64,7 @@ func NewVideoOutHandle(id uint32) *VideoOutHandle {
 		},
 		Capability: VideoOutCapabilityInfo{},
 		NextFlip:   make(chan *VideoOutFlip, VideoOutMaxBuffers),
+		FlipStatus: VideoOutFlipStatus{CurrentBuffer: -1},
 	}
 }
 

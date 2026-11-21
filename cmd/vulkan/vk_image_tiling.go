@@ -29,17 +29,38 @@ func (image *VulkanImage) tiledMipLevel() (int, ImageDimensions, error) {
 	return mipLevel, image.GetTiledDimensions(mipLevel), nil
 }
 
-// linearCopyRegion returns the copy between a linear image and its guest
-// backing at a buffer offset; the guest pitch is used when it is valid.
-func (image *VulkanImage) linearCopyRegion(offset vk.DeviceSize) vk.BufferImageCopy {
+// linearLayerCopy is one array layer's copy between a linear image and the
+// guest buffer backing that layer.
+type linearLayerCopy struct {
+	buffer vk.Buffer
+	region vk.BufferImageCopy
+}
+
+// linearLayerCopies returns the copies between a linear image and its guest
+// backing, one per array layer; the guest pitch is used when it is valid.
+func (image *VulkanImage) linearLayerCopies(getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) ([]linearLayerCopy, error) {
 	dimensions := image.GetLinearDimensions()
 	pitch := dimensions.Pitch
 	if pitch < dimensions.Width {
 		pitch = 0
 	}
 
-	// Linear array layers keep their own guest alignment; only layer 0 is copied.
-	return image.mipCopyRegion(offset, pitch, dimensions.Height, dimensions.Width, dimensions.Height, 1)
+	// Layers sit LayerSize apart in guest memory, each keeping its own
+	// alignment, and an array can span several direct allocations.
+	layout := image.Layouts[image.FirstDescriptor.BaseLevel]
+	layers := image.tiledLayerCount()
+	copies := make([]linearLayerCopy, 0, layers)
+	for layer := range layers {
+		buffer, offset, err := getLinearBuffer(image.Address + uintptr(layout.Offset+int(layer)*layout.LayerSize))
+		if err != nil {
+			return nil, err
+		}
+		region := image.mipCopyRegion(vk.DeviceSize(offset), pitch, dimensions.Height, dimensions.Width, dimensions.Height, 1)
+		region.ImageSubresource.BaseArrayLayer = layer
+		copies = append(copies, linearLayerCopy{buffer: buffer, region: region})
+	}
+
+	return copies, nil
 }
 
 // tiledCopyRegion returns the copy between a tiled image's mip level and a

@@ -332,7 +332,8 @@ func (ctx *SpirvBlockContext) LoadPushConstantValue(b *SpvBuilder, i uint32) Spi
 		PushConstantAddressTranslationBase:
 		valType = ctx.GetId(BlockContextIdTypeUint)
 		ptrType = ctx.GetId(BlockContextIdPtrPcUint)
-	case PushConstantVpXScale, PushConstantVpXOffset, PushConstantVpYScale, PushConstantVpYOffset:
+	case PushConstantVpXScale, PushConstantVpXOffset, PushConstantVpYScale, PushConstantVpYOffset,
+		PushConstantVpZScale, PushConstantVpZOffset:
 		valType = ctx.GetId(BlockContextIdTypeFloat)
 		ptrType = ctx.GetId(BlockContextIdPtrPcFloat)
 	default:

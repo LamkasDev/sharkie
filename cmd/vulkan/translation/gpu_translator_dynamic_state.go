@@ -75,10 +75,11 @@ func (t *GpuTranslator) setViewport(dynamicState *gpu.LiverpoolSetDynamicState) 
 		}
 	}
 
-	// With [-W, W] clip space (MinusWToW), the z offset is centered.
+	// With [-W, W] clip space the vertex shader applies the Z transform
+	// itself, since its range can leave [0, 1].
 	viewport.MinDepth, viewport.MaxDepth = transform.zOffset, transform.zOffset+transform.zScale
 	if !dynamicState.ClipControl.DxClipSpaceDef() {
-		viewport.MinDepth = transform.zOffset - transform.zScale
+		viewport.MinDepth, viewport.MaxDepth = 0, 1
 	}
 	viewport.MinDepth = max(0.0, min(1.0, viewport.MinDepth))
 	viewport.MaxDepth = max(0.0, min(1.0, viewport.MaxDepth))

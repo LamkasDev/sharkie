@@ -14,18 +14,16 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 
 	image.SyncLock.Lock()
 	defer image.SyncLock.Unlock()
-	guestBuffer, guestOffset, err := getLinearBuffer(image.Address)
-	if err != nil {
-		return err
-	}
 
-	// Linear guest memory is copied directly; tiled memory is detiled into
-	// a staging buffer first.
-	srcBuffer := guestBuffer
-	var region vk.BufferImageCopy
+	// Linear guest memory is copied directly, layer by layer; tiled memory
+	// is detiled into a staging buffer first.
+	var copies []linearLayerCopy
 	linear := isLinearTileMode(image.FirstDescriptor.TilingIndex)
 	if linear {
-		region = image.linearCopyRegion(vk.DeviceSize(guestOffset))
+		var err error
+		if copies, err = image.linearLayerCopies(getLinearBuffer); err != nil {
+			return err
+		}
 		commandBuffer.MemoryBarrier(vk.PipelineStageHostBit|vk.PipelineStageComputeShaderBit, vk.PipelineStageTransferBit,
 			vk.AccessHostWriteBit|vk.AccessShaderWriteBit, vk.AccessTransferReadBit)
 	} else {
@@ -38,7 +36,6 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 			return err
 		}
 		defer handles.StagingBufferPool.Put(staging)
-		srcBuffer = staging.Buffer
 
 		// The staging buffer may still be in use by an earlier conversion.
 		commandBuffer.MemoryBarrier(vk.PipelineStageHostBit|vk.PipelineStageComputeShaderBit|vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,
@@ -48,11 +45,13 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 		}
 		commandBuffer.MemoryBarrier(vk.PipelineStageComputeShaderBit, vk.PipelineStageTransferBit,
 			vk.AccessShaderWriteBit, vk.AccessTransferReadBit)
-		region = image.tiledCopyRegion(dimensions.Pitch, dimensions.Height)
+		copies = []linearLayerCopy{{buffer: staging.Buffer, region: image.tiledCopyRegion(dimensions.Pitch, dimensions.Height)}}
 	}
 
 	image.BarrierTransferWrite(commandBuffer)
-	vk.CmdCopyBufferToImage(commandBuffer.CommandBuffer, srcBuffer, image.Image, vk.ImageLayoutGeneral, 1, []vk.BufferImageCopy{region})
+	for _, layerCopy := range copies {
+		vk.CmdCopyBufferToImage(commandBuffer.CommandBuffer, layerCopy.buffer, image.Image, vk.ImageLayoutGeneral, 1, []vk.BufferImageCopy{layerCopy.region})
+	}
 	image.BarrierGeneralShaderAccess(commandBuffer)
 	image.MarkSynced(frame)
 	if logger.LogRenderer {

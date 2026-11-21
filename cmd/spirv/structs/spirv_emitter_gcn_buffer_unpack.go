@@ -262,6 +262,10 @@ func EmitFormatUnpackHelper(b *SpvBuilder, ctx *SpirvBlockContext, bindingIndex 
 			} else {
 				extendShift0, extendShift1, extendShift2, extendShift3 = b.EmitConstantUint(typeUint, 21), b.EmitConstantUint(typeUint, 21), b.EmitConstantUint(typeUint, 22), ctx.GetConstId(ConstIdUint0)
 			}
+		} else if is32BitSize {
+			// Full-width components are already signed.
+			zero := ctx.GetConstId(ConstIdUint0)
+			extendShift0, extendShift1, extendShift2, extendShift3 = zero, zero, zero, zero
 		} else if is16BitSize {
 			extendShift0, extendShift1, extendShift2, extendShift3 = ctx.GetConstId(ConstIdUint16), ctx.GetConstId(ConstIdUint16), ctx.GetConstId(ConstIdUint16), ctx.GetConstId(ConstIdUint16)
 		} else {

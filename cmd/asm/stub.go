@@ -2,8 +2,6 @@ package asm
 
 import (
 	"unsafe"
-
-	"github.com/LamkasDev/sharkie/cmd/logger"
 )
 
 // StubDispatcher defines the signature for stubbed function call.
@@ -38,9 +36,6 @@ func stubGo() {
 	threadContext := GetCurrentThreadContext()
 	ctx := (*RegContext)(unsafe.Pointer(threadContext.GlobalStubContext))
 	fnPtr := ctx.R11
-	if threadContext.LastGoSP != threadContext.GoSP {
-		logger.Printf("Stack changed from 0x%X to 0x%X.\n", threadContext.LastGoSP, threadContext.GoSP)
-	}
 	stubInfo := StubsMap[fnPtr]
 
 	// Call the function.

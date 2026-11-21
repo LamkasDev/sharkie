@@ -126,16 +126,19 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		alphaToRed := ctx.TestMask(b, control, 1<<(structs.FragmentColorAlphaToRedShift+details.Target))
 		comps[0] = b.EmitSelect(typeFloat, alphaToRed, comps[3], comps[0])
 	case details.Target >= 12 && details.Target <= 15:
-		// Adjust Z based on DX_CLIP_SPACE_DEF (bit 19).
-		// In Vulkan, clip space depth is [0, W]. If OpenGL [-W, W] is used, map to [0, W].
-		// Z_vulkan = (Z_gl + W) / 2.0
+		// Adjust Z based on DX_CLIP_SPACE_DEF (bit 19). With [-W, W] clip
+		// space the hardware writes depth Z/W * scale + offset, which can
+		// leave the [0, 1] Vulkan viewport range, so the transform happens
+		// here and the viewport stays [0, 1]; depth clamp then clamps the
+		// result as the hardware does.
 		clipControl := ctx.LoadPushConstantValue(b, PushConstantClipControl)
 		dxClipSpaceDef := ctx.TestMask(b, clipControl, 1<<19)
 
 		zGl := comps[2]
-		zGlPlusW := b.EmitFAdd(typeFloat, zGl, comps[3])
-		halfW := b.EmitFDiv(typeFloat, zGlPlusW, ctx.GetConstId(ConstIdFloat2))
-		comps[2] = b.EmitSelect(typeFloat, dxClipSpaceDef, zGl, halfW)
+		zScale := ctx.LoadPushConstantValue(b, PushConstantVpZScale)
+		zOffset := ctx.LoadPushConstantValue(b, PushConstantVpZOffset)
+		zTransformed := b.EmitFAdd(typeFloat, b.EmitFMul(typeFloat, zGl, zScale), b.EmitFMul(typeFloat, comps[3], zOffset))
+		comps[2] = b.EmitSelect(typeFloat, dxClipSpaceDef, zGl, zTransformed)
 
 		// CLIP_DISABLE (bit 16): skip view-volume clipping.
 		// wnd = pos * scale + offset; ndc = wnd / 8192 - 1
@@ -151,11 +154,32 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		ndcY := b.EmitFSub(typeFloat, b.EmitFDiv(typeFloat, wndY, halfWindow), idOneF)
 		comps[0] = b.EmitSelect(typeFloat, clipDisable, ndcX, comps[0])
 		comps[1] = b.EmitSelect(typeFloat, clipDisable, ndcY, comps[1])
+		if ctx.Stage == gcn.GcnShaderStageVertex {
+			emitNearClipDistance(b, ctx, clipControl, dxClipSpaceDef, clipDisable, zGl, comps[3])
+		}
 	}
 
 	// Store result.
 	vec := b.EmitCompositeConstruct(typeV4Float, comps[0], comps[1], comps[2], comps[3])
 	b.EmitStore(outId, vec)
+}
+
+// emitNearClipDistance stores the emulated near-plane clip distance: the
+// hardware clips Z >= -W ([-W, W] clip space) or Z >= 0 (DX) unless
+// ZCLIP_NEAR_DISABLE (bit 26) or CLIP_DISABLE is set.
+func emitNearClipDistance(b *SpvBuilder, ctx *SpirvBlockContext, clipControl, dxClipSpaceDef, clipDisable, z, w SpirvId) {
+	index, ok := ctx.Context.(SpirvVertexShaderContext).NearClipDistanceIndex()
+	if !ok {
+		return
+	}
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
+	distance := b.EmitSelect(typeFloat, dxClipSpaceDef, z, b.EmitFAdd(typeFloat, z, w))
+	disabled := b.EmitLogicalOr(typeBool, clipDisable, ctx.TestMask(b, clipControl, 1<<26))
+	distance = b.EmitSelect(typeFloat, disabled, ctx.GetConstId(ConstIdFloat1), distance)
+
+	ptr := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrOutFloat), ctx.GetId(BlockContextIdClipDistanceOut), b.EmitConstantUint(ctx.GetId(BlockContextIdTypeUint), index))
+	b.EmitStore(ptr, distance)
 }
 
 // POS1..3 carry enabled miscellaneous and clip/cull vectors in register order;

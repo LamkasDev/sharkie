@@ -30,7 +30,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitCapability(spec.SpvCapShader)
 	if shader.Stage == GcnShaderStageVertex {
 		vertex := ctx.(SpirvVertexShaderContext)
-		if vertex.ClipDistEnable != 0 {
+		if vertex.ClipDistanceCount() != 0 {
 			b.EmitCapability(spec.SpvCapClipDistance)
 		}
 		if vertex.CullDistEnable != 0 {
@@ -171,12 +171,15 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	//  float_t VpYOffset;
 	//  uint_t ImageTableBase;
 	//  uint_t AddressTranslationBase;
+	//  float_t VpZScale;
+	//  float_t VpZOffset;
 	// }
 	typePc := b.EmitTypeStruct(
 		typePtrPsbUint, typeUint64, typeUint64, typeUint64,
 		typeUint, typeUint, typeUint, typeUint,
 		typeFloat, typeFloat, typeFloat, typeFloat,
 		typeUint, typeUint,
+		typeFloat, typeFloat,
 	)
 	typePtrPcPsbUint := b.EmitTypePointer(spec.SpvStoragePushConstant, typePtrPsbUint)
 	typePtrPcUint64 := b.EmitTypePointer(spec.SpvStoragePushConstant, typeUint64)
@@ -205,6 +208,8 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	b.EmitMemberDecorate(typePc, 11, spec.SpvDecorationOffset, baseOffset+60)
 	b.EmitMemberDecorate(typePc, 12, spec.SpvDecorationOffset, baseOffset+64)
 	b.EmitMemberDecorate(typePc, 13, spec.SpvDecorationOffset, baseOffset+68)
+	b.EmitMemberDecorate(typePc, 14, spec.SpvDecorationOffset, baseOffset+72)
+	b.EmitMemberDecorate(typePc, 15, spec.SpvDecorationOffset, baseOffset+76)
 
 	// Global push-constant variable.
 	typePtrPc := b.EmitTypePointer(spec.SpvStoragePushConstant, typePc)
@@ -347,8 +352,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		b.EmitDecorate(idPointSize, spec.SpvDecorationBuiltIn, spec.SpvBuiltInPointSize)
 		interfaceIds = append(interfaceIds, idPointSize)
 
-		if ctxVs.ClipDistEnable != 0 {
-			count := uint32(bits.OnesCount8(ctxVs.ClipDistEnable))
+		if count := ctxVs.ClipDistanceCount(); count != 0 {
 			idCount := b.EmitConstantUint(typeUint, count)
 			typeArray := b.EmitTypeArray(typeFloat, idCount)
 			typePtrArray := b.EmitTypePointer(spec.SpvStorageOutput, typeArray)

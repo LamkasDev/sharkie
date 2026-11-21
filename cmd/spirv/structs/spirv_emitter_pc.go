@@ -24,6 +24,11 @@ type PushConstants struct {
 	// AddressTranslationBase is the first slot of the stage's memory
 	// bindings in the bind's address translation block.
 	AddressTranslationBase uint32
+
+	// VpZScale and VpZOffset are the enabled viewport Z transform, applied
+	// in the vertex shader for [-W, W] clip space.
+	VpZScale  float32
+	VpZOffset float32
 }
 
 // TODO: review

@@ -1,6 +1,7 @@
 package gpu
 
 import (
+	"time"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/asm"
@@ -300,10 +301,30 @@ func (l *Liverpool) handleEventWriteEop(stream *LiverpoolCommandStream, payload 
 		data = []uint32{payload[3]}
 	case 2: // 64-bit value.
 		data = []uint32{payload[3], dataHigh}
-	case 3: // GPU timestamp.
-		data = []uint32{0, 0}
+	case 3: // Global clock counter.
+		data = gpuClockWords(globalClockHz)
+	case 4: // GPU core clock counter.
+		data = gpuClockWords(coreClockHz)
 	}
 	l.handleEventWriteEopEos(stream, "eop", payload[1], payload[2], data)
+}
+
+// Liverpool counter rates for EOP timestamp writes.
+const (
+	globalClockHz = 100_000_000
+	coreClockHz   = 800_000_000
+)
+
+// gpuClockStart anchors GPU clock counters, which start near zero at boot.
+var gpuClockStart = time.Now()
+
+// gpuClockWords returns a counter at the given rate as the low and high
+// words of a 64-bit EOP write. Titles poll timestamp labels until they
+// become nonzero, so the counter starts at one tick.
+func gpuClockWords(hz uint64) []uint32 {
+	ticks := uint64(time.Since(gpuClockStart).Nanoseconds())*(hz/1_000_000)/1000 + 1
+
+	return []uint32{uint32(ticks), uint32(ticks >> 32)}
 }
 
 // Event types of EVENT_WRITE packets with a payload.

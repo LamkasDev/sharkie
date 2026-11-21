@@ -14,22 +14,24 @@ func (image *VulkanImage) DownloadFromVkImage(handles *VulkanHandles, commandBuf
 
 	image.SyncLock.Lock()
 	defer image.SyncLock.Unlock()
-	guestBuffer, guestOffset, err := getLinearBuffer(image.Address)
-	if err != nil {
-		return err
-	}
 
-	// Linear guest memory receives the image directly; tiled memory is
-	// retiled from a staging buffer.
+	// Linear guest memory receives the image directly, layer by layer;
+	// tiled memory is retiled from a staging buffer.
 	linear := isLinearTileMode(image.FirstDescriptor.TilingIndex)
 	if linear {
+		copies, err := image.linearLayerCopies(getLinearBuffer)
+		if err != nil {
+			return err
+		}
 		image.BarrierTransferSrc(commandBuffer)
-		vk.CmdCopyImageToBuffer(commandBuffer.CommandBuffer, image.Image, vk.ImageLayoutTransferSrcOptimal, guestBuffer,
-			1, []vk.BufferImageCopy{image.linearCopyRegion(vk.DeviceSize(guestOffset))})
+		for _, layerCopy := range copies {
+			vk.CmdCopyImageToBuffer(commandBuffer.CommandBuffer, image.Image, vk.ImageLayoutTransferSrcOptimal, layerCopy.buffer,
+				1, []vk.BufferImageCopy{layerCopy.region})
+		}
 		commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit|vk.PipelineStageHostBit,
 			vk.AccessTransferWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit|vk.AccessHostReadBit)
 		image.BarrierGeneralShaderAccess(commandBuffer)
-	} else if err = image.downloadTiled(handles, commandBuffer, frame, getLinearBuffer); err != nil {
+	} else if err := image.downloadTiled(handles, commandBuffer, frame, getLinearBuffer); err != nil {
 		return err
 	}
 

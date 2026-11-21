@@ -327,4 +327,6 @@ const (
 	PushConstantVpYOffset               = 11
 	PushConstantImageTableBase          = 12
 	PushConstantAddressTranslationBase  = 13
+	PushConstantVpZScale                = 14
+	PushConstantVpZOffset               = 15
 )

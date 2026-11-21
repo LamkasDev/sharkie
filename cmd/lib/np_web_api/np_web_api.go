@@ -33,6 +33,8 @@ func RegisterNpWebApiStubs() {
 	elf.RegisterStub("libSceNpWebApi", "sceNpWebApiCreateServicePushEventFilter", libSceNpWebApi_stub)
 	elf.RegisterStub("libSceNpWebApi", "sceNpWebApiCreatePushEventFilter", libSceNpWebApi_stub)
 	elf.RegisterStub("libSceNpWebApi", "sceNpWebApiCreateHandle", libSceNpWebApi_stub)
+
+	RegisterNpWebApi2Stubs()
 }
 
 func libSceNpWebApi_stub() uintptr {

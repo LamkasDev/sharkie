@@ -74,6 +74,13 @@ func emitBlock(b *SpvBuilder, cfg *GcnShaderCfg, block *GcnShaderCfgBlock, ctx *
 				}
 			}
 
+			// The emulated near plane keeps everything until the position
+			// export computes it.
+			if index, ok := vertex.NearClipDistanceIndex(); ok {
+				ptr := b.EmitAccessChain(ctx.GetId(BlockContextIdPtrOutFloat), ctx.GetId(BlockContextIdClipDistanceOut), b.EmitConstantUint(typeUint, index))
+				b.EmitStore(ptr, ctx.GetConstId(ConstIdFloat1))
+			}
+
 			// Give unused interface outputs a defined value. Rectangle/quad
 			// helpers also consume outputs beyond the guest's export count.
 			zero := ctx.GetConstId(ConstIdFloat0)

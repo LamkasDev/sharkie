@@ -88,6 +88,7 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 	pushVs.ClipControl = clipControl
 	pushVs.VpXScale, pushVs.VpXOffset = transform.xScale, transform.xOffset
 	pushVs.VpYScale, pushVs.VpYOffset = transform.yScale, transform.yOffset
+	pushVs.VpZScale, pushVs.VpZOffset = transform.zScale, transform.zOffset
 	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
 		vk.ShaderStageFlags(vk.ShaderStageVertexBit|vk.ShaderStageComputeBit),
 		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushVs))
