@@ -79,6 +79,18 @@ func ResetDetilePipelines(frame uint64) {
 	}
 }
 
+// DetilePoolsLow reports whether any detile pipeline's pool for the frame
+// slot has fewer than margin sets left.
+func DetilePoolsLow(frame uint64, margin int) bool {
+	for _, pipeline := range detilePipelines {
+		if pipeline.DescriptorPool.Remaining(frame) < margin {
+			return true
+		}
+	}
+
+	return false
+}
+
 func detileShaderKey(bpp int, tilingIndex uint8) string {
 	if tilingIndex == 14 && (bpp == 4 || bpp == 8 || bpp == 16) {
 		return "thin_macro"

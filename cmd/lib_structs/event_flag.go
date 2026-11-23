@@ -39,7 +39,20 @@ type EventFlag struct {
 	CurrentPattern uint64
 	InitialPattern uint64
 
+	// Cond.Mutex guards the pattern and Waiters.
 	Cond *CondWaitable
+
+	// Waiters are the blocked waits in arrival order.
+	Waiters []*EventFlagWaiter
+}
+
+// EventFlagWaiter is a blocked wait. A set that satisfies it applies its
+// clear mode, stores the pattern it observed in Result and closes Done.
+type EventFlagWaiter struct {
+	Pattern uint64
+	Mode    uint32
+	Result  uint64
+	Done    chan struct{}
 }
 
 func NewEventFlag(name string, attributes uint32, currentPattern, initialPattern uint64) *EventFlag {
@@ -83,6 +96,51 @@ func CheckEventFlagCondition(current, wait uint64, mode uint32) bool {
 	}
 
 	return (current & wait) == wait
+}
+
+// ConsumeLocked applies a satisfied wait's clear mode and returns the
+// pattern the wait observed. The caller holds Cond.Mutex.
+func (eventFlag *EventFlag) ConsumeLocked(pattern uint64, mode uint32) uint64 {
+	observed := eventFlag.CurrentPattern
+	if (mode & EVF_WAITMODE_CLEAR_ALL) != 0 {
+		eventFlag.CurrentPattern = 0
+	}
+	if (mode & EVF_WAITMODE_CLEAR_PAT) != 0 {
+		eventFlag.CurrentPattern &= ^pattern
+	}
+
+	return observed
+}
+
+// ReleaseWaitersLocked releases queued waits whose condition holds, in
+// arrival order, applying each one's clear before testing the next, as the
+// kernel does within a set. The caller holds Cond.Mutex.
+func (eventFlag *EventFlag) ReleaseWaitersLocked() {
+	remaining := eventFlag.Waiters[:0]
+	for _, waiter := range eventFlag.Waiters {
+		if !CheckEventFlagCondition(eventFlag.CurrentPattern, waiter.Pattern, waiter.Mode) {
+			remaining = append(remaining, waiter)
+			continue
+		}
+		waiter.Result = eventFlag.ConsumeLocked(waiter.Pattern, waiter.Mode)
+		close(waiter.Done)
+	}
+	clear(eventFlag.Waiters[len(remaining):])
+	eventFlag.Waiters = remaining
+}
+
+// RemoveWaiterLocked drops a wait that gave up and reports whether it was
+// still queued; false means a set already released it. The caller holds
+// Cond.Mutex.
+func (eventFlag *EventFlag) RemoveWaiterLocked(target *EventFlagWaiter) bool {
+	for i, waiter := range eventFlag.Waiters {
+		if waiter == target {
+			eventFlag.Waiters = append(eventFlag.Waiters[:i], eventFlag.Waiters[i+1:]...)
+			return true
+		}
+	}
+
+	return false
 }
 
 func GetEventFlagName(eventFlag *EventFlag) string {

@@ -33,6 +33,13 @@ func (p *VulkanDescriptorPool2) DefaultSet(frame uint64) vk.DescriptorSet {
 	return p.Pools[frame%uint64(len(p.Pools))].DefaultSet
 }
 
+// Remaining returns how many more sets the frame slot's pool can hand out.
+func (p *VulkanDescriptorPool2) Remaining(frame uint64) int {
+	pool := p.Pools[frame%uint64(len(p.Pools))]
+
+	return int(pool.MaxSets) - pool.CurrentIndex
+}
+
 func (p *VulkanDescriptorPool2) Reset(frame uint64) {
 	p.Pools[frame%uint64(len(p.Pools))].Reset()
 }

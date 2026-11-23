@@ -9,25 +9,10 @@ import (
 	"github.com/gookit/color"
 )
 
-// UpdateUserDataBuffers uploads the user data snapshots a stream's draws
-// and dispatches use, after those earlier streams of the ring work uploaded.
-func (t *GpuTranslator) UpdateUserDataBuffers(stream *gpu.LiverpoolCommandStream) {
-	t.userDataBuffersMutex.Lock()
-	defer t.userDataBuffersMutex.Unlock()
-	for i := range stream.Draws {
-		if !t.uploadUserData(stream.Draws[i].UserDataHash) {
-			return
-		}
-	}
-	for i := range stream.Dispatches {
-		if !t.uploadUserData(stream.Dispatches[i].UserDataHash) {
-			return
-		}
-	}
-}
-
 // uploadUserData appends a snapshot to the user data buffer unless it is
-// already there, and returns false when the buffer is full.
+// already there, and returns false when the buffer is full. Draws and
+// dispatches upload theirs as they are translated; the caller holds
+// userDataBuffersMutex.
 func (t *GpuTranslator) uploadUserData(hash uint32) bool {
 	if _, ok := t.userDataOffsets[hash]; ok {
 		return true
@@ -37,8 +22,8 @@ func (t *GpuTranslator) uploadUserData(hash uint32) bool {
 		return true
 	}
 
-	// The compute and graphics streams share one command buffer, so every
-	// stream's snapshots stay in the buffer until the ring work runs.
+	// Snapshots stay in the buffer until the work using them has run, which
+	// is the end of the ring work or a budget rewind.
 	offset := t.userDataWriteOffset
 	size := uint32(len(contents) * 4)
 	if offset+size > uint32(structs.UserDataBufferSize) {

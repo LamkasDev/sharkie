@@ -2,7 +2,6 @@ package kernel
 
 import (
 	"encoding/binary"
-	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -135,91 +134,96 @@ func libKernel_sys_evf_wait(handle uintptr, waitPattern uint64, waitMode uint32,
 			color.Magenta.Sprint("sys_evf_wait"),
 			color.Yellow.Sprintf("0x%X", handle),
 		)
-		return SCE_KERNEL_ERROR_ESRCH
+		emu.SetErrno(ESRCH)
+		return ERR_PTR
 	}
 
-	timeoutDuration := time.Duration(-1)
-	if timeout != nil {
-		timeoutDuration = time.Duration(timeout.Microseconds) * time.Microsecond
-	}
-
-	start := time.Now()
-	for {
-		// Check condition.
-		eventFlag.Cond.Mutex.Lock()
-		if CheckEventFlagCondition(eventFlag.CurrentPattern, waitPattern, waitMode) {
-			if outPatternPtr != 0 {
-				outPatternSlice := unsafe.Slice((*byte)(unsafe.Pointer(outPatternPtr)), 8)
-				binary.LittleEndian.PutUint64(outPatternSlice, eventFlag.CurrentPattern)
-			}
-
-			if (waitMode & EVF_WAITMODE_CLEAR_ALL) != 0 {
-				eventFlag.CurrentPattern = 0
-			}
-			if (waitMode & EVF_WAITMODE_CLEAR_PAT) != 0 {
-				eventFlag.CurrentPattern &= ^waitPattern
-			}
-
-			if logger.LogSyncing {
-				logger.Printf("%-132s %s finished waiting on event flag %s.\n",
-					emu.GlobalModuleManager.GetCallSiteText(),
-					color.Magenta.Sprint("sys_evf_wait"),
-					GetEventFlagName(eventFlag),
-				)
-			}
-			eventFlag.Cond.Mutex.Unlock()
-			return 0
-		}
-
-		// Register for the current broadcast before releasing the condition lock
-		// so a set between the check and sleep cannot be missed.
-		w := eventFlag.Cond.WaitChanNoLock()
-		atomic.AddInt32(&eventFlag.Cond.Waiters, 1)
+	// A wait the pattern already satisfies consumes it right away.
+	eventFlag.Cond.Mutex.Lock()
+	if CheckEventFlagCondition(eventFlag.CurrentPattern, waitPattern, waitMode) {
+		observed := eventFlag.ConsumeLocked(waitPattern, waitMode)
 		eventFlag.Cond.Mutex.Unlock()
+		finishEventFlagWait(eventFlag, observed, outPatternPtr)
 
-		var remaining time.Duration
-		if timeoutDuration != -1 {
-			remaining = timeoutDuration - time.Since(start)
-			if remaining <= 0 {
-				if logger.LogSyncingFail {
-					logger.Printf("%-132s %s timed out event flag %s.\n",
-						emu.GlobalModuleManager.GetCallSiteText(),
-						color.Magenta.Sprint("sys_evf_wait"),
-						GetEventFlagName(eventFlag),
-					)
-				}
-				atomic.AddInt32(&eventFlag.Cond.Waiters, -1)
-				return SCE_KERNEL_ERROR_TIMEDOUT
-			}
-		}
+		return 0
+	}
 
-		// Wait.
-		if logger.LogSyncing {
-			logger.Printf("%-132s %s waiting on event flag %s for %s microseconds.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("sys_evf_wait"),
-				GetEventFlagName(eventFlag),
-				color.Yellow.Sprintf("0x%X", timeoutDuration.Microseconds()),
-			)
-		}
-		if timeoutDuration == -1 {
-			<-w
-		} else {
-			select {
-			case <-w:
-			case <-time.After(remaining):
-				if logger.LogSyncingFail {
-					logger.Printf("%-132s %s timed out event flag %s.\n",
-						emu.GlobalModuleManager.GetCallSiteText(),
-						color.Magenta.Sprint("sys_evf_wait"),
-						GetEventFlagName(eventFlag),
-					)
-				}
-				atomic.AddInt32(&eventFlag.Cond.Waiters, -1)
-				return SCE_KERNEL_ERROR_TIMEDOUT
-			}
-		}
-		atomic.AddInt32(&eventFlag.Cond.Waiters, -1)
+	// Otherwise queue behind earlier waits until a set releases it.
+	waiter := &EventFlagWaiter{Pattern: waitPattern, Mode: waitMode, Done: make(chan struct{})}
+	eventFlag.Waiters = append(eventFlag.Waiters, waiter)
+	eventFlag.Cond.Mutex.Unlock()
+	if !waitEventFlagReleased(eventFlag, waiter, timeout) {
+		storeEventFlagPattern(outPatternPtr, waiter.Result)
+		emu.SetErrno(ETIMEDOUT)
+		return ERR_PTR
+	}
+	finishEventFlagWait(eventFlag, waiter.Result, outPatternPtr)
+
+	return 0
+}
+
+// waitEventFlagReleased blocks until a set releases the queued waiter or the
+// timeout passes, and reports whether it was released. On timeout it stores
+// the current pattern in the waiter's Result and zeroes the timeout.
+func waitEventFlagReleased(eventFlag *EventFlag, waiter *EventFlagWaiter, timeout *Timeout) bool {
+	if logger.LogSyncing {
+		logger.Printf("%-132s %s waiting on event flag %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sys_evf_wait"),
+			GetEventFlagName(eventFlag),
+		)
+	}
+	if timeout == nil {
+		<-waiter.Done
+		return true
+	}
+
+	timer := time.NewTimer(time.Duration(timeout.Microseconds) * time.Microsecond)
+	defer timer.Stop()
+	select {
+	case <-waiter.Done:
+		return true
+	case <-timer.C:
+	}
+
+	// A set may have released the waiter while the timer fired.
+	eventFlag.Cond.Mutex.Lock()
+	defer eventFlag.Cond.Mutex.Unlock()
+	if !eventFlag.RemoveWaiterLocked(waiter) {
+		return true
+	}
+	waiter.Result = eventFlag.CurrentPattern
+	timeout.Microseconds = 0
+	if logger.LogSyncingFail {
+		logger.Printf("%-132s %s timed out event flag %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sys_evf_wait"),
+			GetEventFlagName(eventFlag),
+		)
+	}
+
+	return false
+}
+
+// storeEventFlagPattern writes a wait's observed pattern to the guest's
+// optional result pointer.
+func storeEventFlagPattern(outPatternPtr uintptr, pattern uint64) {
+	if outPatternPtr == 0 {
+		return
+	}
+	outPatternSlice := unsafe.Slice((*byte)(unsafe.Pointer(outPatternPtr)), 8)
+	binary.LittleEndian.PutUint64(outPatternSlice, pattern)
+}
+
+// finishEventFlagWait stores the pattern a successful wait observed.
+func finishEventFlagWait(eventFlag *EventFlag, observed uint64, outPatternPtr uintptr) {
+	storeEventFlagPattern(outPatternPtr, observed)
+	if logger.LogSyncing {
+		logger.Printf("%-132s %s finished waiting on event flag %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sys_evf_wait"),
+			GetEventFlagName(eventFlag),
+		)
 	}
 }
 
@@ -242,7 +246,8 @@ func libKernel_sys_evf_trywait(handle uintptr, waitPattern uint64, waitMode uint
 			color.Magenta.Sprint("sys_evf_trywait"),
 			color.Yellow.Sprintf("0x%X", handle),
 		)
-		return SCE_KERNEL_ERROR_ESRCH
+		emu.SetErrno(ESRCH)
+		return ERR_PTR
 	}
 
 	eventFlag.Cond.Mutex.Lock()
@@ -250,17 +255,8 @@ func libKernel_sys_evf_trywait(handle uintptr, waitPattern uint64, waitMode uint
 
 	// Check condition.
 	if CheckEventFlagCondition(eventFlag.CurrentPattern, waitPattern, waitMode) {
-		if outPatternPtr != 0 {
-			outPatternSlice := unsafe.Slice((*byte)(unsafe.Pointer(outPatternPtr)), 8)
-			binary.LittleEndian.PutUint64(outPatternSlice, eventFlag.CurrentPattern)
-		}
-
-		if (waitMode & EVF_WAITMODE_CLEAR_ALL) != 0 {
-			eventFlag.CurrentPattern = 0
-		}
-		if (waitMode & EVF_WAITMODE_CLEAR_PAT) != 0 {
-			eventFlag.CurrentPattern &= ^waitPattern
-		}
+		observed := eventFlag.ConsumeLocked(waitPattern, waitMode)
+		storeEventFlagPattern(outPatternPtr, observed)
 
 		if logger.LogSyncing {
 			logger.Printf("%-132s %s finished waiting on event flag %s.\n",
@@ -279,7 +275,13 @@ func libKernel_sys_evf_trywait(handle uintptr, waitPattern uint64, waitMode uint
 			GetEventFlagName(eventFlag),
 		)
 	}
-	return SCE_KERNEL_ERROR_EBUSY
+
+	// A failed poll still reports the current pattern; Rsdx picks its wait's
+	// clear mode from it.
+	storeEventFlagPattern(outPatternPtr, eventFlag.CurrentPattern)
+	emu.SetErrno(EBUSY)
+
+	return ERR_PTR
 }
 
 // 0x00000000000232E0
@@ -301,13 +303,16 @@ func libKernel_sys_evf_set(handle uintptr, bits uint64) uintptr {
 			color.Magenta.Sprint("sys_evf_set"),
 			color.Yellow.Sprintf("0x%X", handle),
 		)
-		return SCE_KERNEL_ERROR_ESRCH
+		emu.SetErrno(ESRCH)
+		return ERR_PTR
 	}
 
+	// Queued waits are released within the set, so back-to-back sets each
+	// reach a waiter instead of merging into one pattern change.
 	eventFlag.Cond.Mutex.Lock()
 	eventFlag.CurrentPattern |= bits
+	eventFlag.ReleaseWaitersLocked()
 	eventFlag.Cond.Mutex.Unlock()
-	eventFlag.Cond.Broadcast()
 
 	if logger.LogSyncing {
 		logger.Printf("%-132s %s set event flag %s to %s.\n",
@@ -339,7 +344,8 @@ func libKernel_sys_evf_clear(handle uintptr, bits uint64) uintptr {
 			color.Magenta.Sprint("sys_evf_clear"),
 			color.Yellow.Sprintf("0x%X", handle),
 		)
-		return SCE_KERNEL_ERROR_ESRCH
+		emu.SetErrno(ESRCH)
+		return ERR_PTR
 	}
 
 	eventFlag.Cond.Mutex.Lock()
@@ -376,7 +382,8 @@ func libKernel_sys_evf_delete(handle uintptr, bits uint64) uintptr {
 			color.Magenta.Sprint("sys_evf_delete"),
 			color.Yellow.Sprintf("0x%X", handle),
 		)
-		return SCE_KERNEL_ERROR_ESRCH
+		emu.SetErrno(ESRCH)
+		return ERR_PTR
 	}
 
 	DeleteEventFlag(handle)

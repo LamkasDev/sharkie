@@ -33,7 +33,7 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 	descriptor.BaseArray, descriptor.LastArray, descriptor.Depth = 0, 0, 0
 	image := &VulkanImage{
 		FirstDescriptor: descriptor,
-		ImageFormat:     source.Image.ImageFormat,
+		ImageFormat:     PresentationFormat(source.Image.ImageFormat),
 		ImageAspect:     vk.ImageAspectFlags(vk.ImageAspectColorBit),
 		ImageUsage:      vk.ImageUsageFlags(vk.ImageUsageSampledBit | vk.ImageUsageTransferDstBit | vk.ImageUsageTransferSrcBit),
 		ImageLayout:     vk.ImageLayoutUndefined,

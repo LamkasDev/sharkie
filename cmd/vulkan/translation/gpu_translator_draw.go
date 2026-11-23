@@ -153,6 +153,7 @@ func (t *GpuTranslator) markDrawTargetsWritten(frame uint64) {
 // image table base.
 func (t *GpuTranslator) basePushConstants(userDataHash uint32, shRsrc2 uint32, imageBase uint32) spirvStructs.PushConstants {
 	t.userDataBuffersMutex.Lock()
+	t.uploadUserData(userDataHash)
 	userDataOffset := t.userDataOffsets[userDataHash]
 	t.userDataBuffersMutex.Unlock()
 

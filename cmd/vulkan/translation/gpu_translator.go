@@ -108,6 +108,9 @@ type GpuTranslator struct {
 	earlyBatches     []vulkan.SubmittedBatch
 	earlySubmitCount int
 
+	// Guest frame whose budget rewind was last blocked, so it logs once.
+	budgetRewindBlockedFrame uint64
+
 	// Fence for signaling kernel.
 	fenceChan    chan struct{}
 	fenceMutex   sync.Mutex

@@ -25,6 +25,28 @@ func StorageImageFormat(format vk.Format) vk.Format {
 	}
 }
 
+// PresentationFormat maps a flipped image's format to one video-out can scan
+// out. Integer formats come from the game also using the buffer as an integer
+// texture; the display reads the same bits as normalized color.
+func PresentationFormat(format vk.Format) vk.Format {
+	switch format {
+	case vk.FormatR8g8b8a8Uint, vk.FormatR8g8b8a8Sint, vk.FormatR8g8b8a8Uscaled, vk.FormatR8g8b8a8Sscaled:
+		return vk.FormatR8g8b8a8Unorm
+	case vk.FormatB8g8r8a8Uint, vk.FormatB8g8r8a8Sint, vk.FormatB8g8r8a8Uscaled, vk.FormatB8g8r8a8Sscaled:
+		return vk.FormatB8g8r8a8Unorm
+	case vk.FormatA8b8g8r8UintPack32, vk.FormatA8b8g8r8SintPack32:
+		return vk.FormatA8b8g8r8UnormPack32
+	case vk.FormatA2b10g10r10UintPack32, vk.FormatA2b10g10r10SintPack32:
+		return vk.FormatA2b10g10r10UnormPack32
+	case vk.FormatA2r10g10b10UintPack32, vk.FormatA2r10g10b10SintPack32:
+		return vk.FormatA2r10g10b10UnormPack32
+	case vk.FormatR16g16b16a16Uint, vk.FormatR16g16b16a16Sint:
+		return vk.FormatR16g16b16a16Unorm
+	default:
+		return format
+	}
+}
+
 func IsDepthFormat(format vk.Format) bool {
 	switch format {
 	case vk.FormatD16Unorm, vk.FormatD16UnormS8Uint, vk.FormatD24UnormS8Uint, vk.FormatD32Sfloat, vk.FormatD32SfloatS8Uint:

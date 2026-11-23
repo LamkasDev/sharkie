@@ -4,7 +4,6 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/irq"
 	"github.com/LamkasDev/sharkie/cmd/logger"
-	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	"github.com/gookit/color"
 )
 
@@ -42,11 +41,7 @@ func (t *GpuTranslator) BeforeTranslate() {
 			panic(err)
 		}
 	}
-	t.globalDescriptorPool.Reset(t.currentGuestFrame)
-	vulkan.ResetDetilePipelines(t.currentGuestFrame)
-	t.addressTranslationOffset = 0
-	t.resetImageTable()
-	t.resetUserData()
+	t.resetBudgets()
 }
 
 // Translate records the stream's remaining Liverpool commands into the
@@ -96,6 +91,7 @@ func (t *GpuTranslator) translateCommand(frame uint64, stream *gpu.LiverpoolComm
 	// early there loses no bindings.
 	if command.Type == gpu.LiverpoolCommandTypeBindResources {
 		t.maybeSubmitEarly()
+		t.maybeRewindBudgets()
 	}
 
 	// Resource binds and state changes leave the last dispatch's barrier

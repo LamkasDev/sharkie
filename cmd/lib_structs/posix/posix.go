@@ -9,6 +9,7 @@ import (
 const (
 	EPERM        = 1
 	ENOENT       = 2
+	ESRCH        = 3
 	EBADF        = 9
 	EDEADLK      = 11
 	ENOMEM       = 12
