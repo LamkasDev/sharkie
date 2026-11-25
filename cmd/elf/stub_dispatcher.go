@@ -523,6 +523,11 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(int32(ctx.DI), AudioOutPortType(ctx.SI), int32(ctx.DX), uint32(ctx.CX), uint32(ctx.R8), uint32(ctx.R9)))
 		}
+	case func(int32, AudioOutPortType, int32, uint32, uint32, uint32, uint32) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			arg7 := *(*uint32)(unsafe.Add(unsafe.Pointer(ctx), asm.RegContextSize+8))
+			return uintptr(fn(int32(ctx.DI), AudioOutPortType(ctx.SI), int32(ctx.DX), uint32(ctx.CX), uint32(ctx.R8), uint32(ctx.R9), arg7))
+		}
 	case func(int64, *int64, *Timesec, *uint64) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(int64(ctx.DI), (*int64)(unsafe.Pointer(ctx.SI)), (*Timesec)(unsafe.Pointer(ctx.DX)), (*uint64)(unsafe.Pointer(ctx.CX))))

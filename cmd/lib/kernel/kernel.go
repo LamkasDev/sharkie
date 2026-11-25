@@ -61,6 +61,7 @@ func RegisterKernelStubs() {
 	elf.RegisterStub("libkernel", "sceKernelMapDirectMemory", libKernel_sceKernelMapDirectMemory)
 	elf.RegisterStub("libkernel", "sceKernelMapNamedDirectMemory", libKernel_sceKernelMapNamedDirectMemory)
 	elf.RegisterStub("libkernel", "sceKernelReleaseDirectMemory", libKernel_sceKernelReleaseDirectMemory)
+	elf.RegisterStub("libkernel", "sceKernelCheckedReleaseDirectMemory", libKernel_sceKernelCheckedReleaseDirectMemory)
 	elf.RegisterStub("libkernel", "sceKernelGetDirectMemorySize", libKernel_sceKernelGetDirectMemorySize)
 	elf.RegisterStub("libkernel", "sceKernelAvailableDirectMemorySize", libKernel_sceKernelAvailableDirectMemorySize)
 	elf.RegisterStub("libkernel", "sceKernelAvailableFlexibleMemorySize", libKernel_sceKernelAvailableFlexibleMemorySize)

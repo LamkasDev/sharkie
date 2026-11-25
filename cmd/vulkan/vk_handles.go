@@ -27,6 +27,9 @@ type VulkanHandles struct {
 	FencePool         *VulkanFencePool2
 	StagingBufferPool VulkanStagingBufferPool
 
+	// TileStagingBufferPool holds the VRAM buffers tile conversions use.
+	TileStagingBufferPool VulkanStagingBufferPool
+
 	GraphicsQueue *VulkanQueue
 	DownloadQueue *VulkanQueue
 
@@ -48,6 +51,8 @@ func NewVulkanHandles(context *VulkanContext) *VulkanHandles {
 		FormatProperties:         map[vk.Format]vk.FormatProperties{},
 
 		UploadPoolMutex: sync.Mutex{},
+
+		TileStagingBufferPool: VulkanStagingBufferPool{DeviceLocal: true},
 
 		DeferredDestroyMutex: sync.Mutex{},
 	}
@@ -92,6 +97,7 @@ func NewVulkanHandles(context *VulkanContext) *VulkanHandles {
 
 func (vkh *VulkanHandles) Destroy() {
 	vkh.StagingBufferPool.Destroy(vkh.Device)
+	vkh.TileStagingBufferPool.Destroy(vkh.Device)
 	vkh.Context.Destroy()
 }
 

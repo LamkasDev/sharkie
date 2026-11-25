@@ -73,8 +73,9 @@ func libSceAudioOut_sceAudioOutClose(handleId uint32) uintptr {
 
 // 0x0000000000000820
 // __int64 __fastcall sceAudioOutOpenEx(unsigned int, int, unsigned int, unsigned int, unsigned int, unsigned int, unsigned int)
-func libSceAudioOut_sceAudioOutOpenEx() uintptr {
-	return 0
+func libSceAudioOut_sceAudioOutOpenEx(userId int32, portType AudioOutPortType, index int32, extra uint32, length uint32, sampleFreq uint32, param uint32) uintptr {
+	_ = extra
+	return libSceAudioOut_sceAudioOutOpen(userId, portType, index, length, sampleFreq, param)
 }
 
 // 0x0000000000002D90

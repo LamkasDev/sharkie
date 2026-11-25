@@ -437,12 +437,20 @@ func libSceLibcInternal_puts(stringPtr Cstring) uintptr {
 // __int64 __fastcall fflush(__int16 *)
 func libSceLibcInternal_fflush(file *LibcFile) uintptr {
 	if file == nil {
+		result := uintptr(0)
 		for _, f := range LibcFiles {
-			if f != nil && (f.Mode&M_ACT) != 0 && (f.Mode&(M_OPENW|M_OPENA)) != 0 {
-				// Unbuffered, nothing to flush.
+			if f != nil && flushLibcFile(f) != 0 {
+				result = EOF
 			}
 		}
-		return 0
+
+		return result
+	}
+
+	// The guest's own libc keeps buffered FILEs (e.g. its internal stdout) and
+	// calls fflush from fputwc/_Fwprep when the buffer fills, so drain it here.
+	if flushLibcFile(file) != 0 {
+		return EOF
 	}
 	/* if (file.Mode & M_ACT) == 0 {
 		logger.Printf("%-132s %s failed due to invalid file mode.\n",
@@ -452,6 +460,37 @@ func libSceLibcInternal_fflush(file *LibcFile) uintptr {
 		emu.SetErrno(EBADF)
 		return EOF
 	} */
+
+	return 0
+}
+
+// flushLibcFile writes a dirty write buffer to the file's handle and resets the buffer pointers.
+func flushLibcFile(file *LibcFile) uintptr {
+	if (file.Mode & M_WRBUF) == 0 {
+		return 0
+	}
+
+	// Mirror libc's flush; write Buffer..BufferNext, retrying short writes.
+	next := file.Buffer
+	failed := false
+	for next < file.BufferNext {
+		wrote := posix.Write(file.Handle, next, uint64(file.BufferNext-next))
+		if wrote <= 0 {
+			failed = true
+			break
+		}
+		next += uintptr(wrote)
+	}
+
+	// Both outcomes leave an empty write buffer; only success clears the dirty flag.
+	file.BufferNext = file.Buffer
+	file.WriteEnd = file.Buffer
+	file.WWEnd = file.Buffer
+	if failed {
+		file.Mode |= M_ERR
+		return EOF
+	}
+	file.Mode &= ^M_WRBUF
 
 	return 0
 }

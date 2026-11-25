@@ -76,7 +76,9 @@ type Thread struct {
 
 	CancelEnable  bool
 	CancelPending bool
-	Errno         uint32
+
+	Errno    uint32
+	NetErrno int32
 }
 
 func NewThread(name string, stackSize uint64) *Thread {

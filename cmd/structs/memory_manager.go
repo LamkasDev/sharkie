@@ -72,6 +72,40 @@ func (m *MemoryManager) getPage(addr uintptr) *MemoryPage {
 	return p
 }
 
+// IsHostRangeClaimable reports whether a guest mapping may take the range;
+// every page is either guest-owned or not mapped by the host process.
+func (m *MemoryManager) IsHostRangeClaimable(address, size uintptr) bool {
+	end := address + size
+	m.Lock.Lock()
+	defer m.Lock.Unlock()
+	for addr := address >> posix.SystemPageShift; (addr << posix.SystemPageShift) < end; addr++ {
+		if page, ok := m.Pages[addr]; ok && (page.Mapped || page.Reserved) {
+			continue
+		}
+		pageStart := max(addr<<posix.SystemPageShift, address)
+		pageEnd := min((addr+1)<<posix.SystemPageShift, end)
+		if isHostRangeMapped(pageStart, pageEnd-pageStart) {
+			return false
+		}
+	}
+
+	return true
+}
+
+// FindFreeRange returns the first address from start, stepping by step,
+// whose range is free both in the guest's bookkeeping and on the host or 0
+// when none fits below limit.
+func (m *MemoryManager) FindFreeRange(start, size, step, limit uintptr) uintptr {
+	start = (start + step - 1) &^ (step - 1)
+	for address := start; address+size <= limit; address += step {
+		if m.IsAddressRangeFree(address, size) && !isHostRangeMapped(address, size) {
+			return address
+		}
+	}
+
+	return 0
+}
+
 func (m *MemoryManager) IsAddressRangeFree(address, size uintptr) bool {
 	end := address + size
 	m.Lock.Lock()

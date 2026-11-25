@@ -12,6 +12,12 @@ import (
 	"github.com/gookit/color"
 )
 
+// 0x00000000000047E0
+// __int64 __fastcall sceNetErrnoLoc(__int64)
+func libSceNet_sceNetErrnoLoc() uintptr {
+	return emu.GetNetErrnoAddress()
+}
+
 // 0x00000000000037F0
 // __int64 __fastcall sceNetGetMacAddress(__int64, unsigned int)
 func libSceNet_sceNetGetMacAddress(addrPtr uintptr, flags int32) uintptr {

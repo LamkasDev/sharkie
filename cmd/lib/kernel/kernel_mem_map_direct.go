@@ -110,10 +110,11 @@ func libKernel_sys_sceKernelMapDirectMemory(addrPtr uintptr, length uint64, prot
 	if allocatedAddr == 0 {
 		allocatedAddr = GlobalAllocator.GetNextAlignedAddress(uint64(alignment), length)
 	}
-	if !structs.GlobalMemoryManager.IsAddressRangeUnmapped(alignedAddr, uintptr(alignedSize)) {
+	if !structs.GlobalMemoryManager.IsAddressRangeUnmapped(alignedAddr, uintptr(alignedSize)) ||
+		!hostRangeClaimable("sceKernelMapDirectMemory", alignedAddr, alignedSize) {
 		allocatedAddr = 0
 		if !isFixed {
-			allocatedAddr = GlobalAllocator.GetNextAlignedAddress(uint64(alignment), length)
+			allocatedAddr = hintFallbackAddress(alignedAddr, length, uint64(alignment))
 		}
 	}
 	if allocatedAddr == 0 {

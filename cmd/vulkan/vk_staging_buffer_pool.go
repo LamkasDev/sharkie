@@ -13,9 +13,13 @@ type VulkanStagingBuffer struct {
 	Size   vk.DeviceSize
 }
 
+// VulkanStagingBufferPool recycles linear buffers. DeviceLocal pools hold
+// VRAM buffers for GPU-only staging such as tile conversion; the others are
+// host-visible so the CPU can map them.
 type VulkanStagingBufferPool struct {
-	Mutex sync.Mutex
-	Idle  []*VulkanStagingBuffer
+	Mutex       sync.Mutex
+	Idle        []*VulkanStagingBuffer
+	DeviceLocal bool
 }
 
 // Get finds an idle buffer large enough, or creates a new one if the pool is empty/too small.
@@ -44,10 +48,18 @@ func (p *VulkanStagingBufferPool) Get(handles *VulkanHandles, minSize vk.DeviceS
 		panic("trying to allocate suspiciously large buffer")
 	}
 
-	logger.Printf("allocating staging buffer of %d bytes.\n", allocSize)
+	// Shader writes to host-visible memory cross PCIe; 64-bit texel stores
+	// from the detile shader ran at ~100 MB/s there.
+	props := vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit | vk.MemoryPropertyHostCoherentBit)
+	priority := MemoryPriorityHostStaging
+	if p.DeviceLocal {
+		props = vk.MemoryPropertyFlags(vk.MemoryPropertyDeviceLocalBit)
+		priority = MemoryPriorityTexture
+	}
+	logger.Printf("allocating staging buffer of %d bytes (device local: %v).\n", allocSize, p.DeviceLocal)
 	buffer, memory, err := AllocateBuffer(handles, allocSize,
 		vk.BufferUsageFlags(vk.BufferUsageTransferSrcBit|vk.BufferUsageTransferDstBit|vk.BufferUsageStorageBufferBit),
-		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit), MemoryPriorityHostStaging)
+		props, priority)
 	if err != nil {
 		return nil, err
 	}

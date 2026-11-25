@@ -31,11 +31,11 @@ func (image *VulkanImage) UploadToVkImage(handles *VulkanHandles, commandBuffer 
 		if err != nil {
 			return err
 		}
-		staging, err := handles.StagingBufferPool.Get(handles, image.GetStagingBufferSize())
+		staging, err := handles.TileStagingBufferPool.Get(handles, image.GetStagingBufferSize())
 		if err != nil {
 			return err
 		}
-		defer handles.StagingBufferPool.Put(staging)
+		defer handles.TileStagingBufferPool.Put(staging)
 
 		// The staging buffer may still be in use by an earlier conversion.
 		commandBuffer.MemoryBarrier(vk.PipelineStageHostBit|vk.PipelineStageComputeShaderBit|vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,

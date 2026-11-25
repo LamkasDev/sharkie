@@ -87,10 +87,11 @@ func libKernel_sceKernelMapFlexibleMemory(addrPtr uintptr, length uint64, prot, 
 	if allocatedAddr == 0 {
 		allocatedAddr = GlobalAllocator.GetNextAlignedAddress(MemoryPageSize, length)
 	}
-	if !structs.GlobalMemoryManager.IsAddressRangeUnmapped(alignedAddr, uintptr(alignedSize)) {
+	if !structs.GlobalMemoryManager.IsAddressRangeUnmapped(alignedAddr, uintptr(alignedSize)) ||
+		!hostRangeClaimable("sceKernelMapFlexibleMemory", alignedAddr, alignedSize) {
 		allocatedAddr = 0
 		if !isFixed {
-			allocatedAddr = GlobalAllocator.GetNextAlignedAddress(MemoryPageSize, length)
+			allocatedAddr = hintFallbackAddress(alignedAddr, length, MemoryPageSize)
 		}
 	}
 	if allocatedAddr == 0 {

@@ -47,13 +47,18 @@ func TranslateClampMode(mode uint8) vk.SamplerAddressMode {
 
 func TranslateFilter(mode uint8) vk.Filter {
 	switch mode {
-	case 0: // point
+	case 0, 2: // point, aniso point
 		return vk.FilterNearest
-	case 1: // linear
+	case 1, 3: // bilinear, aniso bilinear
 		return vk.FilterLinear
 	default:
 		return vk.FilterNearest
 	}
+}
+
+// IsAnisoFilter reports whether an XY filter mode filters anisotropically.
+func IsAnisoFilter(mode uint8) bool {
+	return mode == 2 || mode == 3
 }
 
 func TranslateMipmapMode(mode uint8) vk.SamplerMipmapMode {
@@ -132,6 +137,8 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 			return vk.FormatR8Uint, 1
 		case gcn.GcnNumFormatSint:
 			return vk.FormatR8Sint, 1
+		case gcn.GcnNumFormatSrgb:
+			return vk.FormatR8Srgb, 1
 		}
 	case gcn.GcnDataFormat16:
 		switch numFormat {

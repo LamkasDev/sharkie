@@ -9,6 +9,7 @@ import (
 
 func RegisterNetStubs() {
 	// Setup functions.
+	elf.RegisterStub("libSceNet", "sceNetErrnoLoc", libSceNet_sceNetErrnoLoc)
 	elf.RegisterStub("libSceNet", "sceNetGetMacAddress", libSceNet_sceNetGetMacAddress)
 	elf.RegisterStub("libSceNet", "sceNetPoolCreate", libSceNet_sceNetPoolCreate)
 	elf.RegisterStub("libSceNet", "sceNetInetPton", libSceNet_sceNetInetPton)
@@ -16,6 +17,9 @@ func RegisterNetStubs() {
 	// Epoll functions.
 	elf.RegisterStub("libSceNet", "sceNetEpollWait_0", libSceNet_stub2)
 	elf.RegisterStub("libSceNet", "sceNetEpollWait", libSceNet_stub2)
+
+	// Recv functions.
+	elf.RegisterStub("libSceNet", "sceNetRecvfrom", libSceNet_sceNetRecvfrom)
 
 	elf.RegisterStub("libSceNet", "sceNetTerm", libSceNet_stub)
 	elf.RegisterStub("libSceNet", "sceNetInit", libSceNet_stub)
@@ -25,7 +29,6 @@ func RegisterNetStubs() {
 	elf.RegisterStub("libSceNet", "sceNetSetsockopt", libSceNet_stub)
 	elf.RegisterStub("libSceNet", "sceNetSocket", libSceNet_stub)
 	elf.RegisterStub("libSceNet", "sceNetHtons", libSceNet_stub)
-	elf.RegisterStub("libSceNet", "sceNetRecvfrom", libSceNet_stub2)
 }
 
 func libSceNet_stub2() uintptr {

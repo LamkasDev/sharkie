@@ -37,7 +37,7 @@ TEXT ·Run(SB), NOSPLIT, $0-32
     // Switch to the playstation stack.
     BYTE $0x48; BYTE $0x89; BYTE $0xDC  // MOVQ BX, SP
 
-    // Clear our registers.
+    // Clear our registers, including the callee-saved ones.
     XORQ CX, CX
     XORQ DX, DX
     XORQ SI, SI
@@ -45,6 +45,12 @@ TEXT ·Run(SB), NOSPLIT, $0-32
     XORQ R9, R9
     XORQ R10, R10
     XORQ R11, R11
+    XORQ BX, BX
+    XORQ BP, BP
+    XORQ R12, R12
+    XORQ R13, R13
+    XORQ R14, R14
+    XORQ R15, R15
 
     // Call entry function.
     CALL AX
@@ -96,13 +102,20 @@ TEXT ·Call(SB), NOSPLIT|NOFRAME, $0-48
     // Switch to the playstation stack.
     BYTE $0x48; BYTE $0x89; BYTE $0xDC  // MOVQ BX, SP
 
-    // Clear registers.
+    // Clear registers; the callee-saved ones were saved above and are
+    // restored on return.
     XORQ CX, CX
     // DX is arg3!
     XORQ R8, R8
     XORQ R9, R9
     XORQ R10, R10
     XORQ R11, R11
+    XORQ BX, BX
+    XORQ BP, BP
+    XORQ R12, R12
+    XORQ R13, R13
+    XORQ R14, R14
+    XORQ R15, R15
 
     // Call function.
     CALL AX

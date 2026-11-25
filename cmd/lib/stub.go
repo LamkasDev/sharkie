@@ -29,6 +29,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib/np_common"
 	"github.com/LamkasDev/sharkie/cmd/lib/np_manager"
 	"github.com/LamkasDev/sharkie/cmd/lib/np_matching2"
+	"github.com/LamkasDev/sharkie/cmd/lib/np_party"
 	"github.com/LamkasDev/sharkie/cmd/lib/np_score"
 	"github.com/LamkasDev/sharkie/cmd/lib/np_signaling"
 	"github.com/LamkasDev/sharkie/cmd/lib/np_sns"
@@ -46,6 +47,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib/rudp"
 	"github.com/LamkasDev/sharkie/cmd/lib/save_data"
 	"github.com/LamkasDev/sharkie/cmd/lib/save_data_dialog"
+	"github.com/LamkasDev/sharkie/cmd/lib/share_utility"
 	"github.com/LamkasDev/sharkie/cmd/lib/ssl"
 	"github.com/LamkasDev/sharkie/cmd/lib/sysmodule"
 	"github.com/LamkasDev/sharkie/cmd/lib/system_service"
@@ -86,6 +88,7 @@ func RegisterStubs() {
 	np_common.RegisterNpCommonStubs()
 	np_manager.RegisterNpManagerStubs()
 	np_matching2.RegisterNpMatching2Stubs()
+	np_party.RegisterNpPartyStubs()
 	np_score.RegisterNpScoreStubs()
 	np_signaling.RegisterNpSignalingStubs()
 	np_sns.RegisterNpSnsStubs()
@@ -102,6 +105,7 @@ func RegisterStubs() {
 	rudp.RegisterRudpStubs()
 	save_data.RegisterSaveDataStubs()
 	save_data_dialog.RegisterSaveDataDialogStubs()
+	share_utility.RegisterShareUtilityStubs()
 	ssl.RegisterSslStubs()
 	sysmodule.RegisterSysmoduleStubs()
 	system_service.RegisterSystemServiceStubs()

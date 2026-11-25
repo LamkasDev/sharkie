@@ -43,3 +43,13 @@ func libKernel_sceKernelReleaseDirectMemory(start uintptr, length uint64) uintpt
 	)
 	return 0
 }
+
+// 0x0000000000017890
+// __int64 __fastcall sceKernelCheckedReleaseDirectMemory(double)
+func libKernel_sceKernelCheckedReleaseDirectMemory(start uintptr, length uint64) uintptr {
+	if length == 0 {
+		return 0
+	}
+
+	return libKernel_sceKernelReleaseDirectMemory(start, length)
+}

@@ -96,7 +96,7 @@ func libSceLibcInternal_sceLibcMspaceRealloc(handle, ptr, newSize uintptr) uintp
 
 // 0x00000000000345A0
 // __int64 __fastcall sceLibcMspaceReallocalign(__int64, __int64, __int64, __int64)
-func libSceLibcInternal_sceLibcMspaceReallocalign(handle, alignment, ptr, newSize uintptr) uintptr {
+func libSceLibcInternal_sceLibcMspaceReallocalign(handle, ptr, alignment, newSize uintptr) uintptr {
 	GlobalMspaceAllocator.Lock.Lock()
 	defer GlobalMspaceAllocator.Lock.Unlock()
 	if mspace, ok := GlobalMspaceAllocator.Mspaces[handle]; ok {
@@ -112,7 +112,7 @@ func libSceLibcInternal_sceLibcMspaceReallocalign(handle, alignment, ptr, newSiz
 		return newAddress
 	}
 
-	return libSceLibcInternal_realloc(ptr, newSize)
+	return libSceLibcInternal_reallocalign(ptr, newSize, alignment)
 }
 
 // 0x000000000002F390
@@ -182,23 +182,31 @@ func libSceLibcInternal_sceLibcMspaceMemalign(handle, alignment, size uintptr) u
 
 // 0x00000000000313C0
 // __int64 __fastcall sceLibcMspacePosixMemalign(__int64, __int64 *, unsigned __int64, unsigned __int64)
-func libSceLibcInternal_sceLibcMspacePosixMemalign(handle, alignment, size uintptr) uintptr {
+func libSceLibcInternal_sceLibcMspacePosixMemalign(handle uintptr, outPtr *uintptr, alignment, size uintptr) uintptr {
+	if outPtr == nil || alignment == 0 || (alignment&(alignment-1)) != 0 {
+		return uintptr(EINVAL)
+	}
 	GlobalMspaceAllocator.Lock.Lock()
 	defer GlobalMspaceAllocator.Lock.Unlock()
+
+	// Unknown handles fall back to the global allocator, like the other mspace calls.
+	var address uintptr
 	if mspace, ok := GlobalMspaceAllocator.Mspaces[handle]; ok {
-		address := mspace.Allocator.MallocAligned(size, alignment)
-		if address == 0 {
-			logger.Printf("%-132s %s failed due to allocation error.\n",
-				emu.GlobalModuleManager.GetCallSiteText(),
-				color.Magenta.Sprint("sceLibcMspacePosixMemalign"),
-			)
-			emu.SetErrno(ENOMEM)
-		}
-
-		return address
+		address = mspace.Allocator.MallocAligned(size, alignment)
+	} else {
+		address = GlobalGoAllocator.MallocAligned(size, alignment)
 	}
+	if address == 0 {
+		logger.Printf("%-132s %s failed due to allocation error.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceLibcMspacePosixMemalign"),
+		)
 
-	return libSceLibcInternal_malloc(size)
+		return uintptr(ENOMEM)
+	}
+	*outPtr = address
+
+	return 0
 }
 
 // 0x0000000000034890

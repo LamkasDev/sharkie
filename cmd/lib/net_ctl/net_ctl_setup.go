@@ -10,7 +10,7 @@ import (
 // 0x0000000000003380
 // __int64 __fastcall sceNetCtlGetInfo(unsigned int, _BYTE *)
 func libSceNetCtl_sceNetCtlGetInfo() uintptr {
-	return 0
+	return SCE_NET_CTL_ERROR_NOT_CONNECTED
 }
 
 // 0x00000000000031A0

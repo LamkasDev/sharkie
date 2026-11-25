@@ -17,3 +17,14 @@ func GetErrno() uintptr {
 func SetErrno(err uintptr) {
 	GetCurrentThread().Errno = uint32(err)
 }
+
+// GetNetErrnoAddress returns the address of the current thread's libSceNet
+// error number.
+func GetNetErrnoAddress() uintptr {
+	return uintptr(unsafe.Pointer(&GetCurrentThread().NetErrno))
+}
+
+// SetNetErrno sets the current thread's libSceNet error number.
+func SetNetErrno(err int32) {
+	GetCurrentThread().NetErrno = err
+}

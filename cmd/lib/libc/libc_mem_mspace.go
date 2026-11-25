@@ -28,8 +28,8 @@ func libc_sceLibcMspaceRealloc(handle, ptr, newSize uintptr) uintptr {
 
 // 0x0000000000031350
 // __int64 __fastcall sceLibcMspaceReallocalign(__int64, __int64, __int64, __int64)
-func libc_sceLibcMspaceReallocalign(handle, alignment, ptr, newSize uintptr) uintptr {
-	return libSceLibcInternal_sceLibcMspaceReallocalign(handle, alignment, ptr, newSize)
+func libc_sceLibcMspaceReallocalign(handle, ptr, alignment, newSize uintptr) uintptr {
+	return libSceLibcInternal_sceLibcMspaceReallocalign(handle, ptr, alignment, newSize)
 }
 
 // 0x0000000000030F90
@@ -52,8 +52,8 @@ func libc_sceLibcMspaceMemalign(handle, alignment, size uintptr) uintptr {
 
 // 0x00000000000313C0
 // __int64 __fastcall sceLibcMspacePosixMemalign(unsigned __int64, __int64 *, unsigned __int64, unsigned __int64, __m128)
-func libc_sceLibcMspacePosixMemalign(handle, alignment, size uintptr) uintptr {
-	return libSceLibcInternal_sceLibcMspacePosixMemalign(handle, alignment, size)
+func libc_sceLibcMspacePosixMemalign(handle uintptr, outPtr *uintptr, alignment, size uintptr) uintptr {
+	return libSceLibcInternal_sceLibcMspacePosixMemalign(handle, outPtr, alignment, size)
 }
 
 // 0x00000000000314C0
