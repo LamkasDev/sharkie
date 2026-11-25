@@ -43,6 +43,16 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	scratch := &t.resourceBinding
 	defer scratch.reset()
 	t.bindShaders(bind, userData[:], scratch)
+
+	// A raw surface copy needs no bindings; its dispatch copies on the GPU.
+	t.pendingRawCopy = t.detectRawImageCopy(bind, scratch)
+	if t.pendingRawCopy != nil {
+		t.activeComputeStoreTargets = nil
+		t.activeComputeStoreBufferTargets = nil
+		return
+	}
+
+	// Continue with bindings for all other shaders.
 	resources, err := t.bindResolvedResources(scratch)
 	if err != nil {
 		panic(err)
@@ -144,9 +154,10 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 		t.logBufferBindings(scratch)
 	}
 
-	// Buffer loads must see GPU writes to images sharing their memory.
+	// Buffer loads must see GPU writes to images sharing their memory;
+	// including render targets copied as raw memory.
 	for _, image := range t.ResolveBufferTargets(scratch.buffers, spirvCommon.BufferAccessLoad) {
-		if !image.ShouldDownloadFromVkImage() {
+		if !image.ShouldDownloadForBufferRead() {
 			continue
 		}
 		if err = image.DownloadFromVkImage(t.handles, t.commandBuffer, t.GetLinearBuffer, t.currentGuestFrame); err != nil {

@@ -32,8 +32,10 @@ func (pe *PadEngine) CreateHandle() *PadHandle {
 	return handle
 }
 
-func (pe *PadEngine) DeleteHandle() {
-	delete(pe.Handles, pe.NextHandle)
+func (pe *PadEngine) DeleteHandle(id uint32) {
+	pe.Lock.Lock()
+	defer pe.Lock.Unlock()
+	delete(pe.Handles, id)
 }
 
 func (pe *PadEngine) GetHandle(id uint32) *PadHandle {

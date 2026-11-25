@@ -96,3 +96,56 @@ may be transparent; inspect RGBA rather than the preview background alone.
 Make a targeted change and capture the same scene again, then test another game
 that shares the path. Keep instrumentation out of the normal build: use Go
 overlays for temporary probes, and save the overlay source with the capture.
+
+## Capture queries
+
+`rd_query.py` answers the questions `replay.py` does not:
+
+```sh
+python3 tools/graphics/rd_query.py RUN/capture.rdc --renderdoc BUILD actions 1700 1725   # names, copy src/dst
+python3 tools/graphics/rd_query.py RUN/capture.rdc --renderdoc BUILD shaders 3005 156    # guest shader addresses
+python3 tools/graphics/rd_query.py RUN/capture.rdc --renderdoc BUILD compute 1702        # dispatch size, bindings
+python3 tools/graphics/rd_query.py RUN/capture.rdc --renderdoc BUILD gcn 3005 --stage vertex
+```
+
+Shader modules are named `Shader 0x<guest address>`. Use `shaders` to identify
+a draw's guest shader instead of matching code structure. `gcn` prints the GCN
+disassembly that the translator embeds in the SPIR-V. RenderDoc's shader
+debugger does not work on our modules (they use buffer device addresses).
+
+The replay may not be faithful for draws that read CPU-written per-frame data
+in guest memory. In Rocket League's menu, depth-only skinned draws exploded on
+replay but were correct live. Cross-check geometry conclusions with the live
+trace below.
+
+## Live vertex shader trace
+
+`trace_build.py` builds an isolated binary that traces one vertex of one vertex
+shader on the GPU and replays the same shader in a CPU GCN interpreter, then
+compares them instruction by instruction:
+
+```sh
+python3 tools/graphics/trace_build.py --out build/investigations/trace-build
+SHARKIE_TRACE_SHADER=0x4E8842F00 SHARKIE_TRACE_AUTO_PC=6 \
+  build/investigations/trace-build/sharkie '/path/to/game'
+cat build/investigations/trace/trace-report.txt
+```
+
+- `SHARKIE_TRACE_SHADER`: guest address of the vertex shader (from `rd_query.py shaders`).
+- `SHARKIE_TRACE_VERTEX`: vertex index to trace (default 0), or
+  `SHARKIE_TRACE_AUTO_PC=<fetch pc>`: the first vertex whose first dword in
+  that fetch-shader load is non-zero (e.g. a bone-index stream, since vertex 0
+  is often the trivial bone-0 case).
+- `SHARKIE_TRACE_KEY_SGPR` (default 8): the user SGPR identifying a draw. The
+  GPU stores it after the first main instruction; the report compares against
+  the CPU trace with the same key.
+- `SHARKIE_TRACE_OUT`: report directory (default `build/investigations/trace`).
+
+Each instruction's destination registers are stored through a buffer device
+address into a host-visible buffer, so the game runs at full speed. Vulkan
+`debugPrintf` instrumented every shader and was unusably slow. The report is
+rewritten every 3 seconds: `~` marks float rounding (FMA fusion), `MISMATCH`
+a real divergence. The interpreter covers straight-line vertex code (SMRD,
+MUBUF/MTBUF loads of the common formats, common VOP1/VOP2/VOP3 float and
+integer ops). It lists unsupported instructions as notes in the report instead
+of failing.

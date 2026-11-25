@@ -56,7 +56,7 @@ func libScePad_scePadClose(handleId uint32) uintptr {
 		)
 		return 0x80920003
 	}
-	GlobalPadEngine.DeleteHandle()
+	GlobalPadEngine.DeleteHandle(handle.Id)
 
 	logger.Printf("%-132s %s closed %s.\n",
 		emu.GlobalModuleManager.GetCallSiteText(),

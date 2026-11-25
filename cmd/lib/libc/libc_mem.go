@@ -1,5 +1,11 @@
 package libc
 
+import (
+	"unsafe"
+
+	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
+)
+
 // 0x0000000000027A00
 // __int64 malloc_init(void)
 func libc__malloc_init() uintptr {
@@ -76,6 +82,30 @@ func libc_aligned_alloc(alignment, size uintptr) uintptr {
 	}
 
 	return libSceLibcInternal_aligned_alloc(alignment, size)
+}
+
+// 0x00000000000279B0
+// __int64 posix_memalign()
+func libc_posix_memalign(outPtr *uintptr, alignment, size uintptr) uintptr {
+	if userMalloc != nil {
+		if userMalloc.PosixMemalign != 0 {
+			return callUserMalloc(userMalloc.PosixMemalign, uintptr(unsafe.Pointer(outPtr)), alignment, size)
+		}
+
+		// Tables without the entry still allocate from the title's heap.
+		if outPtr == nil {
+			return uintptr(EINVAL)
+		}
+		address := callUserMalloc(userMalloc.Memalign, alignment, size)
+		if address == 0 {
+			return uintptr(ENOMEM)
+		}
+		*outPtr = address
+
+		return 0
+	}
+
+	return libSceLibcInternal_posix_memalign(outPtr, alignment, size)
 }
 
 // __int64 reallocalign()

@@ -161,3 +161,13 @@ func CalculateBufferRangeCheck(b *SpvBuilder, ctx *SpirvBlockContext, res Buffer
 
 	return b.EmitLogicalAnd(typeBool, structured, b.EmitUGreaterThanEqual(typeBool, index, res.NumRecords))
 }
+
+// CalculateRawStoreRangeCheck reports a store to a raw (stride zero) buffer at
+// or past num_records bytes, which hardware drops; byteOffset includes the
+// scalar offset. Compute jobs rely on it for lanes past the end of their data.
+func CalculateRawStoreRangeCheck(b *SpvBuilder, ctx *SpirvBlockContext, res BufferResource, byteOffset SpirvId) SpirvId {
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
+	raw := b.EmitIEqual(typeBool, res.Stride, ctx.GetConstId(ConstIdUint0))
+
+	return b.EmitLogicalAnd(typeBool, raw, b.EmitUGreaterThanEqual(typeBool, byteOffset, res.NumRecords))
+}

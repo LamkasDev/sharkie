@@ -206,6 +206,33 @@ func libSceLibcInternal_memalign(alignment, size uintptr) uintptr {
 	return address
 }
 
+// 0x0000000000028DC0
+// __int64 posix_memalign()
+func libSceLibcInternal_posix_memalign(outPtr *uintptr, alignment, size uintptr) uintptr {
+	// POSIX requires a power-of-two alignment that is a multiple of the pointer size.
+	if outPtr == nil || alignment < 8 || (alignment&(alignment-1)) != 0 {
+		logger.Printf("%-132s %s failed due to invalid alignment %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("posix_memalign"),
+			color.Yellow.Sprintf("0x%X", alignment),
+		)
+
+		return uintptr(EINVAL)
+	}
+	address := GlobalGoAllocator.MallocAligned(size, alignment)
+	if address == 0 {
+		logger.Printf("%-132s %s failed due to allocation error.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("posix_memalign"),
+		)
+
+		return uintptr(ENOMEM)
+	}
+	*outPtr = address
+
+	return 0
+}
+
 // 0x0000000000028DA0
 // __int64 aligned_alloc()
 func libSceLibcInternal_aligned_alloc(alignment, size uintptr) uintptr {

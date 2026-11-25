@@ -70,11 +70,45 @@ func (image *VulkanImage) downloadTiled(handles *VulkanHandles, commandBuffer *V
 	commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,
 		vk.AccessTransferWriteBit, vk.AccessShaderReadBit)
 
-	if err = image.recordTileConversion(handles, commandBuffer, frame, mipLevel, dimensions, getLinearBuffer, staging.Buffer, true); err != nil {
+	return image.retileThroughVram(handles, commandBuffer, frame, mipLevel, dimensions, getLinearBuffer, staging.Buffer)
+}
+
+// retileThroughVram retiles a linear staging buffer into a VRAM copy of the
+// mip level's guest bytes and copies that back to guest memory in bulk.
+// Shader stores straight into host memory run at ~100 MB/s; transfers don't.
+func (image *VulkanImage) retileThroughVram(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, mipLevel int, dimensions ImageDimensions, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), linear vk.Buffer) error {
+	layout := image.Layouts[mipLevel]
+	base := image.Address + uintptr(layout.Offset)
+	size := vk.DeviceSize(max(layout.Size, layout.LayerSize*int(image.tiledLayerCount())))
+	guestBuffer, guestOffset, err := getLinearBuffer(base)
+	if err != nil {
 		return err
 	}
-	commandBuffer.MemoryBarrier(vk.PipelineStageComputeShaderBit, vk.PipelineStageComputeShaderBit|vk.PipelineStageHostBit,
-		vk.AccessShaderWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit|vk.AccessHostReadBit)
+	tiled, err := handles.TileStagingBufferPool.Get(handles, size)
+	if err != nil {
+		return err
+	}
+	defer handles.TileStagingBufferPool.Put(tiled)
+
+	// Start from the guest bytes so padding the shader skips stays intact.
+	vk.CmdCopyBuffer(commandBuffer.CommandBuffer, guestBuffer, tiled.Buffer, 1, []vk.BufferCopy{{SrcOffset: vk.DeviceSize(guestOffset), Size: size}})
+	commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,
+		vk.AccessTransferWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit)
+
+	// The shader addresses layers by guest address; map them into the copy.
+	tiledBuffer := func(address uintptr) (vk.Buffer, uintptr, error) {
+		return tiled.Buffer, address - base, nil
+	}
+	if err = image.recordTileConversion(handles, commandBuffer, frame, mipLevel, dimensions, tiledBuffer, linear, true); err != nil {
+		return err
+	}
+	commandBuffer.MemoryBarrier(vk.PipelineStageComputeShaderBit, vk.PipelineStageTransferBit,
+		vk.AccessShaderWriteBit, vk.AccessTransferReadBit)
+
+	// goki/vulkan caches a struct's C copy on first use, so never reuse one.
+	vk.CmdCopyBuffer(commandBuffer.CommandBuffer, tiled.Buffer, guestBuffer, 1, []vk.BufferCopy{{DstOffset: vk.DeviceSize(guestOffset), Size: size}})
+	commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit|vk.PipelineStageHostBit,
+		vk.AccessTransferWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit|vk.AccessHostReadBit)
 
 	return nil
 }
@@ -83,6 +117,17 @@ func (image *VulkanImage) downloadTiled(handles *VulkanHandles, commandBuffer *V
 // stale. Surfaces and depth images are never downloaded.
 func (image *VulkanImage) ShouldDownloadFromVkImage() bool {
 	if image.IsSurface || IsDepthFormat(image.ImageFormat) {
+		return false
+	}
+
+	return image.HasSync(ImageSyncGpuModified)
+}
+
+// ShouldDownloadForBufferRead reports whether a GPU buffer read of the
+// image's memory needs its GPU writes first; unlike CPU reads, it includes
+// color surfaces.
+func (image *VulkanImage) ShouldDownloadForBufferRead() bool {
+	if IsDepthFormat(image.ImageFormat) {
 		return false
 	}
 

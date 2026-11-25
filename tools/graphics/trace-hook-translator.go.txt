@@ -1,0 +1,382 @@
+package translation
+
+import (
+	"fmt"
+	"math"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"sync"
+	"time"
+	"unsafe"
+
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
+	"github.com/LamkasDev/sharkie/cmd/spirv"
+	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
+	vk "github.com/goki/vulkan"
+)
+
+// traceState holds the CPU traces of the traced vertex, keyed by the draw
+// key SGPR, and the mapped GPU trace buffer.
+var traceState struct {
+	sync.Mutex
+	cpu    map[uint32]map[uint32][]uint32
+	notes  map[string]int
+	mapped []byte
+	out    string
+}
+
+// traceBind runs the CPU interpreter for the traced shader and, on its
+// first bind, allocates the GPU trace buffer before the shader is translated.
+func (t *GpuTranslator) traceBind(shader *gcn.GcnShader, fetch []*gcnSpec.Instruction, accesses []ResolvedBufferAccess, userData []uint32) {
+	if spirv.TraceShaderAddress == 0 || shader.Address != spirv.TraceShaderAddress || len(userData) < 16 {
+		return
+	}
+	if spirv.TraceBufferAddress == 0 {
+		t.traceStart(accesses)
+	}
+	trace, pos := traceInterpret(shader, fetch, userData, spirv.TraceVertex)
+	traceState.Lock()
+	traceState.cpu[userData[spirv.TraceKeySgpr]] = trace
+	traceState.Unlock()
+	traceNote(fmt.Sprintf("cpu position of vertex %d: %v", spirv.TraceVertex, pos))
+}
+
+// traceStart allocates the trace buffer, picks the auto vertex and starts
+// the comparison loop.
+func (t *GpuTranslator) traceStart(accesses []ResolvedBufferAccess) {
+	size := vk.DeviceSize(spirv.TraceSlots * spirv.TraceSlotBytes)
+	buffer, memory, err := vulkan.AllocateBuffer(t.handles, size,
+		vk.BufferUsageFlags(vk.BufferUsageStorageBufferBit|vk.BufferUsageShaderDeviceAddressBit),
+		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit), vulkan.MemoryPriorityHostStaging)
+	if err != nil {
+		panic(err)
+	}
+	traceState.mapped = t.handles.MapMemory(memory, size)
+	traceState.cpu = map[uint32]map[uint32][]uint32{}
+	traceState.notes = map[string]int{}
+	traceState.out = os.Getenv("SHARKIE_TRACE_OUT")
+	if traceState.out == "" {
+		traceState.out = "build/investigations/trace"
+	}
+	_ = os.MkdirAll(traceState.out, 0o755)
+
+	// SHARKIE_TRACE_AUTO_PC picks the first vertex whose first dword in the
+	// fetch load at that PC is non-zero (e.g. a bone-index stream).
+	if pc, err := strconv.ParseUint(os.Getenv("SHARKIE_TRACE_AUTO_PC"), 0, 32); err == nil {
+		for _, access := range accesses {
+			if access.Instruction.Encoding != gcnSpec.EncMUBUF || uint64(access.Instruction.DwordOffset) != pc {
+				continue
+			}
+			for vertex := uint32(0); vertex < access.Descriptor.NumRecords; vertex++ {
+				if traceRead32(access.Descriptor.BaseAddress+uintptr(vertex)*uintptr(access.Descriptor.Stride)) != 0 {
+					spirv.TraceVertex = vertex
+					break
+				}
+			}
+		}
+	}
+	spirv.TraceBufferAddress = t.GetBufferAddress(buffer)
+	go traceCompareLoop()
+}
+
+// traceNote counts a message for the report.
+func traceNote(message string) {
+	traceState.Lock()
+	traceState.notes[message]++
+	traceState.Unlock()
+}
+
+// traceCompareLoop rewrites the report every three seconds, comparing the
+// GPU trace with the CPU trace of the same draw key.
+func traceCompareLoop() {
+	for range time.Tick(3 * time.Second) {
+		words := unsafe.Slice((*uint32)(unsafe.Pointer(&traceState.mapped[0])), spirv.TraceSlots*spirv.TraceSlotBytes/4)
+		key := words[spirv.TraceKeySlot*spirv.TraceSlotBytes/4]
+		traceState.Lock()
+		cpu := traceState.cpu[key]
+		report := fmt.Sprintf("shader 0x%X vertex %d key s%d=%08x (%d cpu traces)\n", spirv.TraceShaderAddress, spirv.TraceVertex, spirv.TraceKeySgpr, key, len(traceState.cpu))
+		for note, count := range traceState.notes {
+			report += fmt.Sprintf("note x%d: %s\n", count, note)
+		}
+		traceState.Unlock()
+		if cpu == nil {
+			report += "no cpu trace for this key yet\n"
+		}
+
+		// The fetch shader runs first on the GPU.
+		pcs := make([]int, 0, len(cpu))
+		for pc := range cpu {
+			pcs = append(pcs, int(pc))
+		}
+		sort.Slice(pcs, func(i, j int) bool {
+			fi, fj := pcs[i] >= spirv.TraceFetchBase, pcs[j] >= spirv.TraceFetchBase
+			if fi != fj {
+				return fi
+			}
+			return pcs[i] < pcs[j]
+		})
+		for _, pc := range pcs {
+			want := cpu[uint32(pc)]
+			got := words[pc*spirv.TraceSlotBytes/4 : pc*spirv.TraceSlotBytes/4+len(want)]
+			report += fmt.Sprintf("pc=%d cpu=%08x gpu=%08x%s\n", pc, want, got, traceMark(want, got))
+		}
+		_ = os.WriteFile(filepath.Join(traceState.out, "trace-report.txt"), []byte(report), 0o644)
+	}
+}
+
+// traceMark flags mismatching words; float rounding (<=16 ulps) is "~".
+func traceMark(want, got []uint32) string {
+	mark := ""
+	for k := range want {
+		diff := int64(want[k]) - int64(got[k])
+		if diff < 0 {
+			diff = -diff
+		}
+		if diff > 16 {
+			return "  <-- MISMATCH"
+		}
+		if diff != 0 {
+			mark = "  ~"
+		}
+	}
+
+	return mark
+}
+
+// traceRead32 reads a guest dword.
+func traceRead32(address uintptr) uint32 {
+	return *(*uint32)(unsafe.Pointer(address))
+}
+
+// traceInterpret runs a vertex shader and its fetch shader for one vertex on
+// the CPU and returns each instruction's destination registers by PC and the
+// exported position. It covers straight-line vertex code only.
+func traceInterpret(shader *gcn.GcnShader, fetch []*gcnSpec.Instruction, userData []uint32, vertex uint32) (trace map[uint32][]uint32, pos [4]float32) {
+	trace = map[uint32][]uint32{}
+	defer func() {
+		if r := recover(); r != nil {
+			traceNote(fmt.Sprintf("interpreter panic: %v", r))
+		}
+	}()
+	blocks := append([]gcn.GcnShaderCfgBlock(nil), shader.Cfg.Blocks...)
+	sort.Slice(blocks, func(i, j int) bool { return blocks[i].DwordOffset < blocks[j].DwordOffset })
+	var main []*gcnSpec.Instruction
+	for i := range blocks {
+		for j := range blocks[i].Instructions {
+			main = append(main, &blocks[i].Instructions[j])
+		}
+	}
+	var sgpr [128]uint32
+	var vgpr [256]uint32
+	copy(sgpr[:16], userData[:16])
+	vgpr[0] = vertex
+
+	var run func(list []*gcnSpec.Instruction, base uint32) bool
+	run = func(list []*gcnSpec.Instruction, base uint32) bool {
+		for _, instr := range list {
+			if traceStep(instr, &sgpr, &vgpr, &pos) {
+				if instr.Encoding == gcnSpec.EncSOP1 && instr.Details.(*gcnSpec.ScalarDetails).Op == gcnSpec.Sop1OpSetpcB64 {
+					return true
+				}
+				run(fetch, spirv.TraceFetchBase)
+				continue
+			}
+			if regs := traceDestinationValues(instr, &sgpr, &vgpr); regs != nil {
+				trace[base+uint32(instr.DwordOffset)] = regs
+			}
+		}
+		return false
+	}
+	run(main, 0)
+
+	return trace, pos
+}
+
+// traceDestinationValues copies the registers an instruction wrote.
+func traceDestinationValues(instr *gcnSpec.Instruction, sgpr *[128]uint32, vgpr *[256]uint32) []uint32 {
+	switch d := instr.Details.(type) {
+	case *gcnSpec.VectorDetails:
+		if instr.Encoding == gcnSpec.EncVOPC {
+			return nil
+		}
+		return append([]uint32(nil), vgpr[d.Vdst])
+	case *gcnSpec.Vop3Details:
+		return append([]uint32(nil), vgpr[d.Vdst])
+	case *gcnSpec.MubufDetails:
+		return append([]uint32(nil), vgpr[d.Vdata:d.Vdata+4]...)
+	case *gcnSpec.MtbufDetails:
+		return append([]uint32(nil), vgpr[d.Vdata:d.Vdata+4]...)
+	case *gcnSpec.SmrdDetails:
+		return append([]uint32(nil), sgpr[d.Dst:d.Dst+4]...)
+	}
+
+	return nil
+}
+
+// traceStep executes one instruction and reports whether it is a
+// s_swappc/s_setpc control transfer for the caller to handle.
+func traceStep(instr *gcnSpec.Instruction, sgpr *[128]uint32, vgpr *[256]uint32, pos *[4]float32) bool {
+	read := func(op uint32) uint32 {
+		switch {
+		case op < 104:
+			return sgpr[op]
+		case op >= 256:
+			return vgpr[op-256]
+		case op >= 128 && op <= 192:
+			return op - 128
+		case op >= 193 && op <= 208:
+			return uint32(-int32(op - 192))
+		case op >= 240 && op <= 247:
+			return math.Float32bits([]float32{0.5, -0.5, 1, -1, 2, -2, 4, -4}[op-240])
+		case op == 255:
+			return instr.Literal
+		}
+		traceNote(fmt.Sprintf("unsupported operand %d", op))
+		return 0
+	}
+	f := math.Float32frombits
+	bits := math.Float32bits
+	descriptor := func(reg uint32) spirvStructs.BufferDescriptor {
+		return spirvStructs.NewBufferDescriptor(sgpr[reg : reg+4])
+	}
+
+	switch d := instr.Details.(type) {
+	case *gcnSpec.ScalarDetails:
+		if instr.Encoding == gcnSpec.EncSOP1 && (d.Op == gcnSpec.Sop1OpSwappcB64 || d.Op == gcnSpec.Sop1OpSetpcB64) {
+			return true
+		}
+	case *gcnSpec.SmrdDetails:
+		counts := map[uint32]uint32{
+			gcnSpec.SmrdOpLoadDword: 1, gcnSpec.SmrdOpLoadDwordx2: 2, gcnSpec.SmrdOpLoadDwordx4: 4, gcnSpec.SmrdOpLoadDwordx8: 8,
+			gcnSpec.SmrdOpBufferLoadDword: 1, gcnSpec.SmrdOpBufferLoadDwordx2: 2, gcnSpec.SmrdOpBufferLoadDwordx4: 4,
+			gcnSpec.SmrdOpBufferLoadDwordx8: 8, gcnSpec.SmrdOpBufferLoadDwordx16: 16,
+		}
+		count, ok := counts[d.Op]
+		if !ok || !d.ImmOff {
+			traceNote(fmt.Sprintf("unsupported smrd op %d", d.Op))
+			return false
+		}
+		base := d.Base * 2
+		address := uintptr(sgpr[base]) | uintptr(sgpr[base+1]&0xFFFF)<<32
+		if d.Op >= gcnSpec.SmrdOpBufferLoadDword {
+			address = descriptor(base).BaseAddress
+		}
+		for k := uint32(0); k < count; k++ {
+			sgpr[d.Dst+k] = traceRead32(address + uintptr(d.Offset*4+k*4))
+		}
+	case *gcnSpec.MubufDetails:
+		desc := descriptor(d.Srsrc * 4)
+		counts := map[uint32]uint32{gcnSpec.MubufOpLoadFormatX: 1, gcnSpec.MubufOpLoadFormatXy: 2, gcnSpec.MubufOpLoadFormatXyz: 3, gcnSpec.MubufOpLoadFormatXyzw: 4}
+		count, ok := counts[d.Op]
+		if !ok || !d.Idxen || d.Offen {
+			traceNote(fmt.Sprintf("unsupported mubuf op %d", d.Op))
+			return false
+		}
+		index := vgpr[d.Vaddr]
+		for k := uint32(0); k < count; k++ {
+			var value uint32
+			if index < desc.NumRecords {
+				element := desc.BaseAddress + uintptr(index)*uintptr(desc.Stride) + uintptr(d.Offset)
+				switch desc.DataFormat {
+				case 4, 11, 13, 14: // 32, 32_32, 32_32_32, 32_32_32_32
+					value = traceRead32(element + uintptr(k*4))
+				case 10: // 8_8_8_8
+					byteValue := *(*uint8)(unsafe.Pointer(element + uintptr(k)))
+					switch desc.NumFormat {
+					case 4: // uint
+						value = uint32(byteValue)
+					case 0: // unorm
+						value = bits(float32(byteValue) / 255)
+					default:
+						traceNote(fmt.Sprintf("unsupported 8_8_8_8 num format %d", desc.NumFormat))
+					}
+				default:
+					traceNote(fmt.Sprintf("unsupported buffer data format %d", desc.DataFormat))
+				}
+			}
+			vgpr[d.Vdata+k] = value
+		}
+	case *gcnSpec.MtbufDetails:
+		desc := descriptor(d.Srsrc * 4)
+		if d.Op != gcnSpec.MtbufOpTbufferLoadFormatXyzw || d.DataFormat != 14 || !d.Idxen || d.Offen {
+			traceNote(fmt.Sprintf("unsupported mtbuf op %d dfmt %d", d.Op, d.DataFormat))
+			return false
+		}
+		index := vgpr[d.Vaddr]
+		var values [4]uint32
+		if index < desc.NumRecords {
+			for k := 0; k < 4; k++ {
+				values[k] = traceRead32(desc.BaseAddress + uintptr(index)*uintptr(desc.Stride) + uintptr(d.Offset) + uintptr(k*4))
+			}
+		}
+		copy(vgpr[d.Vdata:d.Vdata+4], values[:])
+	case *gcnSpec.VectorDetails:
+		a := read(d.Src0)
+		var b uint32
+		if instr.Encoding == gcnSpec.EncVOP2 {
+			b = vgpr[d.Src1-256]
+		}
+		switch {
+		case instr.Encoding == gcnSpec.EncVOPC:
+		case instr.Encoding == gcnSpec.EncVOP1 && d.Op == gcnSpec.Vop1OpMovB32:
+			vgpr[d.Vdst] = a
+		case instr.Encoding == gcnSpec.EncVOP1 && d.Op == gcnSpec.Vop1OpCvtF32U32:
+			vgpr[d.Vdst] = bits(float32(a))
+		case instr.Encoding != gcnSpec.EncVOP2:
+			traceNote(fmt.Sprintf("unsupported vop1 op %d", d.Op))
+		case d.Op == gcnSpec.Vop2OpMulF32:
+			vgpr[d.Vdst] = bits(f(a) * f(b))
+		case d.Op == gcnSpec.Vop2OpAddF32:
+			vgpr[d.Vdst] = bits(f(a) + f(b))
+		case d.Op == gcnSpec.Vop2OpSubF32:
+			vgpr[d.Vdst] = bits(f(a) - f(b))
+		case d.Op == gcnSpec.Vop2OpSubrevF32:
+			vgpr[d.Vdst] = bits(f(b) - f(a))
+		case d.Op == gcnSpec.Vop2OpMacF32:
+			vgpr[d.Vdst] = bits(f(a)*f(b) + f(vgpr[d.Vdst]))
+		case d.Op == gcnSpec.Vop2OpMadmkF32:
+			vgpr[d.Vdst] = bits(f(a)*f(instr.Literal) + f(b))
+		case d.Op == gcnSpec.Vop2OpMadakF32:
+			vgpr[d.Vdst] = bits(f(a)*f(b) + f(instr.Literal))
+		case d.Op == gcnSpec.Vop2OpAddI32:
+			vgpr[d.Vdst] = a + b
+		case d.Op == gcnSpec.Vop2OpMulI32I24:
+			vgpr[d.Vdst] = uint32((int32(a<<8) >> 8) * (int32(b<<8) >> 8))
+		case d.Op == gcnSpec.Vop2OpLshlrevB32:
+			vgpr[d.Vdst] = b << (a & 31)
+		case d.Op == gcnSpec.Vop2OpAndB32:
+			vgpr[d.Vdst] = a & b
+		default:
+			traceNote(fmt.Sprintf("unsupported vop2 op %d", d.Op))
+		}
+	case *gcnSpec.Vop3Details:
+		if d.Neg != 0 || d.Abs != 0 || d.OMod != 0 || d.Clamp {
+			traceNote(fmt.Sprintf("unsupported vop3 modifiers on op %d", d.Op))
+		}
+		a, b, c := read(d.Src0), read(d.Src1), read(d.Src2)
+		switch d.Op {
+		case gcnSpec.Vop3OpMulLoI32:
+			vgpr[d.Vdst] = a * b
+		case gcnSpec.Vop3OpMulF32:
+			vgpr[d.Vdst] = bits(f(a) * f(b))
+		case gcnSpec.Vop3OpAddF32:
+			vgpr[d.Vdst] = bits(f(a) + f(b))
+		case gcnSpec.Vop3OpMadF32:
+			vgpr[d.Vdst] = bits(f(a)*f(b) + f(c))
+		default:
+			traceNote(fmt.Sprintf("unsupported vop3 op %d", d.Op))
+		}
+	case *gcnSpec.ExpDetails:
+		if d.Target == 12 {
+			for k := 0; k < 4; k++ {
+				pos[k] = f(vgpr[d.VSrcs[k]])
+			}
+		}
+	}
+
+	return false
+}

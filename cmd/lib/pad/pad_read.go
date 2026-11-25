@@ -15,9 +15,9 @@ import (
 // 0x00000000000020A0
 // __int64 __fastcall scePadReadState(__int64, __int64)
 func libScePad_scePadReadState(handleId uint32, data *PadData) uintptr {
-	count := libScePad_scePadRead(handleId, data, 1)
-	if count < 0 {
-		return count
+	err := libScePad_scePadRead(handleId, data, 1)
+	if int32(err) < 0 {
+		return err
 	}
 
 	return 0
@@ -31,7 +31,7 @@ func libScePad_scePadRead(handleId uint32, data *PadData, count uintptr) uintptr
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("scePadRead"),
 		)
-		return 0x802F0001
+		return 0x80920001
 	}
 	handle := GlobalPadEngine.GetHandle(handleId)
 	if handle == nil {
@@ -39,7 +39,7 @@ func libScePad_scePadRead(handleId uint32, data *PadData, count uintptr) uintptr
 			emu.GlobalModuleManager.GetCallSiteText(),
 			color.Magenta.Sprint("scePadRead"),
 		)
-		return 0x802F0003
+		return 0x80920003
 	}
 	readPadSample(handle, data)
 

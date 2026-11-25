@@ -33,13 +33,11 @@ func (t *GpuTranslator) GetSampler(descriptor spirvStructs.SamplerDescriptor, co
 // samplerCreateInfo translates an S# into sampler parameters; comparison
 // enables its depth compare function.
 func samplerCreateInfo(descriptor spirvStructs.SamplerDescriptor, comparison bool) vk.SamplerCreateInfo {
-	// The aniso ratio only applies to aniso XY filters; games set it on
-	// bilinear samplers too, where it must not widen the footprint (UE3's
-	// unwrapped color-grading LUT then bled across slices). The field is
-	// log2 of the ratio.
+	// The aniso ratio only applies to aniso XY filters; games set it on bilinear samplers too, where it must not widen the footprint.
+	// Anisotropy only affects minification, so an aniso mag filter alone keeps it off. The field is log2 of the ratio.
 	anisotropyEnable := vk.Bool32(vk.False)
 	maxAnisotropy := float32(1)
-	if descriptor.MaxAnisoRatio > 0 && (vkGcn.IsAnisoFilter(descriptor.XyMagFilter) || vkGcn.IsAnisoFilter(descriptor.XyMinFilter)) {
+	if descriptor.MaxAnisoRatio > 0 && vkGcn.IsAnisoFilter(descriptor.XyMinFilter) {
 		anisotropyEnable = vk.True
 		maxAnisotropy = float32(uint32(1) << min(descriptor.MaxAnisoRatio, 4))
 	}

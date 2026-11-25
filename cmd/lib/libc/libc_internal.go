@@ -26,6 +26,7 @@ func RegisterSceLibcInternalStubs() {
 	elf.RegisterStub("libSceLibcInternal", "memalign", libSceLibcInternal_memalign)
 	elf.RegisterStub("libSceLibcInternal", "aligned_alloc", libSceLibcInternal_aligned_alloc)
 	elf.RegisterStub("libSceLibcInternal", "reallocalign", libSceLibcInternal_reallocalign)
+	elf.RegisterStub("libSceLibcInternal", "posix_memalign", libSceLibcInternal_posix_memalign)
 	elf.RegisterStub("libSceLibcInternal", "sceLibcMspaceMalloc", libSceLibcInternal_sceLibcMspaceMalloc)
 	elf.RegisterStub("libSceLibcInternal", "sceLibcMspaceCalloc", libSceLibcInternal_sceLibcMspaceCalloc)
 	elf.RegisterStub("libSceLibcInternal", "sceLibcMspaceFree", libSceLibcInternal_sceLibcMspaceFree)

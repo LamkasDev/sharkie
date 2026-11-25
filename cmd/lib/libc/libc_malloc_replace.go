@@ -49,6 +49,9 @@ type userMallocTable struct {
 	Realloc      uintptr // +0x38
 	Memalign     uintptr // +0x40
 	Reallocalign uintptr // +0x48
+
+	// PosixMemalign is optional; libc falls back to Memalign without it.
+	PosixMemalign uintptr // +0x50
 }
 
 var (
@@ -99,6 +102,8 @@ func findUserMallocTable(libcParam uintptr) *userMallocTable {
 		Realloc:      entry(0x38),
 		Memalign:     entry(0x40),
 		Reallocalign: entry(0x48),
+
+		PosixMemalign: entry(0x50),
 	}
 
 	// libc only installs a complete table.
@@ -212,6 +217,7 @@ func bindUserAllocatorImports() {
 		redirect("memalign", replace.Memalign)
 		redirect("aligned_alloc", replace.Memalign)
 		redirect("reallocalign", replace.Reallocalign)
+		redirect("posix_memalign", replace.PosixMemalign)
 	}
 	if replace := userNew; replace != nil {
 		redirect("_Znwm", replace.New)

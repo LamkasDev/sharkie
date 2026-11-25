@@ -75,21 +75,10 @@ func (m *MemoryManager) getPage(addr uintptr) *MemoryPage {
 // IsHostRangeClaimable reports whether a guest mapping may take the range;
 // every page is either guest-owned or not mapped by the host process.
 func (m *MemoryManager) IsHostRangeClaimable(address, size uintptr) bool {
-	end := address + size
 	m.Lock.Lock()
 	defer m.Lock.Unlock()
-	for addr := address >> posix.SystemPageShift; (addr << posix.SystemPageShift) < end; addr++ {
-		if page, ok := m.Pages[addr]; ok && (page.Mapped || page.Reserved) {
-			continue
-		}
-		pageStart := max(addr<<posix.SystemPageShift, address)
-		pageEnd := min((addr+1)<<posix.SystemPageShift, end)
-		if isHostRangeMapped(pageStart, pageEnd-pageStart) {
-			return false
-		}
-	}
 
-	return true
+	return !m.hostOwnsRange(address, size)
 }
 
 // FindFreeRange returns the first address from start, stepping by step,
@@ -98,12 +87,37 @@ func (m *MemoryManager) IsHostRangeClaimable(address, size uintptr) bool {
 func (m *MemoryManager) FindFreeRange(start, size, step, limit uintptr) uintptr {
 	start = (start + step - 1) &^ (step - 1)
 	for address := start; address+size <= limit; address += step {
-		if m.IsAddressRangeFree(address, size) && !isHostRangeMapped(address, size) {
+		if !m.IsAddressRangeFree(address, size) {
+			continue
+		}
+		m.Lock.Lock()
+		hostOwned := m.hostOwnsRange(address, size)
+		m.Lock.Unlock()
+		if !hostOwned {
 			return address
 		}
 	}
 
 	return 0
+}
+
+// hostOwnsRange reports whether the host maps any page of the range that the guest never touched; needs m.Lock.
+func (m *MemoryManager) hostOwnsRange(address, size uintptr) bool {
+	end := address + size
+	for addr := address >> posix.SystemPageShift; (addr << posix.SystemPageShift) < end; addr++ {
+		// Guest unmaps leave a PROT_NONE placeholder (FreeKernelMemory), so
+		// any page the guest has touched stays guest territory.
+		if _, ok := m.Pages[addr]; ok {
+			continue
+		}
+		pageStart := max(addr<<posix.SystemPageShift, address)
+		pageEnd := min((addr+1)<<posix.SystemPageShift, end)
+		if isHostRangeMapped(pageStart, pageEnd-pageStart) {
+			return true
+		}
+	}
+
+	return false
 }
 
 func (m *MemoryManager) IsAddressRangeFree(address, size uintptr) bool {

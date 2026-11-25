@@ -20,6 +20,10 @@ func (t *GpuTranslator) Dispatch(frame uint64, dispatch *gpu.LiverpoolDispatch) 
 	// Wait for all prior draw work before compute reads rendered attachments.
 	// Directly after another dispatch, its closing barrier already did.
 	t.EndRenderPass()
+	if t.pendingRawCopy != nil {
+		t.recordRawImageCopy(t.pendingRawCopy)
+		return
+	}
 	if !t.computeWritesVisible {
 		t.commandBuffer.MemoryBarrier(vk.PipelineStageAllCommandsBit, vk.PipelineStageComputeShaderBit,
 			vk.AccessColorAttachmentWriteBit|vk.AccessDepthStencilAttachmentWriteBit|vk.AccessShaderWriteBit|vk.AccessTransferWriteBit,

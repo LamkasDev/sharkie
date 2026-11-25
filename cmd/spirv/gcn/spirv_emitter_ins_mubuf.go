@@ -111,10 +111,11 @@ func EmitMUBUF(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext
 		storeVec4 := b.EmitCompositeConstruct(typeVec4, comps[0], comps[1], comps[2], comps[3])
 
 		// Branch around the store if we are out of bounds.
+		storeOutOfRange := b.EmitLogicalOr(typeBool, outOfRange, structs.CalculateRawStoreRangeCheck(b, ctx, res, byteOffset))
 		storeLabel := b.AllocId()
 		mergeLabel := b.AllocId()
 		b.EmitSelectionMerge(mergeLabel, spec.SpvSelectionControlNone)
-		b.EmitBranchConditional(outOfRange, mergeLabel, storeLabel)
+		b.EmitBranchConditional(storeOutOfRange, mergeLabel, storeLabel)
 
 		// Store values.
 		b.EmitLabel(storeLabel)

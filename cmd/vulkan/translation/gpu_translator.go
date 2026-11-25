@@ -177,6 +177,10 @@ type translationState struct {
 	activeGeometryShader boundShader
 	activeComputeShader  boundShader
 
+	// The bound compute shader's raw surface copy, recorded by its dispatches
+	// as an image copy instead.
+	pendingRawCopy *rawImageCopy
+
 	// Set by a dispatch's closing barrier until other GPU work is recorded;
 	// a following dispatch then needs no opening barrier.
 	computeWritesVisible bool

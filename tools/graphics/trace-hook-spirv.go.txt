@@ -1,0 +1,117 @@
+package spirv
+
+import (
+	"fmt"
+	"os"
+	"strconv"
+
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
+	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
+	"github.com/LamkasDev/sharkie/cmd/spirv/spec"
+)
+
+// Trace slots: 32 bytes per slot, slot = PC (fetch shader PCs are offset by
+// TraceFetchBase), and the draw key (an SGPR after the first main
+// instruction) in TraceKeySlot.
+const (
+	TraceSlotBytes = 32
+	TraceSlots     = 4096
+	TraceFetchBase = 2000
+	TraceKeySlot   = TraceSlots - 1
+)
+
+// TraceShaderAddress, TraceVertex and TraceKeySgpr come from
+// SHARKIE_TRACE_SHADER, SHARKIE_TRACE_VERTEX and SHARKIE_TRACE_KEY_SGPR.
+// TraceBufferAddress is set by the translator hook before translation.
+var (
+	TraceShaderAddress uintptr
+	TraceVertex        uint32
+	TraceKeySgpr       uint32 = 8
+	TraceBufferAddress uint64
+)
+
+func init() {
+	if value, err := strconv.ParseUint(os.Getenv("SHARKIE_TRACE_SHADER"), 0, 64); err == nil {
+		TraceShaderAddress = uintptr(value)
+	}
+	if value, err := strconv.ParseUint(os.Getenv("SHARKIE_TRACE_VERTEX"), 0, 32); err == nil {
+		TraceVertex = uint32(value)
+	}
+	if value, err := strconv.ParseUint(os.Getenv("SHARKIE_TRACE_KEY_SGPR"), 0, 32); err == nil {
+		TraceKeySgpr = uint32(value)
+	}
+}
+
+// traceInstruction stores an instruction's destination registers for the
+// traced vertex of the traced shader.
+func traceInstruction(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, fetch bool) {
+	if TraceBufferAddress == 0 || ctx.Address != TraceShaderAddress || ctx.Stage != gcn.GcnShaderStageVertex {
+		return
+	}
+	regs := traceDestinations(b, instr, ctx)
+	if regs == nil {
+		return
+	}
+	pc := uint32(instr.DwordOffset)
+	if fetch {
+		pc += TraceFetchBase
+	}
+	if !fetch && instr.DwordOffset == 0 {
+		traceStore(b, ctx, TraceKeySlot, []SpirvId{ctx.GetGcnSgprId(b, TraceKeySgpr)})
+	}
+	if pc >= TraceKeySlot {
+		panic(fmt.Sprintf("trace pc %d out of slots", pc))
+	}
+	traceStore(b, ctx, pc, regs)
+}
+
+// traceDestinations returns the register values an instruction writes, or
+// nil for instructions the trace skips.
+func traceDestinations(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) []SpirvId {
+	var regs []SpirvId
+	switch d := instr.Details.(type) {
+	case *gcnSpec.VectorDetails:
+		if instr.Encoding == gcnSpec.EncVOPC {
+			return nil
+		}
+		regs = []SpirvId{ctx.GetGcnVgprId(b, d.Vdst)}
+	case *gcnSpec.Vop3Details:
+		regs = []SpirvId{ctx.GetGcnVgprId(b, d.Vdst)}
+	case *gcnSpec.MubufDetails:
+		for k := uint32(0); k < 4; k++ {
+			regs = append(regs, ctx.GetGcnVgprId(b, d.Vdata+k))
+		}
+	case *gcnSpec.MtbufDetails:
+		for k := uint32(0); k < 4; k++ {
+			regs = append(regs, ctx.GetGcnVgprId(b, d.Vdata+k))
+		}
+	case *gcnSpec.SmrdDetails:
+		for k := uint32(0); k < 4; k++ {
+			regs = append(regs, ctx.GetGcnSgprId(b, d.Dst+k))
+		}
+	}
+
+	return regs
+}
+
+// traceStore writes values into a trace slot when the vertex index matches.
+func traceStore(b *SpvBuilder, ctx *SpirvBlockContext, slot uint32, regs []SpirvId) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeBool := ctx.GetId(BlockContextIdTypeBool)
+	typeUint64 := ctx.GetId(BlockContextIdTypeUint64)
+	typePtr := ctx.GetId(BlockContextIdPtrPsbUint)
+	vertex := b.EmitLoad(typeUint, ctx.GetId(BlockContextIdVertexIndex))
+	isTraced := b.EmitIEqual(typeBool, vertex, b.EmitConstantUint(typeUint, TraceVertex))
+
+	thenLabel, mergeLabel := b.AllocId(), b.AllocId()
+	b.EmitSelectionMerge(mergeLabel, spec.SpvSelectionControlNone)
+	b.EmitBranchConditional(isTraced, thenLabel, mergeLabel)
+	b.EmitLabel(thenLabel)
+	for k, reg := range regs {
+		address := b.EmitConstantUint64(typeUint64, TraceBufferAddress+uint64(slot)*TraceSlotBytes+uint64(k)*4)
+		b.EmitStore(b.EmitConvertUToPtr(typePtr, address), reg, spec.SpvMemoryAccessAligned, 4)
+	}
+	b.EmitBranch(mergeLabel)
+	b.EmitLabel(mergeLabel)
+}
