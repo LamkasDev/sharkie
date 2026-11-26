@@ -382,8 +382,17 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		}
 	case GcnShaderStageFragment:
 		ctxFs := ctx.(SpirvFragmentShaderContext)
+		idPtrOutV4Uint := b.EmitTypePointer(spec.SpvStorageOutput, typeV4Uint)
+		idPtrOutV4Int := b.EmitTypePointer(spec.SpvStorageOutput, typeV4Int)
 		for i := range idColorOuts {
-			idColorOuts[i] = b.EmitVariable(idPtrOutV4, spec.SpvStorageOutput)
+			// Integer color buffers need outputs of their own numeric type.
+			ptrType := idPtrOutV4
+			if ctxFs.ColorUintMask&(1<<i) != 0 {
+				ptrType = idPtrOutV4Uint
+			} else if ctxFs.ColorSintMask&(1<<i) != 0 {
+				ptrType = idPtrOutV4Int
+			}
+			idColorOuts[i] = b.EmitVariable(ptrType, spec.SpvStorageOutput)
 			b.EmitDecorate(idColorOuts[i], spec.SpvDecorationLocation, uint32(i))
 			interfaceIds = append(interfaceIds, idColorOuts[i])
 		}

@@ -96,6 +96,7 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 			ZOrder:            dbShaderControl.ZOrder(),
 			FrontFaceEnable:   psInputAddress.FrontFaceEna(),
 		}
+		bindResources.FragmentContext.ColorUintMask, bindResources.FragmentContext.ColorSintMask = l.colorIntegerMasks()
 		copy(bindResources.FragmentContext.PsInputControls[:], l.Registers.Context[GREG_MM_SPI_PS_INPUT_CNTL_0:GREG_MM_SPI_PS_INPUT_CNTL_31+1])
 	}
 	if address := l.HsGpuAddress(); address != 0 && stageEnable&(1<<2) != 0 {
@@ -313,4 +314,22 @@ func (l *Liverpool) recordDraw(stream *LiverpoolCommandStream, isIndexed bool) {
 			)
 		}
 	}
+}
+
+// colorIntegerMasks returns the MRTs whose CB_COLORn_INFO.NUMBER_TYPE is
+// NUMBER_UINT or NUMBER_SINT, as unsigned and signed bit masks.
+func (l *Liverpool) colorIntegerMasks() (uint8, uint8) {
+	const colorInfoStride = GREG_MM_CB_COLOR1_INFO - GREG_MM_CB_COLOR0_INFO
+	var uintMask, sintMask uint8
+	for i := uint32(0); i < 8; i++ {
+		info := l.Registers.Context[GREG_MM_CB_COLOR0_INFO+i*colorInfoStride]
+		switch (info >> 8) & 0x7 {
+		case 4: // NUMBER_UINT
+			uintMask |= 1 << i
+		case 5: // NUMBER_SINT
+			sintMask |= 1 << i
+		}
+	}
+
+	return uintMask, sintMask
 }

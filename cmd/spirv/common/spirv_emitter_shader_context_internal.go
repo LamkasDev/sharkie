@@ -35,6 +35,11 @@ type SpirvFragmentShaderContext struct {
 	DepthBeforeShader bool
 	ZOrder            uint32
 	FrontFaceEnable   bool
+
+	// ColorUintMask and ColorSintMask mark MRTs whose color buffer holds
+	// unsigned or signed integers; their outputs carry raw export bits.
+	ColorUintMask uint8
+	ColorSintMask uint8
 }
 
 type SpirvComputeShaderContext struct {

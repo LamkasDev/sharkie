@@ -36,7 +36,16 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		b.EmitStore(ctx.GetId(BlockContextIdIsValidPixel), isActive)
 	}
 
-	if details.Compr {
+	integer, signed := exportIntegerTarget(details, ctx)
+	if details.Compr && integer {
+		// Compressed integer exports pack 16-bit integers; carry each as raw bits.
+		if details.En&0b0001 != 0 {
+			comps[0], comps[1] = unpackInt16Pair(b, ctx, details.VSrcs[0], signed)
+		}
+		if details.En&0b0100 != 0 {
+			comps[2], comps[3] = unpackInt16Pair(b, ctx, details.VSrcs[1], signed)
+		}
+	} else if details.Compr {
 		// Compressed: 16-bit pairs in 2 VGPRs.
 		// EN[0] enables VSRC0 (R,G), EN[2] enables VSRC1 (B,A).
 		if details.En&0b0001 != 0 {
@@ -100,7 +109,9 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 	// Prepare vec4 components.
 	for i := range comps {
 		if comps[i] == 0 {
-			if details.Target <= 7 && i == 3 { // MRT alpha
+			if details.Target <= 7 && i == 3 && integer { // Integer MRT alpha
+				comps[i] = b.EmitBitcast(typeFloat, ctx.GetConstId(ConstIdUint1))
+			} else if details.Target <= 7 && i == 3 { // MRT alpha
 				comps[i] = idOneF
 			} else {
 				comps[i] = idZeroF
@@ -159,9 +170,63 @@ func EmitEXP(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) 
 		}
 	}
 
-	// Store result.
+	// Store result; integer color buffers receive the raw export bits.
+	if integer {
+		storeIntegerColor(b, ctx, outId, comps, signed)
+
+		return
+	}
 	vec := b.EmitCompositeConstruct(typeV4Float, comps[0], comps[1], comps[2], comps[3])
 	b.EmitStore(outId, vec)
+}
+
+// exportIntegerTarget reports whether an export writes an integer MRT, and whether it is signed.
+func exportIntegerTarget(details *gcnSpec.ExpDetails, ctx *SpirvBlockContext) (bool, bool) {
+	if ctx.Stage != gcn.GcnShaderStageFragment || details.Target > 7 {
+		return false, false
+	}
+	fragment := ctx.Context.(SpirvFragmentShaderContext)
+	bit := uint8(1) << details.Target
+	if fragment.ColorSintMask&bit != 0 {
+		return true, true
+	}
+
+	return fragment.ColorUintMask&bit != 0, false
+}
+
+// unpackInt16Pair splits a compressed export VGPR into its low and high
+// 16-bit integers, extended to 32 bits and returned as float-typed bits.
+func unpackInt16Pair(b *SpvBuilder, ctx *SpirvBlockContext, vsrc uint32, signed bool) (SpirvId, SpirvId) {
+	typeUint := ctx.GetId(BlockContextIdTypeUint)
+	typeInt := ctx.GetId(BlockContextIdTypeInt)
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+	value := ctx.GetOperandUintValue(b, vsrc+gcnSpec.OpVgpr0, 0)
+	sixteen := b.EmitConstantUint(typeUint, 16)
+	if signed {
+		// Shift each half to the top, then back down arithmetically.
+		asInt := b.EmitBitcast(typeInt, value)
+		low := b.EmitShiftRightArithmetic(typeInt, b.EmitShiftLeftLogical(typeInt, asInt, sixteen), sixteen)
+		high := b.EmitShiftRightArithmetic(typeInt, asInt, sixteen)
+
+		return b.EmitBitcast(typeFloat, low), b.EmitBitcast(typeFloat, high)
+	}
+	low := b.EmitBitwiseAnd(typeUint, value, b.EmitConstantUint(typeUint, 0xFFFF))
+	high := b.EmitShiftRightLogical(typeUint, value, sixteen)
+
+	return b.EmitBitcast(typeFloat, low), b.EmitBitcast(typeFloat, high)
+}
+
+// storeIntegerColor stores float-typed export bits into an integer color output.
+func storeIntegerColor(b *SpvBuilder, ctx *SpirvBlockContext, outId SpirvId, comps [4]SpirvId, signed bool) {
+	scalar, vector := ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeV4Uint)
+	if signed {
+		scalar, vector = ctx.GetId(BlockContextIdTypeInt), ctx.GetId(BlockContextIdTypeV4Int)
+	}
+	var raw [4]SpirvId
+	for i, comp := range comps {
+		raw[i] = b.EmitBitcast(scalar, comp)
+	}
+	b.EmitStore(outId, b.EmitCompositeConstruct(vector, raw[0], raw[1], raw[2], raw[3]))
 }
 
 // emitNearClipDistance stores the emulated near-plane clip distance: the

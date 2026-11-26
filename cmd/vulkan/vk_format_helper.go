@@ -25,6 +25,22 @@ func StorageImageFormat(format vk.Format) vk.Format {
 	}
 }
 
+// ShaderViewFormat maps a 32-bit-per-channel integer format to the float
+// format of the same layout. Shaders declare images as float, and float loads
+// and stores of 32-bit channels carry the integer bits unchanged; a view of
+// the integer format itself leaves those accesses undefined. Single-channel
+// formats keep their type for image atomics.
+func ShaderViewFormat(format vk.Format) vk.Format {
+	switch format {
+	case vk.FormatR32g32b32a32Uint, vk.FormatR32g32b32a32Sint:
+		return vk.FormatR32g32b32a32Sfloat
+	case vk.FormatR32g32Uint, vk.FormatR32g32Sint:
+		return vk.FormatR32g32Sfloat
+	default:
+		return format
+	}
+}
+
 // PresentationFormat maps a flipped image's format to one video-out can scan
 // out. Integer formats come from the game also using the buffer as an integer
 // texture; the display reads the same bits as normalized color.

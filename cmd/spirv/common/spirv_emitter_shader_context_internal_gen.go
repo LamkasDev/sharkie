@@ -44,8 +44,10 @@ func (z *SpirvFragmentShaderContext) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *SpirvFragmentShaderContext) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 7
-	o = append(o, 0x87)
+	// map header, size 9
+	o = append(o, 0x89)
+	o = hsp.AppendUint8(o, z.ColorSintMask)
+	o = hsp.AppendUint8(o, z.ColorUintMask)
 	o = hsp.AppendBool(o, z.DepthBeforeShader)
 	o = hsp.AppendBool(o, z.FrontFaceEnable)
 	o = hsp.AppendArrayHeader(o, uint32(len(z.MubufFormats)))
@@ -68,7 +70,7 @@ func (z *SpirvFragmentShaderContext) AppendHash(b []byte) (o []byte, err error) 
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *SpirvFragmentShaderContext) Msgsize() (s int) {
-	s = 1 + 18 + hsp.BoolSize + 16 + hsp.BoolSize + 13 + hsp.ArrayHeaderSize + (len(z.MubufFormats) * (25 + hsp.Uint32Size + hsp.Uint8Size + hsp.Uint8Size)) + 12 + hsp.Uint32Size + 15 + hsp.Uint32Size + 16 + hsp.ArrayHeaderSize + (int(32) * (hsp.Uint32Size)) + 7 + hsp.Uint32Size
+	s = 1 + 14 + hsp.Uint8Size + 14 + hsp.Uint8Size + 18 + hsp.BoolSize + 16 + hsp.BoolSize + 13 + hsp.ArrayHeaderSize + (len(z.MubufFormats) * (25 + hsp.Uint32Size + hsp.Uint8Size + hsp.Uint8Size)) + 12 + hsp.Uint32Size + 15 + hsp.Uint32Size + 16 + hsp.ArrayHeaderSize + (int(32) * (hsp.Uint32Size)) + 7 + hsp.Uint32Size
 	return
 }
 

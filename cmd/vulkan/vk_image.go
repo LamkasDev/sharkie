@@ -408,6 +408,7 @@ func (image *VulkanImage) BarrierGeneralShaderAccess(commandBuffer *VulkanComman
 	)
 }
 
+// CanCopyToImage reports whether a GPU copy can carry the image's mips into dst.
 func (image *VulkanImage) CanCopyToImage(dst *VulkanImage) bool {
 	if GetFormatAspectFlags(image.ImageFormat) != GetFormatAspectFlags(dst.ImageFormat) {
 		return false
@@ -417,9 +418,28 @@ func (image *VulkanImage) CanCopyToImage(dst *VulkanImage) bool {
 	}
 	srcDimensions := image.GetLinearDimensions()
 	dstDimensions := dst.GetLinearDimensions()
+	if srcDimensions.Bpp != dstDimensions.Bpp {
+		return false
+	}
+	if srcDimensions.IsBlock == dstDimensions.IsBlock {
+		return true
+	}
 
-	// Mixed compressed/uncompressed copies need different extent handling.
-	return srcDimensions.Bpp == dstDimensions.Bpp && srcDimensions.IsBlock == dstDimensions.IsBlock
+	// Vulkan copies between a compressed format and an uncompressed one whose
+	// texel size equals the block size, one texel per block. Only views of
+	// the same block grid share a guest layout.
+	return blockGrid(image) == blockGrid(dst)
+}
+
+// blockGrid returns the base level's width and height in copy units: blocks
+// for compressed formats, texels otherwise.
+func blockGrid(image *VulkanImage) [2]uint32 {
+	width, height := uint32(image.FirstDescriptor.Width), uint32(image.FirstDescriptor.Height)
+	if image.GetLinearDimensions().IsBlock {
+		width, height = (width+3)/4, (height+3)/4
+	}
+
+	return [2]uint32{width, height}
 }
 
 func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, dst *VulkanImage, frame uint64) error {
@@ -458,7 +478,13 @@ func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *Vul
 		dst.BarrierGeneralShaderAccess(commandBuffer)
 	}
 
+	// A copy of GPU-only contents leaves guest memory stale. Keep the CPU
+	// traps as a synced copy leaves them, but remember it on the destination
+	// so a later view in another format downloads the contents first.
 	dst.MarkSynced(frame)
+	if image.HasSync(ImageSyncGpuModified) {
+		dst.SetSync(ImageSyncGpuModified | ImageSyncNeedsReadBarrier)
+	}
 	if logger.LogRenderer {
 		logger.Printf("[%s] copied image 0x%X (%dx%d) to 0x%X (%dx%d).\n",
 			color.Blue.Sprintf("Frame %d", frame),
@@ -482,11 +508,26 @@ func copyDimension(src, dst, block uint32) uint32 {
 	return min(src, dst) / block * block
 }
 
+// mixedCopyDimension returns the source extent copying whole blocks between
+// compressed and uncompressed mips, where a texel of one is a block of the
+// other. A compressed destination region may not run past its mip.
+func mixedCopyDimension(src, dst, srcBlock, dstBlock uint32) uint32 {
+	blocks := min((src+srcBlock-1)/srcBlock, (dst+dstBlock-1)/dstBlock)
+	if blocks*dstBlock > dst {
+		blocks = dst / dstBlock
+	}
+
+	return min(blocks*srcBlock, src)
+}
+
 func (image *VulkanImage) copyRegions(dst *VulkanImage) []vk.ImageCopy {
 	var copies []vk.ImageCopy
-	blockExtent := uint32(1)
+	srcBlock, dstBlock := uint32(1), uint32(1)
 	if image.GetLinearDimensions().IsBlock {
-		blockExtent = 4
+		srcBlock = 4
+	}
+	if dst.GetLinearDimensions().IsBlock {
+		dstBlock = 4
 	}
 	mipCount := min(uint32(len(image.Layouts)), uint32(len(dst.Layouts)))
 	for mip := range mipCount {
@@ -495,8 +536,12 @@ func (image *VulkanImage) copyRegions(dst *VulkanImage) []vk.ImageCopy {
 		dstWidth := max(uint32(dst.FirstDescriptor.Width)>>mip, 1)
 		dstHeight := max(uint32(dst.FirstDescriptor.Height)>>mip, 1)
 
-		extentWidth := copyDimension(srcWidth, dstWidth, blockExtent)
-		extentHeight := copyDimension(srcHeight, dstHeight, blockExtent)
+		extentWidth := copyDimension(srcWidth, dstWidth, srcBlock)
+		extentHeight := copyDimension(srcHeight, dstHeight, srcBlock)
+		if srcBlock != dstBlock {
+			extentWidth = mixedCopyDimension(srcWidth, dstWidth, srcBlock, dstBlock)
+			extentHeight = mixedCopyDimension(srcHeight, dstHeight, srcBlock, dstBlock)
+		}
 		if extentWidth == 0 || extentHeight == 0 {
 			continue
 		}

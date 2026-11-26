@@ -64,8 +64,10 @@ func (image *VulkanImage) downloadTiled(handles *VulkanHandles, commandBuffer *V
 	commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit|vk.PipelineStageComputeShaderBit, vk.PipelineStageTransferBit,
 		vk.AccessTransferReadBit|vk.AccessTransferWriteBit|vk.AccessShaderReadBit|vk.AccessShaderWriteBit, vk.AccessTransferWriteBit)
 	image.BarrierTransferSrc(commandBuffer)
+
+	// Row lengths count texels, like the upload's; a compressed width counts blocks.
 	vk.CmdCopyImageToBuffer(commandBuffer.CommandBuffer, image.Image, vk.ImageLayoutTransferSrcOptimal, staging.Buffer,
-		1, []vk.BufferImageCopy{image.tiledCopyRegion(dimensions.Width, dimensions.Height)})
+		1, []vk.BufferImageCopy{image.tiledCopyRegion(dimensions.Pitch, dimensions.Height)})
 	image.BarrierGeneralShaderAccess(commandBuffer)
 	commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageComputeShaderBit,
 		vk.AccessTransferWriteBit, vk.AccessShaderReadBit)

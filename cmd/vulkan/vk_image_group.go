@@ -86,8 +86,11 @@ func (g *VulkanImageGroup) syncImageFromLeading(handles *VulkanHandles, image *V
 
 	// CPU writes may reuse this address for a different texture layout. Decode
 	// the backing with the requested descriptor, not the previous image's pitch
-	// or tiling, before considering a copy of cached GPU contents.
-	if g.LeadingImage.HasSync(ImageSyncCpuModified) {
+	// or tiling, before considering a copy of cached GPU contents. Each image
+	// syncs only its base level, so a leading image of another level without
+	// GPU writes holds no uploaded copy of this level either.
+	stale := g.LeadingImage.FirstDescriptor.BaseLevel != image.FirstDescriptor.BaseLevel && !g.LeadingImage.HasSync(ImageSyncGpuModified)
+	if stale || g.LeadingImage.HasSync(ImageSyncCpuModified) {
 		image.MarkCpuModified(frame)
 		if image.ShouldUploadToVkImage(frame) {
 			if err := image.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {

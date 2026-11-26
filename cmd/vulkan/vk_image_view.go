@@ -57,6 +57,10 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 	if storageLayout {
 		format = StorageImageFormat(format)
 	}
+	if !request.IsSurface && !request.ForPresentation {
+		format = ShaderViewFormat(format)
+	}
+
 	// Only array types select layers; others ignore BASE_ARRAY.
 	viewType := vk.ImageViewType2d
 	baseArray := uint32(0)

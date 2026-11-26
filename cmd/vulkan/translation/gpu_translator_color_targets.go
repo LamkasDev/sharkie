@@ -169,7 +169,9 @@ func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDe
 // colorBlendAttachments translates every target's blend control.
 func colorBlendAttachments(bind *gpu.LiverpoolBindPipeline) (attachments [8]vk.PipelineColorBlendAttachmentState) {
 	for slot, target := range bind.ColorTargets {
-		attachments[slot] = vkGcn.TranslateBlendControl(target.BlendControl, target.Info.BlendBypass())
+		// Integer color buffers never blend; Vulkan forbids enabling it.
+		integer := target.Info.NumberType() == 4 || target.Info.NumberType() == 5
+		attachments[slot] = vkGcn.TranslateBlendControl(target.BlendControl, target.Info.BlendBypass() || integer)
 	}
 
 	return

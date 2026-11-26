@@ -39,15 +39,20 @@ type linearLayerCopy struct {
 // linearLayerCopies returns the copies between a linear image and its guest
 // backing, one per array layer; the guest pitch is used when it is valid.
 func (image *VulkanImage) linearLayerCopies(getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) ([]linearLayerCopy, error) {
+	// Levels past the first have their own extent and the pitch of their layout.
 	dimensions := image.GetLinearDimensions()
-	pitch := dimensions.Pitch
-	if pitch < dimensions.Width {
+	mipLevel := image.FirstDescriptor.BaseLevel
+	layout := image.Layouts[mipLevel]
+	width, height, pitch := max(dimensions.Width>>mipLevel, 1), max(dimensions.Height>>mipLevel, 1), dimensions.Pitch
+	if mipLevel != 0 {
+		pitch = uint32(layout.Pitch)
+	}
+	if pitch < width {
 		pitch = 0
 	}
 
 	// Layers sit LayerSize apart in guest memory, each keeping its own
 	// alignment, and an array can span several direct allocations.
-	layout := image.Layouts[image.FirstDescriptor.BaseLevel]
 	layers := image.tiledLayerCount()
 	copies := make([]linearLayerCopy, 0, layers)
 	for layer := range layers {
@@ -55,7 +60,7 @@ func (image *VulkanImage) linearLayerCopies(getLinearBuffer func(uintptr) (vk.Bu
 		if err != nil {
 			return nil, err
 		}
-		region := image.mipCopyRegion(vk.DeviceSize(offset), pitch, dimensions.Height, dimensions.Width, dimensions.Height, 1)
+		region := image.mipCopyRegion(vk.DeviceSize(offset), pitch, height, width, height, 1)
 		region.ImageSubresource.BaseArrayLayer = layer
 		copies = append(copies, linearLayerCopy{buffer: buffer, region: region})
 	}
