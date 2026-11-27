@@ -57,7 +57,7 @@ func libSceSaveData_sceSaveDataDirNameSearch(cond *SaveDataDirNameSearchCond, re
 			continue
 		}
 		dirName := entry.Name()
-		if filterStr != "" && !strings.Contains(strings.ToLower(dirName), filterStr) {
+		if filterStr != "" && !matchSaveDirName(strings.ToLower(dirName), filterStr) {
 			continue
 		}
 		sfoPath := filepath.Join(config.GetGameSaveDir(dirName), "sce_sys", "param.sfo")
@@ -105,6 +105,20 @@ func libSceSaveData_sceSaveDataDirNameSearch(cond *SaveDataDirNameSearchCond, re
 	}
 	result.HitNum = uint32(len(searchResults))
 	result.SetNum = uint32(maxCount)
+
+	// Clear every output slot first; games read unused entries, such as a
+	// slot's modification date, even when the search found nothing.
+	for i := range min(int(result.DirNamesNum), len(SaveDataDirNameSearchResult{}.DirNames)) {
+		if result.DirNames != nil {
+			result.DirNames[i] = SaveDataDirName{}
+		}
+		if result.Params != nil {
+			result.Params[i] = SaveDataParam{}
+		}
+		if result.Infos != nil {
+			result.Infos[i] = SaveDataSearchInfo{}
+		}
+	}
 	for i := 0; i < maxCount; i++ {
 		res := searchResults[i]
 		if result.DirNames != nil {
@@ -128,12 +142,39 @@ func libSceSaveData_sceSaveDataDirNameSearch(cond *SaveDataDirNameSearchCond, re
 		}
 	}
 
-	logger.Printf("%-132s %s found %d save dirs.\n",
+	logger.Printf("%-132s %s found %d save dirs (filter=%q, slots=%d).\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
 		color.Magenta.Sprint("sceSaveDataDirNameSearch"),
 		len(searchResults),
+		filterStr,
+		result.DirNamesNum,
 	)
 	return 0
+}
+
+// matchSaveDirName matches a lowercase directory name against a search
+// pattern, where % stands for any run of characters and anything else must
+// match exactly.
+func matchSaveDirName(name, pattern string) bool {
+	parts := strings.Split(pattern, "%")
+	if len(parts) == 1 {
+		return name == pattern
+	}
+	if !strings.HasPrefix(name, parts[0]) {
+		return false
+	}
+	name = name[len(parts[0]):]
+
+	// Each middle part must appear in order; the last must end the name.
+	for _, part := range parts[1 : len(parts)-1] {
+		index := strings.Index(name, part)
+		if index < 0 {
+			return false
+		}
+		name = name[index+len(part):]
+	}
+
+	return strings.HasSuffix(name, parts[len(parts)-1])
 }
 
 // 0x0000000000028C20

@@ -140,18 +140,63 @@ func applySOPC(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) {
 	}
 }
 
-// applySOPK simulates S_MOVK_I32.
+// applySOPK simulates the SOPK moves, arithmetic and compares into SCC.
 func applySOPK(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) {
 	details := instr.Details.(*gcnSpec.ScalarDetails)
 	if details.Dst >= uint32(len(registers)) {
 		return
 	}
 	dst := int(details.Dst - gcnSpec.OpSgpr0)
+	simm := uint32(int32(int16(instr.Literal)))
 
 	switch details.Op {
 	case gcnSpec.SopkOpMovkI32:
-		registers[dst] = uint32(int32(int16(instr.Literal)))
+		registers[dst] = simm
+	case gcnSpec.SopkOpCmovkI32:
+		if registers[gcnSpec.OpScc] != 0 {
+			registers[dst] = simm
+		}
+	case gcnSpec.SopkOpAddkI32:
+		registers[dst] += simm
+	case gcnSpec.SopkOpMulkI32:
+		registers[dst] *= simm
+	default:
+		if details.Op >= gcnSpec.SopkOpCmpkEqI32 && details.Op <= gcnSpec.SopkOpCmpkLeU32 {
+			registers[gcnSpec.OpScc] = uint32(nstd.Btoi(sopkCompare(details.Op, registers[dst], uint16(instr.Literal))))
+		}
 	}
+}
+
+// sopkCompare evaluates S_CMPK_*: signed compares sign-extend the
+// immediate and unsigned ones zero-extend it.
+func sopkCompare(op, value uint32, imm uint16) bool {
+	signedImm, unsignedImm := int32(int16(imm)), uint32(imm)
+	switch op {
+	case gcnSpec.SopkOpCmpkEqI32:
+		return int32(value) == signedImm
+	case gcnSpec.SopkOpCmpkLgI32:
+		return int32(value) != signedImm
+	case gcnSpec.SopkOpCmpkGtI32:
+		return int32(value) > signedImm
+	case gcnSpec.SopkOpCmpkGeI32:
+		return int32(value) >= signedImm
+	case gcnSpec.SopkOpCmpkLtI32:
+		return int32(value) < signedImm
+	case gcnSpec.SopkOpCmpkLeI32:
+		return int32(value) <= signedImm
+	case gcnSpec.SopkOpCmpkEqU32:
+		return value == unsignedImm
+	case gcnSpec.SopkOpCmpkLgU32:
+		return value != unsignedImm
+	case gcnSpec.SopkOpCmpkGtU32:
+		return value > unsignedImm
+	case gcnSpec.SopkOpCmpkGeU32:
+		return value >= unsignedImm
+	case gcnSpec.SopkOpCmpkLtU32:
+		return value < unsignedImm
+	}
+
+	return value <= unsignedImm
 }
 
 // readScalarOperand returns the value of a scalar source operand: a

@@ -1,12 +1,17 @@
 package pad
 
 import (
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/ime"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/pad"
 	"github.com/elokore/glfw/v3.4/glfw"
 )
 
 type KeyboardDevice struct {
 	Window *glfw.Window
+
+	// heldAfterIme keeps the pad neutral after the IME text box closes until
+	// every key is released, so the submitting Enter never reaches the game.
+	heldAfterIme bool
 }
 
 func (k *KeyboardDevice) Read(data *PadData) {
@@ -80,6 +85,24 @@ func (k *KeyboardDevice) Read(data *PadData) {
 		}
 	}
 	data.Buttons = buttons
+
+	// Keys typed into the IME text box belong to it, not to the pad.
+	if ime.GlobalImeDevice.IsTextEntryActive() || (k.heldAfterIme && keyboardInputPressed(data)) {
+		k.heldAfterIme = true
+		data.Buttons = 0
+		data.LeftStick.X, data.LeftStick.Y = 128, 128
+		data.RightStick.X, data.RightStick.Y = 128, 128
+
+		return
+	}
+	k.heldAfterIme = false
+}
+
+// keyboardInputPressed reports whether any mapped key moved the pad state.
+func keyboardInputPressed(data *PadData) bool {
+	return data.Buttons != 0 ||
+		data.LeftStick.X != 128 || data.LeftStick.Y != 128 ||
+		data.RightStick.X != 128 || data.RightStick.Y != 128
 }
 
 func (k *KeyboardDevice) GetControllerInformation(info *PadControllerInformation) {

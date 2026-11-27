@@ -66,6 +66,8 @@ func (allocator *GoAllocator) Malloc(size uintptr) uintptr {
 	return allocator.MallocAligned(size, AllocationAlignment)
 }
 
+// MallocAligned allocates size bytes at the given alignment, tracking the
+// block by the returned pointer.
 func (allocator *GoAllocator) MallocAligned(size, alignment uintptr) uintptr {
 	if size == 0 {
 		size = 1
@@ -82,7 +84,7 @@ func (allocator *GoAllocator) MallocAligned(size, alignment uintptr) uintptr {
 	address := uintptr(unsafe.Pointer(&dataSlice[0]))
 	alignedAddress := (address + AllocationHeaderSize + (alignment - 1)) & ^uintptr(alignment-1)
 	headerAddress := alignedAddress - AllocationHeaderSize
-	allocator.Allocations[address] = dataSlice
+	allocator.Allocations[alignedAddress] = dataSlice
 
 	// Write header (0 - original pointer, 8 - allocated size).
 	*(*uintptr)(unsafe.Pointer(headerAddress)) = address
@@ -91,6 +93,8 @@ func (allocator *GoAllocator) MallocAligned(size, alignment uintptr) uintptr {
 	return alignedAddress
 }
 
+// Free releases a block, reporting false for a pointer this allocator never
+// returned. It never reads memory around unknown pointers.
 func (allocator *GoAllocator) Free(ptr uintptr) bool {
 	if ptr == 0 {
 		return true
@@ -98,55 +102,21 @@ func (allocator *GoAllocator) Free(ptr uintptr) bool {
 	allocator.Lock.Lock()
 	defer allocator.Lock.Unlock()
 
-	// Read header (0 - original pointer, 8 - allocated size).
-	headerAddr := ptr - AllocationHeaderSize
-	address := *(*uintptr)(unsafe.Pointer(headerAddr))
-	dataSlice, exists := allocator.Allocations[address]
+	dataSlice, exists := allocator.Allocations[ptr]
 	if !exists {
 		return false
-		panic("double free or unallocated address")
 	}
-	delete(allocator.Allocations, address)
+	delete(allocator.Allocations, ptr)
 
 	return allocator.Allocator.Free(dataSlice)
 }
 
 func (allocator *GoAllocator) Realloc(ptr uintptr, newSize uintptr) uintptr {
-	if ptr == 0 {
-		return allocator.Malloc(newSize)
-	}
-	if newSize == 0 {
-		allocator.Free(ptr)
-		return 0
-	}
-
-	// Read header (0 - original pointer, 8 - allocated size).
-	headerAddr := ptr - AllocationHeaderSize
-	address := *(*uintptr)(unsafe.Pointer(headerAddr))
-	allocatedSize := *(*uintptr)(unsafe.Pointer(headerAddr + 8))
-
-	// Allocate new block.
-	padding := ptr - address
-	oldUserSize := allocatedSize - padding
-	newAddress := allocator.Malloc(newSize)
-	if newAddress == 0 {
-		return 0
-	}
-
-	// Copy contents.
-	copySize := oldUserSize
-	if newSize < copySize {
-		copySize = newSize
-	}
-	copy(
-		unsafe.Slice((*byte)(unsafe.Pointer(newAddress)), copySize),
-		unsafe.Slice((*byte)(unsafe.Pointer(ptr)), copySize),
-	)
-	allocator.Free(ptr)
-
-	return newAddress
+	return allocator.ReallocAligned(ptr, newSize, AllocationAlignment)
 }
 
+// ReallocAligned moves a block into a new allocation of newSize bytes,
+// returning 0 and leaving ptr untouched when ptr is not one of ours.
 func (allocator *GoAllocator) ReallocAligned(ptr uintptr, newSize uintptr, alignment uintptr) uintptr {
 	if ptr == 0 {
 		return allocator.MallocAligned(newSize, alignment)
@@ -155,25 +125,17 @@ func (allocator *GoAllocator) ReallocAligned(ptr uintptr, newSize uintptr, align
 		allocator.Free(ptr)
 		return 0
 	}
-
-	// Read header (0 - original pointer, 8 - allocated size).
-	headerAddr := ptr - AllocationHeaderSize
-	address := *(*uintptr)(unsafe.Pointer(headerAddr))
-	allocatedSize := *(*uintptr)(unsafe.Pointer(headerAddr + 8))
-
-	// Allocate new block.
-	padding := ptr - address
-	oldUserSize := allocatedSize - padding
+	oldUserSize := allocator.UsableSize(ptr)
+	if oldUserSize == 0 {
+		return 0
+	}
 	newAddress := allocator.MallocAligned(newSize, alignment)
 	if newAddress == 0 {
 		return 0
 	}
 
 	// Copy contents.
-	copySize := oldUserSize
-	if newSize < copySize {
-		copySize = newSize
-	}
+	copySize := min(oldUserSize, newSize)
 	copy(
 		unsafe.Slice((*byte)(unsafe.Pointer(newAddress)), copySize),
 		unsafe.Slice((*byte)(unsafe.Pointer(ptr)), copySize),
@@ -183,6 +145,7 @@ func (allocator *GoAllocator) ReallocAligned(ptr uintptr, newSize uintptr, align
 	return newAddress
 }
 
+// UsableSize returns the bytes available at ptr, or 0 for unknown pointers.
 func (allocator *GoAllocator) UsableSize(ptr uintptr) uintptr {
 	if ptr == 0 {
 		return 0
@@ -190,16 +153,13 @@ func (allocator *GoAllocator) UsableSize(ptr uintptr) uintptr {
 	allocator.Lock.Lock()
 	defer allocator.Lock.Unlock()
 
-	// Read header (0 - original pointer, 8 - allocated size).
-	headerAddr := ptr - AllocationHeaderSize
-	address := *(*uintptr)(unsafe.Pointer(headerAddr))
-	if _, exists := allocator.Allocations[address]; !exists {
+	dataSlice, exists := allocator.Allocations[ptr]
+	if !exists {
 		return 0
 	}
-	allocatedSize := *(*uintptr)(unsafe.Pointer(headerAddr + 8))
+	address := uintptr(unsafe.Pointer(&dataSlice[0]))
 
-	padding := ptr - address
-	return allocatedSize - padding
+	return uintptr(len(dataSlice)) - (ptr - address)
 }
 
 func SetupGoAllocator() {

@@ -23,7 +23,9 @@ func (overlay *ImguiOverlay) DrawIme() {
 			encoded := utf16.Encode([]rune(newText))
 			encoded = append(encoded, 0)
 
-			if ime.GlobalImeDevice.IsKeyboardOpen {
+			// This box belongs to the dialog; a keyboard the game opened for
+			// physical input must not take the dialog's text.
+			if !ime.GlobalImeDevice.IsDialogOpen && ime.GlobalImeDevice.IsKeyboardOpen {
 				for _, char := range encoded {
 					if char == 0 {
 						continue // Skip null terminator.
@@ -114,6 +116,12 @@ func (overlay *ImguiOverlay) DrawIme() {
 				event := ime.ImeEvent{Id: ime.ImeEventIdPressEnter}
 				ime.GlobalImeDevice.SendEvent(event)
 			}
+		} else if imgui.IsKeyPressedBool(imgui.KeyEscape) {
+			// Esc cancels the dialog like the on-screen keyboard's back button.
+			ime.GlobalImeDevice.Mutex.Lock()
+			ime.GlobalImeDevice.DialogStatus = ime.ImeDialogStatusFinished
+			ime.GlobalImeDevice.DialogResult = ime.ImeDialogResult{EndStatus: ime.ImeDialogEndStatusUserCanceled}
+			ime.GlobalImeDevice.Mutex.Unlock()
 		}
 		imgui.End()
 	}

@@ -72,3 +72,12 @@ func (d *ImeDevice) SendEvent(event ImeEvent) {
 	defer d.Mutex.Unlock()
 	d.Events = append(d.Events, event)
 }
+
+// IsTextEntryActive reports whether the host text box of the IME dialog is
+// open and taking keyboard input.
+func (d *ImeDevice) IsTextEntryActive() bool {
+	d.Mutex.Lock()
+	defer d.Mutex.Unlock()
+
+	return d.IsDialogOpen && d.DialogStatus == ImeDialogStatusRunning
+}
