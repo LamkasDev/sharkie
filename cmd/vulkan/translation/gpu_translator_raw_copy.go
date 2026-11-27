@@ -57,8 +57,8 @@ func (t *GpuTranslator) detectRawImageCopy(bind *gpu.LiverpoolBindResources, scr
 	}
 	source := group.LeadingImage
 	size := uintptr(src.NumRecords) * uintptr(src.Stride)
-	if source == nil || !source.IsSurface || vulkan.IsDepthFormat(source.ImageFormat) ||
-		source.HasSync(vulkan.ImageSyncCpuModified) || size != source.GuestSize {
+	if source == nil || !source.IsSurface(source.GuestMips()) || vulkan.IsDepthFormat(source.ImageFormat) ||
+		source.HasSync(source.GuestMips(), vulkan.ImageSyncCpuModified) || size != source.GuestSize {
 		return nil
 	}
 	if dst.BaseAddress < src.BaseAddress+size && src.BaseAddress < dst.BaseAddress+size {
@@ -113,16 +113,19 @@ func isPureCopyShader(shader *gcn.GcnShader, vdata uint32) bool {
 // layout at the destination, leaving the destination's guest memory to be
 // downloaded on CPU access.
 func (t *GpuTranslator) recordRawImageCopy(copy *rawImageCopy) {
-	descriptor := copy.source.FirstDescriptor
+	descriptor := copy.source.Descriptor
 	descriptor.BaseAddress = copy.destination
 	image, err, _ := t.GetImage(descriptor, 0, false)
 	if err != nil {
 		panic(err)
 	}
-	if err = copy.source.CopyToImage(t.handles, t.commandBuffer, image, t.currentGuestFrame); err != nil {
+	mips := copy.source.GuestMips()
+	if err = copy.source.CopyToImage(t.handles, t.commandBuffer, image, t.currentGuestFrame, mips); err != nil {
 		panic(err)
 	}
-	image.MarkGpuModified(t.currentGuestFrame)
-	image.ClearSync(vulkan.ImageSyncNeedsReadBarrier)
+
+	// The copy's closing barrier already made it visible to later reads.
+	image.MarkGpuModified(t.currentGuestFrame, mips)
+	image.ClearSync(mips, vulkan.ImageSyncNeedsReadBarrier)
 	t.computeWritesVisible = false
 }

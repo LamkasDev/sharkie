@@ -73,6 +73,7 @@ type GpuTranslator struct {
 	// Caches for images, image views and samplers.
 	imageGroupsMutex sync.Mutex
 	imageGroups      map[uintptr]*vulkan.VulkanImageGroup
+	imageGroupOrder  []uintptr // group addresses, ascending
 
 	imageViewsMutex sync.Mutex
 	imageViews      map[uint64]*vulkan.VulkanImageView
@@ -204,7 +205,7 @@ type translationState struct {
 	activeTranslationBases imageTableBases
 
 	// Images the bound compute shader writes through image or buffer stores.
-	activeComputeStoreTargets       []*vulkan.VulkanImage
+	activeComputeStoreTargets       []*vulkan.VulkanImageView
 	activeComputeStoreBufferTargets []*vulkan.VulkanImage
 
 	// Registers from the last pipeline and dynamic state binds.

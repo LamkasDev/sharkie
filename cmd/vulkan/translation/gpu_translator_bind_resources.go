@@ -18,7 +18,7 @@ import (
 // boundResources is the result of binding one set of resolved accesses.
 type boundResources struct {
 	// Images written through image stores and through buffer stores.
-	storeTargets       []*vulkan.VulkanImage
+	storeTargets       []*vulkan.VulkanImageView
 	storeBufferTargets []*vulkan.VulkanImage
 
 	// The address translation set, or null when nothing was bound, the
@@ -308,10 +308,10 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 		// Barriers are recorded even when the table is full.
 		var sampledView, storageView *vulkan.VulkanImageView
 		if storage {
-			view.Image.BarrierComputeStorageWrite(t.commandBuffer)
+			view.Image.BarrierComputeStorageWrite(t.commandBuffer, view.Mips())
 			storageView = view
 		} else {
-			view.Image.BarrierSampledRead(t.commandBuffer)
+			view.Image.BarrierSampledRead(t.commandBuffer, view.Mips())
 			sampledView = view
 		}
 		if reserved {

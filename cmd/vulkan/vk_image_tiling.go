@@ -1,7 +1,6 @@
 package vulkan
 
 import (
-	"fmt"
 	"unsafe"
 
 	vk "github.com/goki/vulkan"
@@ -18,17 +17,6 @@ func (commandBuffer *VulkanCommandBuffer) MemoryBarrier(srcStages, dstStages vk.
 		}}, 0, nil, 0, nil)
 }
 
-// tiledMipLevel returns the mip level a tiled image synchronizes and its
-// tiled dimensions.
-func (image *VulkanImage) tiledMipLevel() (int, ImageDimensions, error) {
-	mipLevel := int(image.FirstDescriptor.BaseLevel)
-	if mipLevel >= len(image.Layouts) {
-		return 0, ImageDimensions{}, fmt.Errorf("mip level %d out of range", mipLevel)
-	}
-
-	return mipLevel, image.GetTiledDimensions(mipLevel), nil
-}
-
 // linearLayerCopy is one array layer's copy between a linear image and the
 // guest buffer backing that layer.
 type linearLayerCopy struct {
@@ -36,12 +24,11 @@ type linearLayerCopy struct {
 	region vk.BufferImageCopy
 }
 
-// linearLayerCopies returns the copies between a linear image and its guest
-// backing, one per array layer; the guest pitch is used when it is valid.
-func (image *VulkanImage) linearLayerCopies(getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) ([]linearLayerCopy, error) {
-	// Levels past the first have their own extent and the pitch of their layout.
+// linearLayerCopies returns the copies between a linear image's mip level
+// and its guest backing, one per array layer. The base level uses the guest
+// pitch when it is valid, deeper levels the pitch of their layout.
+func (image *VulkanImage) linearLayerCopies(mipLevel uint32, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) ([]linearLayerCopy, error) {
 	dimensions := image.GetLinearDimensions()
-	mipLevel := image.FirstDescriptor.BaseLevel
 	layout := image.Layouts[mipLevel]
 	width, height, pitch := max(dimensions.Width>>mipLevel, 1), max(dimensions.Height>>mipLevel, 1), dimensions.Pitch
 	if mipLevel != 0 {
@@ -60,7 +47,7 @@ func (image *VulkanImage) linearLayerCopies(getLinearBuffer func(uintptr) (vk.Bu
 		if err != nil {
 			return nil, err
 		}
-		region := image.mipCopyRegion(vk.DeviceSize(offset), pitch, height, width, height, 1)
+		region := image.mipCopyRegion(mipLevel, vk.DeviceSize(offset), pitch, height, width, height, 1)
 		region.ImageSubresource.BaseArrayLayer = layer
 		copies = append(copies, linearLayerCopy{buffer: buffer, region: region})
 	}
@@ -70,19 +57,16 @@ func (image *VulkanImage) linearLayerCopies(getLinearBuffer func(uintptr) (vk.Bu
 
 // tiledCopyRegion returns the copy between a tiled image's mip level and a
 // linear staging buffer with the given row length and height.
-func (image *VulkanImage) tiledCopyRegion(rowLength, height uint32) vk.BufferImageCopy {
-	mipLevel := uint(image.FirstDescriptor.BaseLevel)
-	width := max(uint32(image.FirstDescriptor.Width)>>mipLevel, 1)
-	extentHeight := max(uint32(image.FirstDescriptor.Height)>>mipLevel, 1)
+func (image *VulkanImage) tiledCopyRegion(mipLevel, rowLength, height uint32) vk.BufferImageCopy {
+	width := max(uint32(image.Descriptor.Width)>>mipLevel, 1)
+	extentHeight := max(uint32(image.Descriptor.Height)>>mipLevel, 1)
 
-	return image.mipCopyRegion(0, rowLength, height, width, extentHeight, image.tiledLayerCount())
+	return image.mipCopyRegion(mipLevel, 0, rowLength, height, width, extentHeight, image.tiledLayerCount())
 }
 
-// mipCopyRegion returns a buffer/image copy of the image's base mip level
-// and its first layers; the buffer holds the layers back to back.
-func (image *VulkanImage) mipCopyRegion(offset vk.DeviceSize, rowLength, height, extentWidth, extentHeight, layers uint32) vk.BufferImageCopy {
-	mipLevel := uint32(image.FirstDescriptor.BaseLevel)
-
+// mipCopyRegion returns a buffer/image copy of a mip level and its first
+// layers; the buffer holds the layers back to back.
+func (image *VulkanImage) mipCopyRegion(mipLevel uint32, offset vk.DeviceSize, rowLength, height, extentWidth, extentHeight, layers uint32) vk.BufferImageCopy {
 	return vk.BufferImageCopy{
 		BufferOffset:      offset,
 		BufferRowLength:   rowLength,
@@ -92,7 +76,7 @@ func (image *VulkanImage) mipCopyRegion(offset vk.DeviceSize, rowLength, height,
 			MipLevel:   mipLevel,
 			LayerCount: layers,
 		},
-		ImageExtent: vk.Extent3D{Width: extentWidth, Height: extentHeight, Depth: mipDepth(image.FirstDescriptor, mipLevel)},
+		ImageExtent: vk.Extent3D{Width: extentWidth, Height: extentHeight, Depth: mipDepth(image.Descriptor, mipLevel)},
 	}
 }
 
@@ -100,8 +84,8 @@ func (image *VulkanImage) mipCopyRegion(offset vk.DeviceSize, rowLength, height,
 // between tiled guest memory and a linear staging buffer: detiling reads
 // guest memory, retiling writes it. Each layer's guest buffer is resolved on
 // its own, since an array can span several direct allocations.
-func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, mipLevel int, dimensions ImageDimensions, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), staging vk.Buffer, retile bool) error {
-	tilingIndex := tileModeForMip(image.FirstDescriptor, uint32(mipLevel), dimensions.Bpp)
+func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, frame uint64, mipLevel uint32, dimensions ImageDimensions, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), staging vk.Buffer, retile bool) error {
+	tilingIndex := tileModeForMip(image.Descriptor, mipLevel, dimensions.Bpp)
 	pipeline, err := GetDetilePipeline(handles, int(dimensions.Bpp), tilingIndex)
 	if err != nil {
 		return err
@@ -113,8 +97,8 @@ func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBu
 
 	vk.CmdBindPipeline(commandBuffer.CommandBuffer, vk.PipelineBindPointCompute, pipeline.Pipeline)
 	layers := image.tiledLayerCount()
-	stride := image.tiledLayerStride()
-	layerStaging := image.GetStagingBufferSize() - stride*vk.DeviceSize(layers-1)
+	stride := image.tiledLayerStride(mipLevel)
+	layerStaging := image.GetStagingBufferSize(mipLevel) - stride*vk.DeviceSize(layers-1)
 	for layer := range layers {
 		// A padded dispatch may spill into the next layer's start, so each
 		// layer's writes land before the next layer's.
@@ -157,7 +141,7 @@ func (image *VulkanImage) recordTileConversion(handles *VulkanHandles, commandBu
 
 // dispatchTileConversion pushes a mip level's tiling constants and
 // dispatches the bound tile conversion over one layer.
-func (image *VulkanImage) dispatchTileConversion(commandBuffer *VulkanCommandBuffer, pipeline *DetilePipeline, mipLevel int, dimensions ImageDimensions, retile bool) {
+func (image *VulkanImage) dispatchTileConversion(commandBuffer *VulkanCommandBuffer, pipeline *DetilePipeline, mipLevel uint32, dimensions ImageDimensions, retile bool) {
 	// The shader walks whole 8x8 micro-tiles, 64 texels per workgroup.
 	paddedHeight := (dimensions.Height + 7) &^ uint32(7)
 	depth := uint32(image.Layouts[mipLevel].Depth)
@@ -175,7 +159,7 @@ func (image *VulkanImage) dispatchTileConversion(commandBuffer *VulkanCommandBuf
 		vk.ShaderStageFlags(vk.ShaderStageComputeBit), 0, uint32(DetilePushConstantsSize), unsafe.Pointer(&pushConstants))
 	texels := dimensions.Width * paddedHeight * depth
 	groups := (texels + 63) / 64
-	if usesThickMicroTiling(image.FirstDescriptor.TilingIndex) {
+	if usesThickMicroTiling(image.Descriptor.TilingIndex) {
 		groups = (texels*dimensions.Bpp/4 + 63) / 64
 	}
 	vk.CmdDispatch(commandBuffer.CommandBuffer, groups, 1, 1)

@@ -68,11 +68,11 @@ func (t *GpuTranslator) Dispatch(frame uint64, dispatch *gpu.LiverpoolDispatch) 
 	// Image stores leave the image newer than guest memory; buffer stores
 	// leave guest memory newer than the image.
 	// The closing barrier already made the stores visible to later commands.
-	for _, image := range t.activeComputeStoreTargets {
-		image.MarkGpuModified(t.currentGuestFrame)
-		image.ClearSync(vulkan.ImageSyncNeedsReadBarrier)
+	for _, view := range t.activeComputeStoreTargets {
+		view.Image.MarkGpuModified(t.currentGuestFrame, view.Mips())
+		view.Image.ClearSync(view.Mips(), vulkan.ImageSyncNeedsReadBarrier)
 	}
 	for _, image := range t.activeComputeStoreBufferTargets {
-		image.MarkCpuModified(t.currentGuestFrame)
+		image.MarkCpuModified(t.currentGuestFrame, image.AllMips())
 	}
 }

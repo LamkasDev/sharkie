@@ -1,7 +1,6 @@
 package vulkan
 
 import (
-	"fmt"
 	"runtime"
 	"sync"
 	"unsafe"
@@ -9,77 +8,25 @@ import (
 	gcn2 "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
-	"github.com/LamkasDev/sharkie/cmd/structs"
 	"github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
-	"github.com/gookit/color"
 )
 
-type ImageSyncFlags uint8
-
-const (
-	ImageSyncGpuModified      ImageSyncFlags = 1 << 0
-	ImageSyncCpuModified      ImageSyncFlags = 1 << 1
-	ImageSyncNeedsReadBarrier ImageSyncFlags = 1 << 3
-)
-
-func (image *VulkanImage) HasSync(flag ImageSyncFlags) bool {
-	return image.SyncFlags&flag != 0
-}
-
-func (image *VulkanImage) SetSync(flag ImageSyncFlags) {
-	image.SyncFlags |= flag
-}
-
-func (image *VulkanImage) ClearSync(flag ImageSyncFlags) {
-	image.SyncFlags &^= flag
-}
-
-func (image *VulkanImage) MarkCpuModified(frame uint64) {
-	if image.HasSync(ImageSyncCpuModified) {
-		return
-	}
-	image.SetSync(ImageSyncCpuModified)
-	image.ClearSync(ImageSyncGpuModified)
-}
-
-func (image *VulkanImage) MarkGpuModified(frame uint64) {
-	image.SetSync(ImageSyncNeedsReadBarrier)
-	if image.HasSync(ImageSyncGpuModified) {
-		return
-	}
-	image.SetSync(ImageSyncGpuModified)
-	image.ClearSync(ImageSyncCpuModified)
-	if !image.IsSurface {
-		structs.GlobalMemoryManager.UpdateTraps(image.Address, image.GuestSize, 0) // PROT_NONE
-	}
-}
-
-func (image *VulkanImage) MarkSynced(frame uint64) {
-	if !image.HasSync(ImageSyncCpuModified) && !image.HasSync(ImageSyncGpuModified) {
-		return
-	}
-	image.ClearSync(ImageSyncCpuModified | ImageSyncGpuModified)
-	if !image.IsSurface {
-		structs.GlobalMemoryManager.UpdateTraps(image.Address, image.GuestSize, 1) // PROT_READ
-	}
-}
-
+// VulkanImage is the Vulkan image behind every view of one guest texture
+// layout, holding its whole mip chain. Each level synchronizes with guest
+// memory and records its barriers on its own, since views bind single levels.
 type VulkanImage struct {
 	Address  uintptr
 	Image    vk.Image
 	ImageMem vk.DeviceMemory
 
-	FirstDescriptor spirvStructs.ImageDescriptor
-	ImageFormat     vk.Format
-	ImageAspect     vk.ImageAspectFlags
-	ImageUsage      vk.ImageUsageFlags
+	// Descriptor describes the backing rather than one view; its base level
+	// is 0 and its last level the deepest any view declared.
+	Descriptor  spirvStructs.ImageDescriptor
+	ImageFormat vk.Format
+	ImageAspect vk.ImageAspectFlags
+	ImageUsage  vk.ImageUsageFlags
 
-	ImageLayout vk.ImageLayout
-	ImageAccess vk.AccessFlags
-	ImageStage  vk.PipelineStageFlags
-
-	IsSurface bool
 	Layouts   []MipLayout
 	GuestSize uintptr
 
@@ -87,8 +34,8 @@ type VulkanImage struct {
 	MipLevels   uint32
 	ArrayLayers uint32
 
-	SyncFlags ImageSyncFlags
-	SyncLock  sync.Mutex
+	Mips     []imageMip
+	SyncLock sync.Mutex
 }
 
 type VulkanImageRequest struct {
@@ -99,32 +46,36 @@ type VulkanImageRequest struct {
 
 // CreateImage creates a device-local Vulkan image for a guest descriptor
 // with the usage its format supports, and transitions it to its working layout.
+// Every level starts CPU-modified, so each uploads when a view first needs it.
 func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuffer *VulkanCommandBuffer, frame uint64) (*VulkanImage, error) {
-	format, _ := gcn.TranslateGcnFormat(request.Descriptor.DataFormat, request.Descriptor.NumFormat, request.CompSwap)
-	usage := initialImageUsage(request.Descriptor, format)
+	descriptor := request.Descriptor
+	descriptor.BaseLevel = 0
+	format, _ := gcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, request.CompSwap)
+	usage := initialImageUsage(descriptor, format)
 	usage.flags = filterSupportedImageUsage(handles, format, usage.flags)
 	image := &VulkanImage{
-		Address:         request.Descriptor.BaseAddress,
-		FirstDescriptor: request.Descriptor,
-		ImageFormat:     format,
-		ImageLayout:     vk.ImageLayoutUndefined,
-		ImageAspect:     usage.aspect,
-		ImageUsage:      usage.flags,
-		ImageAccess:     vk.AccessFlags(vk.AccessNone),
-		ImageStage:      vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit),
-		IsSurface:       request.IsSurface,
-		Layouts:         computeMipLayouts(request.Descriptor, mipLevelCount(request.Descriptor)),
-		GuestSize:       DescriptorGuestSize(request.Descriptor),
+		Address:     descriptor.BaseAddress,
+		Descriptor:  descriptor,
+		ImageFormat: format,
+		ImageAspect: usage.aspect,
+		ImageUsage:  usage.flags,
+		Layouts:     computeMipLayouts(descriptor, mipLevelCount(descriptor)),
+		GuestSize:   DescriptorGuestSize(descriptor),
 	}
+	createInfo := imageCreateInfo(descriptor, format, usage.flags, uint32(len(image.Layouts)))
+	image.MipLevels, image.ArrayLayers = createInfo.MipLevels, createInfo.ArrayLayers
+	image.Mips = newImageMips(image.MipLevels, ImageSyncCpuModified)
+
+	// Vulkan writes handles into the image, so cgo needs every Go pointer it holds pinned.
 	pinner := runtime.Pinner{}
 	pinner.Pin(image)
 	if len(image.Layouts) > 0 {
 		pinner.Pin(&image.Layouts[0])
 	}
+	if len(image.Mips) > 0 {
+		pinner.Pin(&image.Mips[0])
+	}
 	defer pinner.Unpin()
-
-	createInfo := imageCreateInfo(request.Descriptor, format, usage.flags, uint32(len(image.Layouts)))
-	image.MipLevels, image.ArrayLayers = createInfo.MipLevels, createInfo.ArrayLayers
 	if err := NewError(vk.CreateImage(handles.Device, createInfo, nil, &image.Image)); err != nil {
 		return nil, err
 	}
@@ -136,7 +87,7 @@ func CreateImage(handles *VulkanHandles, request VulkanImageRequest, commandBuff
 		return nil, err
 	}
 	err := RunWithCommandBuffer(handles.GraphicsQueue, handles, func(commandBuffer *VulkanCommandBuffer) {
-		ImageBarrier(commandBuffer, image, usage.layout, usage.access, vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), usage.aspect)
+		ImageBarrier(commandBuffer, image, image.AllMips(), usage.layout, usage.access, vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit), usage.aspect)
 	}, frame)
 	if err != nil {
 		return nil, err
@@ -291,6 +242,19 @@ func (image *VulkanImage) allocateMemory(handles *VulkanHandles, priority float3
 	return nil
 }
 
+// coverLevels extends the image's tracked guest memory to the last level a
+// view declares, reporting whether it grew.
+func (image *VulkanImage) coverLevels(descriptor spirvStructs.ImageDescriptor) bool {
+	if descriptor.LastLevel <= image.Descriptor.LastLevel {
+		return false
+	}
+	image.Descriptor.LastLevel = descriptor.LastLevel
+	image.GuestSize = DescriptorGuestSize(image.Descriptor)
+
+	return true
+}
+
+// Destroy frees the Vulkan image and its memory.
 func (image *VulkanImage) Destroy(device vk.Device) {
 	if image.Image == vk.NullImage {
 		return
@@ -301,279 +265,12 @@ func (image *VulkanImage) Destroy(device vk.Device) {
 	image.ImageMem = vk.NullDeviceMemory
 }
 
-func (image *VulkanImage) BarrierColorAttachment(commandBuffer *VulkanCommandBuffer) {
-	if IsDepthFormat(image.ImageFormat) {
-		return
+// GetStagingBufferSize returns the staging bytes a tile conversion of a mip level needs.
+func (image *VulkanImage) GetStagingBufferSize(mipLevel uint32) vk.DeviceSize {
+	if image.Descriptor.InferredType() == gcn2.GcnImageTypeColor3D {
+		return vk.DeviceSize(image.Layouts[mipLevel].Size)
 	}
-	expectedAccess := vk.AccessFlags(vk.AccessColorAttachmentReadBit | vk.AccessColorAttachmentWriteBit)
-	if image.ImageLayout != vk.ImageLayoutGeneral || image.ImageAccess != expectedAccess || image.HasSync(ImageSyncNeedsReadBarrier) {
-		image.ClearSync(ImageSyncNeedsReadBarrier)
-		ImageBarrier(commandBuffer, image,
-			vk.ImageLayoutGeneral,
-			expectedAccess,
-			vk.PipelineStageFlags(vk.PipelineStageColorAttachmentOutputBit),
-			vk.ImageAspectFlags(vk.ImageAspectColorBit),
-		)
-	}
-}
-
-// BarrierSampledRead makes the image readable by graphics and compute
-// shaders, unless no write happened since it last was.
-func (image *VulkanImage) BarrierSampledRead(commandBuffer *VulkanCommandBuffer) {
-	// Sampled-image descriptors use GENERAL for both color and depth.
-	// Attachment-only depth layouts do not permit these shader reads.
-	if image.ImageLayout == vk.ImageLayoutGeneral && !image.HasSync(ImageSyncNeedsReadBarrier) && image.readableByAllShaders() {
-		return
-	}
-	image.ClearSync(ImageSyncNeedsReadBarrier)
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutGeneral,
-		vk.AccessFlags(vk.AccessShaderReadBit),
-		vk.PipelineStageFlags(vk.PipelineStageAllGraphicsBit|vk.PipelineStageComputeShaderBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
-}
-
-// SampledReadReady reports whether sampling the image needs neither an
-// upload nor a barrier, so a binding recorded earlier can be reused as is.
-func (image *VulkanImage) SampledReadReady(frame uint64) bool {
-	return !image.ShouldUploadToVkImage(frame) && image.ImageLayout == vk.ImageLayoutGeneral &&
-		!image.HasSync(ImageSyncNeedsReadBarrier) && image.readableByAllShaders()
-}
-
-// readableByAllShaders reports whether the image's last barrier made its
-// writes visible to shader reads in every stage: a sampled-read barrier, or
-// a general barrier to all commands such as the one ending an upload.
-func (image *VulkanImage) readableByAllShaders() bool {
-	if image.ImageAccess == vk.AccessFlags(vk.AccessShaderReadBit) {
-		return true
-	}
-
-	return image.ImageAccess&vk.AccessFlags(vk.AccessShaderReadBit) != 0 &&
-		image.ImageStage == vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit)
-}
-
-func (image *VulkanImage) BarrierDepthStencilAttachment(commandBuffer *VulkanCommandBuffer) {
-	expectedAccess := vk.AccessFlags(vk.AccessDepthStencilAttachmentReadBit | vk.AccessDepthStencilAttachmentWriteBit)
-	if image.ImageLayout == vk.ImageLayoutDepthStencilAttachmentOptimal && image.ImageAccess == expectedAccess && !image.HasSync(ImageSyncNeedsReadBarrier) {
-		return
-	}
-	image.ClearSync(ImageSyncNeedsReadBarrier)
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutDepthStencilAttachmentOptimal,
-		expectedAccess,
-		vk.PipelineStageFlags(vk.PipelineStageEarlyFragmentTestsBit|vk.PipelineStageLateFragmentTestsBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
-}
-
-func (image *VulkanImage) BarrierComputeStorageWrite(commandBuffer *VulkanCommandBuffer) {
-	expectedAccess := vk.AccessFlags(vk.AccessShaderReadBit | vk.AccessShaderWriteBit)
-	if image.ImageLayout == vk.ImageLayoutGeneral && image.ImageAccess == expectedAccess && !image.HasSync(ImageSyncNeedsReadBarrier) {
-		return
-	}
-	image.ClearSync(ImageSyncNeedsReadBarrier)
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutGeneral,
-		expectedAccess,
-		vk.PipelineStageFlags(vk.PipelineStageComputeShaderBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
-}
-
-func (image *VulkanImage) BarrierTransferSrc(commandBuffer *VulkanCommandBuffer) {
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutTransferSrcOptimal,
-		vk.AccessFlags(vk.AccessTransferReadBit),
-		vk.PipelineStageFlags(vk.PipelineStageTransferBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
-}
-
-func (image *VulkanImage) BarrierTransferWrite(commandBuffer *VulkanCommandBuffer) {
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutGeneral,
-		vk.AccessFlags(vk.AccessTransferWriteBit),
-		vk.PipelineStageFlags(vk.PipelineStageTransferBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
-}
-
-func (image *VulkanImage) BarrierGeneralShaderAccess(commandBuffer *VulkanCommandBuffer) {
-	ImageBarrier(commandBuffer, image,
-		vk.ImageLayoutGeneral,
-		vk.AccessFlags(vk.AccessShaderReadBit|vk.AccessShaderWriteBit),
-		vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit),
-		GetFormatAspectFlags(image.ImageFormat),
-	)
-}
-
-// CanCopyToImage reports whether a GPU copy can carry the image's mips into dst.
-func (image *VulkanImage) CanCopyToImage(dst *VulkanImage) bool {
-	if GetFormatAspectFlags(image.ImageFormat) != GetFormatAspectFlags(dst.ImageFormat) {
-		return false
-	}
-	if IsDepthFormat(image.ImageFormat) || IsDepthFormat(dst.ImageFormat) {
-		return image.ImageFormat == dst.ImageFormat
-	}
-	srcDimensions := image.GetLinearDimensions()
-	dstDimensions := dst.GetLinearDimensions()
-	if srcDimensions.Bpp != dstDimensions.Bpp {
-		return false
-	}
-	if srcDimensions.IsBlock == dstDimensions.IsBlock {
-		return true
-	}
-
-	// Vulkan copies between a compressed format and an uncompressed one whose
-	// texel size equals the block size, one texel per block. Only views of
-	// the same block grid share a guest layout.
-	return blockGrid(image) == blockGrid(dst)
-}
-
-// blockGrid returns the base level's width and height in copy units: blocks
-// for compressed formats, texels otherwise.
-func blockGrid(image *VulkanImage) [2]uint32 {
-	width, height := uint32(image.FirstDescriptor.Width), uint32(image.FirstDescriptor.Height)
-	if image.GetLinearDimensions().IsBlock {
-		width, height = (width+3)/4, (height+3)/4
-	}
-
-	return [2]uint32{width, height}
-}
-
-func (image *VulkanImage) CopyToImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, dst *VulkanImage, frame uint64) error {
-	// Everything recorded below is invalid inside a render pass.
-	commandBuffer.LeaveRenderPass()
-
-	if !image.CanCopyToImage(dst) {
-		return fmt.Errorf("incompatible image copy formats: %d to %d", image.ImageFormat, dst.ImageFormat)
-	}
-	copies := image.copyRegions(dst)
-	if len(copies) == 0 {
-		return fmt.Errorf("image copy has no block-aligned overlap")
-	}
-	image.SyncLock.Lock()
-	dst.SyncLock.Lock()
-	defer image.SyncLock.Unlock()
-	defer dst.SyncLock.Unlock()
-
-	image.BarrierTransferSrc(commandBuffer)
-	dst.BarrierTransferWrite(commandBuffer)
-
-	vk.CmdCopyImage(commandBuffer.CommandBuffer,
-		image.Image, vk.ImageLayoutTransferSrcOptimal,
-		dst.Image, vk.ImageLayoutGeneral,
-		uint32(len(copies)), copies)
-
-	image.BarrierGeneralShaderAccess(commandBuffer)
-	if IsDepthFormat(dst.ImageFormat) {
-		ImageBarrier(commandBuffer, dst,
-			vk.ImageLayoutDepthStencilAttachmentOptimal,
-			vk.AccessFlags(vk.AccessDepthStencilAttachmentReadBit|vk.AccessDepthStencilAttachmentWriteBit),
-			vk.PipelineStageFlags(vk.PipelineStageAllCommandsBit),
-			GetFormatAspectFlags(dst.ImageFormat),
-		)
-	} else {
-		dst.BarrierGeneralShaderAccess(commandBuffer)
-	}
-
-	// A copy of GPU-only contents leaves guest memory stale. Keep the CPU
-	// traps as a synced copy leaves them, but remember it on the destination
-	// so a later view in another format downloads the contents first.
-	dst.MarkSynced(frame)
-	if image.HasSync(ImageSyncGpuModified) {
-		dst.SetSync(ImageSyncGpuModified | ImageSyncNeedsReadBarrier)
-	}
-	if logger.LogRenderer {
-		logger.Printf("[%s] copied image 0x%X (%dx%d) to 0x%X (%dx%d).\n",
-			color.Blue.Sprintf("Frame %d", frame),
-			image.Address, image.FirstDescriptor.Width, image.FirstDescriptor.Height,
-			dst.Address, dst.FirstDescriptor.Width, dst.FirstDescriptor.Height,
-		)
-		logger.Printf("%+v\n", image.FirstDescriptor)
-		logger.Printf("%+v\n", dst.FirstDescriptor)
-	}
-
-	return nil
-}
-
-// copyDimension allows a partial compressed block only at both image edges.
-// Unequal dimensions smaller than one block have no legal overlap at offset 0.
-func copyDimension(src, dst, block uint32) uint32 {
-	if src == dst {
-		return src
-	}
-
-	return min(src, dst) / block * block
-}
-
-// mixedCopyDimension returns the source extent copying whole blocks between
-// compressed and uncompressed mips, where a texel of one is a block of the
-// other. A compressed destination region may not run past its mip.
-func mixedCopyDimension(src, dst, srcBlock, dstBlock uint32) uint32 {
-	blocks := min((src+srcBlock-1)/srcBlock, (dst+dstBlock-1)/dstBlock)
-	if blocks*dstBlock > dst {
-		blocks = dst / dstBlock
-	}
-
-	return min(blocks*srcBlock, src)
-}
-
-func (image *VulkanImage) copyRegions(dst *VulkanImage) []vk.ImageCopy {
-	var copies []vk.ImageCopy
-	srcBlock, dstBlock := uint32(1), uint32(1)
-	if image.GetLinearDimensions().IsBlock {
-		srcBlock = 4
-	}
-	if dst.GetLinearDimensions().IsBlock {
-		dstBlock = 4
-	}
-	mipCount := min(uint32(len(image.Layouts)), uint32(len(dst.Layouts)))
-	for mip := range mipCount {
-		srcWidth := max(uint32(image.FirstDescriptor.Width)>>mip, 1)
-		srcHeight := max(uint32(image.FirstDescriptor.Height)>>mip, 1)
-		dstWidth := max(uint32(dst.FirstDescriptor.Width)>>mip, 1)
-		dstHeight := max(uint32(dst.FirstDescriptor.Height)>>mip, 1)
-
-		extentWidth := copyDimension(srcWidth, dstWidth, srcBlock)
-		extentHeight := copyDimension(srcHeight, dstHeight, srcBlock)
-		if srcBlock != dstBlock {
-			extentWidth = mixedCopyDimension(srcWidth, dstWidth, srcBlock, dstBlock)
-			extentHeight = mixedCopyDimension(srcHeight, dstHeight, srcBlock, dstBlock)
-		}
-		if extentWidth == 0 || extentHeight == 0 {
-			continue
-		}
-		extentDepth := min(mipDepth(image.FirstDescriptor, mip), mipDepth(dst.FirstDescriptor, mip))
-
-		copies = append(copies, vk.ImageCopy{
-			SrcSubresource: vk.ImageSubresourceLayers{
-				AspectMask: GetFormatAspectFlags(image.ImageFormat),
-				MipLevel:   mip,
-				LayerCount: 1,
-			},
-			DstSubresource: vk.ImageSubresourceLayers{
-				AspectMask: GetFormatAspectFlags(dst.ImageFormat),
-				MipLevel:   mip,
-				LayerCount: 1,
-			},
-			Extent: vk.Extent3D{
-				Width:  extentWidth,
-				Height: extentHeight,
-				Depth:  extentDepth,
-			},
-		})
-	}
-
-	return copies
-}
-
-func (image *VulkanImage) GetStagingBufferSize() vk.DeviceSize {
-	if image.FirstDescriptor.InferredType() == gcn2.GcnImageTypeColor3D {
-		return vk.DeviceSize(image.Layouts[image.FirstDescriptor.BaseLevel].Size)
-	}
-	dims := image.GetTiledDimensions(int(image.FirstDescriptor.BaseLevel))
+	dims := image.GetTiledDimensions(mipLevel)
 
 	// Detile/retile shaders process full 8x8 micro-tiles.
 	// If the height is unaligned, the shader will still write to the padded rows.
@@ -590,13 +287,13 @@ func (image *VulkanImage) GetStagingBufferSize() vk.DeviceSize {
 
 	// Array layers follow each other, one exact layer apart; only the last
 	// needs the dispatch padding.
-	return size + image.tiledLayerStride()*vk.DeviceSize(image.tiledLayerCount()-1)
+	return size + image.tiledLayerStride(mipLevel)*vk.DeviceSize(image.tiledLayerCount()-1)
 }
 
 // tiledLayerStride returns the staging bytes between detiled array layers,
 // matching the buffer layer stride of the copy region.
-func (image *VulkanImage) tiledLayerStride() vk.DeviceSize {
-	dims := image.GetTiledDimensions(int(image.FirstDescriptor.BaseLevel))
+func (image *VulkanImage) tiledLayerStride(mipLevel uint32) vk.DeviceSize {
+	dims := image.GetTiledDimensions(mipLevel)
 	paddedHeight := (dims.Height + 7) &^ uint32(7)
 
 	return vk.DeviceSize(dims.Width * paddedHeight * dims.Bpp)
@@ -604,11 +301,11 @@ func (image *VulkanImage) tiledLayerStride() vk.DeviceSize {
 
 // tiledLayerCount returns the array layers a tiled upload or download moves.
 func (image *VulkanImage) tiledLayerCount() uint32 {
-	if image.FirstDescriptor.InferredType() == gcn2.GcnImageTypeColor3D {
+	if image.Descriptor.InferredType() == gcn2.GcnImageTypeColor3D {
 		return 1
 	}
 
-	return max(arrayLayerCount(image.FirstDescriptor), 1)
+	return max(arrayLayerCount(image.Descriptor), 1)
 }
 
 type ImageDimensions struct {
@@ -621,12 +318,13 @@ type ImageDimensions struct {
 	IsBlock   bool
 }
 
+// GetLinearDimensions returns the base level's extent, pitch and texel or block size.
 func (image *VulkanImage) GetLinearDimensions() ImageDimensions {
-	isBlock := image.FirstDescriptor.DataFormat >= gcn2.GcnDataFormatBC1 && image.FirstDescriptor.DataFormat <= gcn2.GcnDataFormatBC7
-	_, bpp := gcn.TranslateGcnFormat(image.FirstDescriptor.DataFormat, image.FirstDescriptor.NumFormat, 0)
-	width := uint32(image.FirstDescriptor.Width)
-	height := uint32(image.FirstDescriptor.Height)
-	pitch := uint32(image.FirstDescriptor.Pitch)
+	isBlock := image.Descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && image.Descriptor.DataFormat <= gcn2.GcnDataFormatBC7
+	_, bpp := gcn.TranslateGcnFormat(image.Descriptor.DataFormat, image.Descriptor.NumFormat, 0)
+	width := uint32(image.Descriptor.Width)
+	height := uint32(image.Descriptor.Height)
+	pitch := uint32(image.Descriptor.Pitch)
 
 	var copyBytes vk.DeviceSize
 	var rowPitch uint32
@@ -652,11 +350,13 @@ func (image *VulkanImage) GetLinearDimensions() ImageDimensions {
 	}
 }
 
-func (image *VulkanImage) GetTiledDimensions(mipLevel int) ImageDimensions {
-	isBlock := image.FirstDescriptor.DataFormat >= gcn2.GcnDataFormatBC1 && image.FirstDescriptor.DataFormat <= gcn2.GcnDataFormatBC7
-	_, bpp := gcn.TranslateGcnFormat(image.FirstDescriptor.DataFormat, image.FirstDescriptor.NumFormat, 0)
+// GetTiledDimensions returns a mip level's tiled extent; its padded pitch, in
+// blocks for compressed formats.
+func (image *VulkanImage) GetTiledDimensions(mipLevel uint32) ImageDimensions {
+	isBlock := image.Descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && image.Descriptor.DataFormat <= gcn2.GcnDataFormatBC7
+	_, bpp := gcn.TranslateGcnFormat(image.Descriptor.DataFormat, image.Descriptor.NumFormat, 0)
 
-	if mipLevel >= len(image.Layouts) {
+	if mipLevel >= uint32(len(image.Layouts)) {
 		return ImageDimensions{}
 	}
 	layout := image.Layouts[mipLevel]

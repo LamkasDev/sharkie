@@ -49,27 +49,33 @@ func isStorageImageAccess(kind ImageAccessKind) bool {
 	return kind == ImageAccessStore || kind == ImageAccessAtomic
 }
 
-// ResolveImageTargets returns the images accessed by the given kind, each once.
-func (t *GpuTranslator) ResolveImageTargets(accesses []ResolvedImageAccess, kind ImageAccessKind) []*vulkan.VulkanImage {
-	seen := map[uintptr]struct{}{}
-	var images []*vulkan.VulkanImage
+// ResolveImageTargets returns the views accessed by the given kind, one per
+// image level.
+func (t *GpuTranslator) ResolveImageTargets(accesses []ResolvedImageAccess, kind ImageAccessKind) []*vulkan.VulkanImageView {
+	type target struct {
+		address uintptr
+		level   uint8
+	}
+	seen := map[target]struct{}{}
+	var views []*vulkan.VulkanImageView
 	for _, access := range accesses {
+		key := target{access.Descriptor.BaseAddress, access.Descriptor.BaseLevel}
 		if access.Kind != kind || !access.Bound() {
 			continue
 		}
-		if _, ok := seen[access.Descriptor.BaseAddress]; ok {
+		if _, ok := seen[key]; ok {
 			continue
 		}
 		view, err, _ := t.GetImageView(access.Descriptor, 0, !isStorageImageAccess(access.Kind))
-		seen[access.Descriptor.BaseAddress] = struct{}{}
+		seen[key] = struct{}{}
 		if err != nil {
 			t.reportUnbindableImage(access, err)
 			continue
 		}
-		images = append(images, view.Image)
+		views = append(views, view)
 	}
 
-	return images
+	return views
 }
 
 // reportUnbindableImage logs, once per address, an image access whose T#

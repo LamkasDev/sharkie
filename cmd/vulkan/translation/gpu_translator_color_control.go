@@ -40,24 +40,25 @@ func (t *GpuTranslator) handleColorMetadata(frame uint64, bind *gpu.LiverpoolBin
 // clearColorTarget fills a color surface with its target's clear color.
 func (t *GpuTranslator) clearColorTarget(frame uint64, surface *vulkan.VulkanSurface, target gpu.LiverpoolColorTarget) {
 	t.EndRenderPass()
-	image := surface.ImageView.Image
-	image.BarrierTransferWrite(t.commandBuffer)
+	image, mips := surface.ImageView.Image, surface.ImageView.Mips()
+	image.BarrierTransferWrite(t.commandBuffer, mips)
 	clearValue := vk.ClearValue{}
 	clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1,
 		target.Info.Format(), target.Info.NumberType(), target.Info.CompSwap()))
 	vk.CmdClearColorImage(t.commandBuffer.CommandBuffer, image.Image, vk.ImageLayoutGeneral,
 		(*vk.ClearColorValue)(unsafe.Pointer(&clearValue)), 1, []vk.ImageSubresourceRange{{
-			AspectMask: vk.ImageAspectFlags(vk.ImageAspectColorBit),
-			LevelCount: 1,
-			LayerCount: 1,
+			AspectMask:   vk.ImageAspectFlags(vk.ImageAspectColorBit),
+			BaseMipLevel: mips.Base,
+			LevelCount:   mips.Count,
+			LayerCount:   1,
 		}})
-	image.BarrierGeneralShaderAccess(t.commandBuffer)
+	image.BarrierGeneralShaderAccess(t.commandBuffer, mips)
 	markColorWritten(frame, surface)
 }
 
 // markColorWritten marks a surface's color content valid and written this frame.
 func markColorWritten(frame uint64, surface *vulkan.VulkanSurface) {
-	surface.ImageView.Image.MarkGpuModified(frame)
+	surface.ImageView.Image.MarkGpuModified(frame, surface.ImageView.Mips())
 	surface.ContentValid = true
 	surface.FrameUsed = frame
 	surface.ColorFrameWritten = frame
@@ -80,7 +81,7 @@ func (t *GpuTranslator) resolveColorTarget(frame uint64, bind *gpu.LiverpoolBind
 		return
 	}
 	t.EndRenderPass()
-	if err := src.ImageView.Image.CopyToImage(t.handles, t.commandBuffer, dst.ImageView.Image, frame); err != nil {
+	if err := src.ImageView.Image.CopyToImage(t.handles, t.commandBuffer, dst.ImageView.Image, frame, src.ImageView.Mips()); err != nil {
 		t.LogDebug("  Resolve skipped: %s", err.Error())
 		return
 	}

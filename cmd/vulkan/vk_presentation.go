@@ -2,6 +2,7 @@ package vulkan
 
 import (
 	"fmt"
+	"runtime"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	vk "github.com/goki/vulkan"
@@ -11,8 +12,8 @@ import (
 func PresentationExtent(source *VulkanImageView) vk.Extent3D {
 	level := min(uint32(source.Descriptor.BaseLevel), 15)
 	return vk.Extent3D{
-		Width:  max(1, uint32(source.Image.FirstDescriptor.Width)>>level),
-		Height: max(1, uint32(source.Image.FirstDescriptor.Height)>>level),
+		Width:  max(1, uint32(source.Image.Descriptor.Width)>>level),
+		Height: max(1, uint32(source.Image.Descriptor.Height)>>level),
 		Depth:  1,
 	}
 }
@@ -32,20 +33,25 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 	descriptor.BaseLevel, descriptor.LastLevel = 0, 0
 	descriptor.BaseArray, descriptor.LastArray, descriptor.Depth = 0, 0, 0
 	image := &VulkanImage{
-		FirstDescriptor: descriptor,
-		ImageFormat:     PresentationFormat(source.Image.ImageFormat),
-		ImageAspect:     vk.ImageAspectFlags(vk.ImageAspectColorBit),
-		ImageUsage:      vk.ImageUsageFlags(vk.ImageUsageSampledBit | vk.ImageUsageTransferDstBit | vk.ImageUsageTransferSrcBit),
-		ImageLayout:     vk.ImageLayoutUndefined,
-		ImageStage:      vk.PipelineStageFlags(vk.PipelineStageTopOfPipeBit),
-		IsSurface:       true,
-		MipLevels:       1,
-		ArrayLayers:     1,
+		Descriptor:  descriptor,
+		ImageFormat: PresentationFormat(source.Image.ImageFormat),
+		ImageAspect: vk.ImageAspectFlags(vk.ImageAspectColorBit),
+		ImageUsage:  vk.ImageUsageFlags(vk.ImageUsageSampledBit | vk.ImageUsageTransferDstBit | vk.ImageUsageTransferSrcBit),
+		MipLevels:   1,
+		ArrayLayers: 1,
+		Mips:        newImageMips(1, 0),
 	}
+	image.MarkSurface(image.AllMips())
 	if swapchainFormat := vk.Format(handles.Context.SwapchainDimensions.Format); StorageImageFormat(swapchainFormat) == swapchainFormat {
 		image.ImageFormat = StorageImageFormat(image.ImageFormat)
 	}
 	surface := &VulkanSurface{ImageView: &VulkanImageView{Image: image, Descriptor: descriptor}}
+
+	// Vulkan writes handles into the image, so cgo needs its level state pinned.
+	pinner := runtime.Pinner{}
+	pinner.Pin(image)
+	pinner.Pin(&image.Mips[0])
+	defer pinner.Unpin()
 	defer func() {
 		if err != nil {
 			surface.Destroy(handles.Device)
@@ -97,8 +103,8 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 func CopyToPresentation(command *VulkanCommandBuffer, source *VulkanImageView, destination *VulkanImage) {
 	source.Image.SyncLock.Lock()
 	defer source.Image.SyncLock.Unlock()
-	source.Image.BarrierTransferSrc(command)
-	destination.BarrierTransferWrite(command)
+	source.Image.BarrierTransferSrc(command, source.Mips())
+	destination.BarrierTransferWrite(command, destination.AllMips())
 	vk.CmdCopyImage(command.CommandBuffer,
 		source.Image.Image, vk.ImageLayoutTransferSrcOptimal,
 		destination.Image, vk.ImageLayoutGeneral, 1, []vk.ImageCopy{{
@@ -110,6 +116,6 @@ func CopyToPresentation(command *VulkanCommandBuffer, source *VulkanImageView, d
 			DstSubresource: vk.ImageSubresourceLayers{AspectMask: vk.ImageAspectFlags(vk.ImageAspectColorBit), LayerCount: 1},
 			Extent:         PresentationExtent(source),
 		}})
-	source.Image.BarrierGeneralShaderAccess(command)
-	destination.BarrierSampledRead(command)
+	source.Image.BarrierGeneralShaderAccess(command, source.Mips())
+	destination.BarrierSampledRead(command, destination.AllMips())
 }

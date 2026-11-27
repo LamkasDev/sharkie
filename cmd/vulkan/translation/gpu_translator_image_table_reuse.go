@@ -65,7 +65,7 @@ func (t *GpuTranslator) reuseImageTable(scratch *resourceBindingScratch) (imageT
 		}
 	}
 	for _, view := range last.views {
-		if view != nil && !view.Image.SampledReadReady(t.currentGuestFrame) {
+		if view != nil && !view.Image.SampledReadReady(view.Mips()) {
 			return imageTableBases{}, false
 		}
 	}

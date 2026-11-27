@@ -11,8 +11,9 @@ import (
 )
 
 // GetImageView returns the cached view for a descriptor, recreating it when
-// its image changed, and uploads pending guest writes to a cached view's
-// image. It also reports whether the view or its image was (re)created.
+// its image changed; getting the image uploads the view's level if guest
+// memory is newer. It also reports whether the view or its image was
+// (re)created.
 func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, compSwap uint32, readOnly bool) (*vulkan.VulkanImageView, error, bool) {
 	hash := descriptor.Hash()
 	format, _ := vkGcn.TranslateGcnFormat(descriptor.DataFormat, descriptor.NumFormat, 0)
@@ -45,12 +46,6 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 	view, ok := t.imageViews[hash]
 	if ok && view.Image == image {
 		t.imageViewsMutex.Unlock()
-		if image.ShouldUploadToVkImage(t.currentGuestFrame) {
-			if err = image.UploadToVkImage(t.handles, t.commandBuffer, t.GetLinearBuffer, t.currentGuestFrame); err != nil {
-				return nil, err, false
-			}
-		}
-
 		return view, nil, false
 	}
 	recreated := created || ok
@@ -80,15 +75,16 @@ func (t *GpuTranslator) GetImageView(descriptor spirvStructs.ImageDescriptor, co
 	return view, nil, recreated
 }
 
+// TODO: rewrite into if chain with early returns, so it's easier to comprehend.
 // canSampleDepthAlias reports whether a read-only float descriptor can
 // sample a Z32 depth image directly.
 func canSampleDepthAlias(image *vulkan.VulkanImage, descriptor spirvStructs.ImageDescriptor, format vk.Format) bool {
 	return format == vk.FormatR32Sfloat &&
-		image.FirstDescriptor.NumFormat == gcn.GcnNumFormatConvertToDepthPls && image.FirstDescriptor.DataFormat == 3 && // DB Z_32_FLOAT
+		image.Descriptor.NumFormat == gcn.GcnNumFormatConvertToDepthPls && image.Descriptor.DataFormat == 3 && // DB Z_32_FLOAT
 		(image.ImageFormat == vk.FormatD32Sfloat || image.ImageFormat == vk.FormatD32SfloatS8Uint) &&
-		descriptor.Width == image.FirstDescriptor.Width && descriptor.Height == image.FirstDescriptor.Height &&
+		descriptor.Width == image.Descriptor.Width && descriptor.Height == image.Descriptor.Height &&
 		descriptor.BaseLevel == 0 && descriptor.BaseArray == 0 && descriptor.LastArray == 0 &&
-		descriptor.InferredType() == image.FirstDescriptor.InferredType()
+		descriptor.InferredType() == image.Descriptor.InferredType()
 }
 
 // sampledImageDescriptor applies the sampler's FORCE_DEGAMMA to a sampled

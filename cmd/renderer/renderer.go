@@ -208,7 +208,7 @@ func (r *Renderer) consumeFlip(frame *Flip) {
 				color.Blue.Sprintf("Frame %d", frame.Number),
 			)
 		} else {
-			surface, err = r.GpuTranslator.GetSurface(group.LeadingImage.FirstDescriptor, 0)
+			surface, err = r.GpuTranslator.GetSurface(group.LeadingImage.Descriptor, 0)
 			if err != nil {
 				panic(err)
 			}
@@ -228,8 +228,8 @@ func (r *Renderer) consumeFlip(frame *Flip) {
 
 		shouldDump := DumpPending.Load()
 		if shouldDump && surface.ImageView != nil && surface.ImageView.Image != nil {
-			dumpWidth = int(surface.ImageView.Image.FirstDescriptor.Width)
-			dumpHeight = int(surface.ImageView.Image.FirstDescriptor.Height)
+			dumpWidth = int(surface.ImageView.Image.Descriptor.Width)
+			dumpHeight = int(surface.ImageView.Image.Descriptor.Height)
 			dumpFormat = surface.ImageView.Image.ImageFormat
 			if dumpWidth > 0 && dumpHeight > 0 {
 				dumpSize = vk.DeviceSize(dumpWidth * dumpHeight * 4)
@@ -238,14 +238,14 @@ func (r *Renderer) consumeFlip(frame *Flip) {
 		}
 
 		err = vulkan.RunWithCommandBuffer(r.Handles.GraphicsQueue, r.Handles, func(commandBuffer *vulkan.VulkanCommandBuffer) {
-			if surface.ImageView.Image.ShouldUploadToVkImage(frame.Number) {
-				err = surface.ImageView.Image.UploadToVkImage(r.Handles, commandBuffer, r.GpuTranslator.GetLinearBuffer, frame.Number)
+			if surface.ImageView.Image.ShouldUploadToVkImage(surface.ImageView.Mips()) {
+				err = surface.ImageView.Image.UploadToVkImage(r.Handles, commandBuffer, r.GpuTranslator.GetLinearBuffer, frame.Number, surface.ImageView.Mips())
 				if err != nil {
 					panic(err)
 				}
 			}
 			if dumpedStaging != nil {
-				surface.ImageView.Image.BarrierTransferSrc(commandBuffer)
+				surface.ImageView.Image.BarrierTransferSrc(commandBuffer, surface.ImageView.Mips())
 				vk.CmdCopyImageToBuffer(commandBuffer.CommandBuffer, surface.ImageView.Image.Image, vk.ImageLayoutTransferSrcOptimal, dumpedStaging.Buffer, 1, []vk.BufferImageCopy{{
 					BufferOffset:      0,
 					BufferRowLength:   0,

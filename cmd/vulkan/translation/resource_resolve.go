@@ -33,6 +33,7 @@ type resolveScratch struct {
 	states   []*gcnSpec.GcnRegisters
 	storage  []gcnSpec.GcnRegisters
 	resolved []bool
+	spills   laneSpills
 }
 
 var resolveScratchPool = sync.Pool{New: func() any {
@@ -62,6 +63,11 @@ func getResolvePlan(shader *gcn.GcnShader) *resolvePlan {
 			case gcnSpec.EncSOP1, gcnSpec.EncSOP2, gcnSpec.EncSOPC, gcnSpec.EncSOPK,
 				gcnSpec.EncSMRD, gcnSpec.EncMIMG, gcnSpec.EncMUBUF, gcnSpec.EncMTBUF:
 				planBlock.instructions = append(planBlock.instructions, instr)
+			case gcnSpec.EncVOP2, gcnSpec.EncVOP3:
+				// SGPR spills move descriptors through VGPR lanes.
+				if isLaneInstruction(instr) {
+					planBlock.instructions = append(planBlock.instructions, instr)
+				}
 			}
 		}
 		plan.blocks = append(plan.blocks, planBlock)
@@ -88,6 +94,7 @@ func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []u
 	scratch := resolveScratchPool.Get().(*resolveScratch)
 	defer resolveScratchPool.Put(scratch)
 	loadEntryRegisters(&scratch.entry, shader, userData)
+	scratch.spills = scratch.spills[:0]
 
 	n := len(shader.Cfg.Blocks)
 	if cap(scratch.states) < n {
@@ -112,7 +119,7 @@ func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []u
 			registers := &scratch.storage[block.id]
 			*registers = *base
 			for _, instr := range block.instructions {
-				t.resolveInstruction(shader, instr, registers, accesses)
+				t.resolveInstruction(shader, instr, registers, &scratch.spills, accesses)
 			}
 			base = registers
 		}
@@ -123,16 +130,16 @@ func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []u
 
 // resolveInstruction applies one scalar instruction to registers, or appends
 // the resource a memory instruction accesses. A fetch shader call resolves
-// the fetch shader's accesses in place.
-func (t *GpuTranslator) resolveInstruction(shader *gcn.GcnShader, instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters, accesses *resolvedAccesses) {
+// the fetch shader's accesses in place; lane moves go through spills.
+func (t *GpuTranslator) resolveInstruction(shader *gcn.GcnShader, instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters, spills *laneSpills, accesses *resolvedAccesses) {
 	if address, ok := swappcTarget(instr, registers); ok {
 		for _, fetchInstr := range fetchShaderInstructions(address) {
 			if _, ok := swappcTarget(fetchInstr, registers); !ok {
-				t.resolveInstruction(shader, fetchInstr, registers, accesses)
+				t.resolveInstruction(shader, fetchInstr, registers, spills, accesses)
 			}
 		}
 	}
-	if applyScalar(shader, instr, registers) {
+	if applyScalar(shader, instr, registers) || applyLane(instr, registers, spills) {
 		return
 	}
 

@@ -64,11 +64,12 @@ func targetMaskEnabled(mask reg.CbTargetMask, slot int) bool {
 	return uint32(mask)>>uint(slot*4)&0xF != 0
 }
 
-// surfaceExtent returns the size of a surface's image.
+// surfaceExtent returns the size of the level a surface renders to.
 func surfaceExtent(surface *vulkan.VulkanSurface) (uint32, uint32) {
-	descriptor := surface.ImageView.Image.FirstDescriptor
+	descriptor := surface.ImageView.Descriptor
+	level := surface.ImageView.Mips().Base
 
-	return uint32(descriptor.Width), uint32(descriptor.Height)
+	return max(uint32(descriptor.Width)>>level, 1), max(uint32(descriptor.Height)>>level, 1)
 }
 
 // intersectSurfaceExtent clips an extent to a surface; a zero extent takes
@@ -116,7 +117,7 @@ func (t *GpuTranslator) colorAttachments(frame uint64, bind *gpu.LiverpoolBindPi
 		t.LogDebug("  Color Attachment %d: LoadOp=%d, Address=0x%X", slot, loadOp, surface.Address)
 		clearValue := vk.ClearValue{}
 		clearValue.SetColor(vkGcn.TranslateClearColor(target.ClearWord0, target.ClearWord1, target.Info.Format(), target.Info.NumberType(), clearColorCompSwap(target, surface)))
-		surface.ImageView.Image.BarrierColorAttachment(t.commandBuffer)
+		surface.ImageView.Image.BarrierColorAttachment(t.commandBuffer, surface.ImageView.Mips())
 		attachments[slot] = vk.RenderingAttachmentInfo{
 			SType: vk.StructureTypeRenderingAttachmentInfo, ImageView: views[slot],
 			ImageLayout: vk.ImageLayoutGeneral, LoadOp: loadOp, StoreOp: vk.AttachmentStoreOpStore, ClearValue: clearValue,
@@ -163,6 +164,7 @@ func colorTargetDescriptor(target gpu.LiverpoolColorTarget) spirvStructs.ImageDe
 		DataFormat: uint8(target.Info.Format()), NumFormat: target.Info.TextureNumberFormat(),
 		DstSelX: 4, DstSelY: 5, DstSelZ: 6, DstSelW: 7,
 		Depth: 1, Type: gcn.GcnImageTypeColor2D, TilingIndex: uint8(target.Attrib.TileModeIndex()),
+		BaseArray: uint16(target.View.SliceStart()), LastArray: uint16(target.View.SliceStart()),
 	}
 }
 

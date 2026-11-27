@@ -1,6 +1,8 @@
 package translation
 
 import (
+	"slices"
+
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 	"github.com/LamkasDev/sharkie/cmd/structs"
@@ -36,7 +38,7 @@ func (t *GpuTranslator) GetImage(descriptor spirvStructs.ImageDescriptor, compSw
 
 	// Expand memory tracking region.
 	if !ok {
-		t.imageGroups[descriptor.BaseAddress] = group
+		t.registerImageGroup(group)
 		structs.GlobalMemoryManager.Track(group.Address, group.GuestSize, group)
 		if logger.LogRenderer {
 			logger.Printf("registered image group at 0x%X (0x%X bytes).\n", group.Address, group.GuestSize)
@@ -52,6 +54,38 @@ func (t *GpuTranslator) GetImage(descriptor spirvStructs.ImageDescriptor, compSw
 	}
 
 	return image, nil, created
+}
+
+// registerImageGroup adds a group to the address map and its ordered index.
+func (t *GpuTranslator) registerImageGroup(group *vulkan.VulkanImageGroup) {
+	t.imageGroupsMutex.Lock()
+	defer t.imageGroupsMutex.Unlock()
+
+	t.imageGroups[group.Address] = group
+	i, _ := slices.BinarySearch(t.imageGroupOrder, group.Address)
+	t.imageGroupOrder = slices.Insert(t.imageGroupOrder, i, group.Address)
+}
+
+// containingImageGroups returns the groups starting at or below an address,
+// nearest first, whose full mip chains could reach it.
+func (t *GpuTranslator) containingImageGroups(address uintptr) []*vulkan.VulkanImageGroup {
+	t.imageGroupsMutex.Lock()
+	defer t.imageGroupsMutex.Unlock()
+
+	// Chains rarely overlap, so a few nearest groups below suffice.
+	var groups []*vulkan.VulkanImageGroup
+	i, found := slices.BinarySearch(t.imageGroupOrder, address)
+	if found {
+		i++
+	}
+	for j := i - 1; j >= 0 && j >= i-4; j-- {
+		group := t.imageGroups[t.imageGroupOrder[j]]
+		if address < group.ChainEnd() {
+			groups = append(groups, group)
+		}
+	}
+
+	return groups
 }
 
 // IsOwnedSurfaceImageView reports whether a surface owns an image view.

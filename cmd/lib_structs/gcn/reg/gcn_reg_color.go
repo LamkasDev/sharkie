@@ -74,7 +74,7 @@ func (r CbColorPitch) FmaskTileMax() uint32 { return Reg(r).Extract(20, 0x7FF) }
 
 type CbColorView Reg
 
-func (r CbColorView) SliceStart() uint32 { return Reg(r).Extract(0, 0x7FF) }  // TODO: Unused in pipeline
+func (r CbColorView) SliceStart() uint32 { return Reg(r).Extract(0, 0x7FF) }
 func (r CbColorView) SliceMax() uint32   { return Reg(r).Extract(13, 0x7FF) } // TODO: Unused in pipeline
 
 type CbColorAttrib Reg

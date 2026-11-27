@@ -83,7 +83,7 @@ func depthStencilLoadOps(surface *vulkan.VulkanSurface, frame uint64, control re
 // depth and stencil attachments for a new render pass.
 func (t *GpuTranslator) depthStencilAttachments(frame uint64, bind *gpu.LiverpoolBindPipeline, view vk.ImageView) (depth, stencil []vk.RenderingAttachmentInfo) {
 	surface := t.activeDepthSurface
-	surface.ImageView.Image.BarrierDepthStencilAttachment(t.commandBuffer)
+	surface.ImageView.Image.BarrierDepthStencilAttachment(t.commandBuffer, surface.ImageView.Mips())
 	depthLoad, stencilLoad := depthStencilLoadOps(surface, frame, bind.DbDepthControl, bind.DbRenderControl)
 	t.LogDebug("  Depth/stencil attachment: depthLoad=%d stencilLoad=%d depthValid=%t stencilValid=%t", depthLoad, stencilLoad, surface.DepthContentValid, surface.StencilContentValid)
 

@@ -137,14 +137,14 @@ func (t *GpuTranslator) markDrawTargetsWritten(frame uint64) {
 			continue
 		}
 		surface.ContentValid = true
-		surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+		surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame, surface.ImageView.Mips())
 		if targetMaskEnabled(t.activeColorTargetMask, slot) {
 			surface.ColorFrameWritten = frame
 		}
 	}
 	if t.activeDepthSurface != nil {
 		t.activeDepthSurface.ContentValid = true
-		t.activeDepthSurface.ImageView.Image.MarkGpuModified(t.currentGuestFrame)
+		t.activeDepthSurface.ImageView.Image.MarkGpuModified(t.currentGuestFrame, t.activeDepthSurface.ImageView.Mips())
 	}
 }
 

@@ -13,6 +13,9 @@ import (
 // stale: a group switching its leading image, or a view being replaced.
 var ImageBindingGeneration atomic.Uint64
 
+// VulkanImageGroup holds the images aliasing one guest address; one per
+// format and layout the guest views it as. The leading image is the one last
+// requested; it holds the newest contents of every level the GPU wrote.
 type VulkanImageGroup struct {
 	Address      uintptr
 	GuestSize    uintptr
@@ -22,6 +25,7 @@ type VulkanImageGroup struct {
 	SyncLock sync.Mutex
 }
 
+// NewVulkanImageGroup returns an empty group tracking a guest range.
 func NewVulkanImageGroup(address uintptr, guestSize uintptr) *VulkanImageGroup {
 	return &VulkanImageGroup{
 		Address:   address,
@@ -30,101 +34,75 @@ func NewVulkanImageGroup(address uintptr, guestSize uintptr) *VulkanImageGroup {
 	}
 }
 
+// GetImage returns the group's image for a descriptor, creating it on first
+// use and makes it the leading image. The image takes over the levels the
+// previous leading image held; the descriptor's level is then uploaded if
+// guest memory is newer. It also reports whether the image was created.
 func (g *VulkanImageGroup) GetImage(handles *VulkanHandles, descriptor spirvStructs.ImageDescriptor, compSwap uint32, isSurface bool, commandBuffer *VulkanCommandBuffer, frame uint64, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) (*VulkanImage, error, bool) {
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()
 
-	// Check if we have existing fitting image.
-	hash := descriptor.ViewHash()
+	hash := descriptor.ImageHash()
 	image, ok := g.Images[hash]
-	if ok {
-		if isSurface {
-			image.IsSurface = true
+	if !ok {
+		var err error
+		image, err = CreateImage(handles, VulkanImageRequest{
+			Descriptor: descriptor,
+			CompSwap:   compSwap,
+			IsSurface:  isSurface,
+		}, commandBuffer, frame)
+		if err != nil {
+			return nil, err, false
 		}
-		g.syncImageFromLeading(handles, image, commandBuffer, frame, getLinearBuffer)
-		g.setLeadingImage(image)
-
-		return image, nil, false
+		g.Images[hash] = image
 	}
 
-	// Create new image.
-	var err error
-	image, err = CreateImage(handles, VulkanImageRequest{
-		Descriptor: descriptor,
-		CompSwap:   compSwap,
-		IsSurface:  isSurface,
-	}, commandBuffer, frame)
-	if err != nil {
-		return nil, err, false
+	// The translator expands memory tracking to the group's new size.
+	image.coverLevels(descriptor)
+	g.GuestSize = max(g.GuestSize, image.GuestSize)
+	mips := DescriptorMips(descriptor)
+	if isSurface {
+		image.MarkSurface(mips)
 	}
-	g.Images[hash] = image
-	g.syncImageFromLeading(handles, image, commandBuffer, frame, getLinearBuffer)
+	if g.LeadingImage != nil && g.LeadingImage != image {
+		g.syncFromLeading(handles, image, commandBuffer, frame, getLinearBuffer)
+	}
 	g.setLeadingImage(image)
-
-	// Expand guest size (we update memory tracking in gpu_translator_image.go).
-	if image.GuestSize > g.GuestSize {
-		g.GuestSize = image.GuestSize
+	if image.ShouldUploadToVkImage(mips) {
+		if err := image.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame, mips); err != nil {
+			logger.Printf("failed to upload image: %v\n", err)
+		}
 	}
 
-	return image, nil, true
+	return image, nil, !ok
 }
 
-func (g *VulkanImageGroup) syncImageFromLeading(handles *VulkanHandles, image *VulkanImage, commandBuffer *VulkanCommandBuffer, frame uint64, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) {
-	// Check if we need to copy.
-	if g.LeadingImage == nil || g.LeadingImage == image {
-		// First time upload.
-		if g.LeadingImage == nil {
-			image.MarkCpuModified(frame)
-			if image.ShouldUploadToVkImage(frame) {
-				if err := image.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
-					logger.Printf("failed to upload image: %v\n", err)
-				}
-			}
+// syncFromLeading brings an image up to date with the leading image of
+// another format or layout. Compatible formats copy on the GPU; otherwise
+// the leading image's GPU writes go through guest memory, from which the
+// image's levels then upload as views need them.
+func (g *VulkanImageGroup) syncFromLeading(handles *VulkanHandles, image *VulkanImage, commandBuffer *VulkanCommandBuffer, frame uint64, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error)) {
+	leading := g.LeadingImage
+	if leading.CanCopyToImage(image) {
+		if err := leading.CopyToImage(handles, commandBuffer, image, frame, leading.GuestMips()); err != nil {
+			logger.Printf("failed to copy image on GPU: %v\n", err)
 		}
-		return
-	}
 
-	// CPU writes may reuse this address for a different texture layout. Decode
-	// the backing with the requested descriptor, not the previous image's pitch
-	// or tiling, before considering a copy of cached GPU contents. Each image
-	// syncs only its base level, so a leading image of another level without
-	// GPU writes holds no uploaded copy of this level either.
-	stale := g.LeadingImage.FirstDescriptor.BaseLevel != image.FirstDescriptor.BaseLevel && !g.LeadingImage.HasSync(ImageSyncGpuModified)
-	if stale || g.LeadingImage.HasSync(ImageSyncCpuModified) {
-		image.MarkCpuModified(frame)
-		if image.ShouldUploadToVkImage(frame) {
-			if err := image.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
-				logger.Printf("failed to upload image: %v\n", err)
-			}
-		}
 		return
 	}
 
 	// Equal guest byte sizes do not make color and depth/stencil images
-	// compatible. Resolve incompatible aliases through the guest backing path.
-	if g.LeadingImage.CanCopyToImage(image) {
-		// Fast GPU copy.
-		err := g.LeadingImage.CopyToImage(handles, commandBuffer, image, frame)
-		if err != nil {
-			logger.Printf("failed to copy image on GPU: %v\n", err)
-		}
-	} else {
-		// Incompatible formats/extents; do CPU roundtrip (evict basically).
-		if g.LeadingImage.ShouldDownloadFromVkImage() {
-			if err := g.LeadingImage.DownloadFromVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
-				logger.Printf("failed to download leading image: %v\n", err)
-			}
-		}
-
-		image.MarkCpuModified(frame)
-		if image.ShouldUploadToVkImage(frame) {
-			if err := image.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
-				logger.Printf("failed to upload image: %v\n", err)
-			}
+	// compatible, nor do different block layouts.
+	if leading.ShouldDownloadFromVkImage() {
+		if err := leading.DownloadFromVkImage(handles, commandBuffer, getLinearBuffer, frame); err != nil {
+			logger.Printf("failed to download leading image: %v\n", err)
 		}
 	}
+	image.MarkCpuModified(frame, image.AllMips())
 }
 
+// Destroy writes the leading image's GPU-only levels back to guest memory
+// and defers destroying every image.
 func (g *VulkanImageGroup) Destroy(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), frame uint64) {
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()
@@ -142,37 +120,25 @@ func (g *VulkanImageGroup) Destroy(handles *VulkanHandles, commandBuffer *Vulkan
 	g.setLeadingImage(nil)
 }
 
-func (g *VulkanImageGroup) ShouldUploadToVkImage(frame uint64) bool {
-	g.SyncLock.Lock()
-	defer g.SyncLock.Unlock()
-	return g.LeadingImage.ShouldUploadToVkImage(frame)
-}
-
-// MarkCpuModified marks the group's images whose own guest range overlaps a
-// CPU-written range. The group spans its largest image ever seen, and the
-// guest may reuse the rest for unrelated data written every frame.
+// MarkCpuModified marks the levels of the group's images whose guest memory
+// overlaps a CPU-written range. The group spans its largest image ever seen
+// and the guest may reuse the rest for unrelated data written every frame.
 func (g *VulkanImageGroup) MarkCpuModified(frame uint64, address, size uintptr) {
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()
 	for _, image := range g.Images {
-		if address < image.Address+image.GuestSize && image.Address < address+size {
-			image.MarkCpuModified(frame)
-		}
+		image.MarkCpuModifiedRange(frame, address, size)
 	}
 }
 
-func (g *VulkanImageGroup) UploadToVkImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), frame uint64) error {
-	g.SyncLock.Lock()
-	defer g.SyncLock.Unlock()
-	return g.LeadingImage.UploadToVkImage(handles, commandBuffer, getLinearBuffer, frame)
-}
-
+// ShouldDownloadFromVkImage reports whether CPU reads need the leading image's GPU writes.
 func (g *VulkanImageGroup) ShouldDownloadFromVkImage() bool {
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()
 	return g.LeadingImage.ShouldDownloadFromVkImage()
 }
 
+// DownloadFromVkImage writes the leading image's GPU-modified levels back to guest memory.
 func (g *VulkanImageGroup) DownloadFromVkImage(handles *VulkanHandles, commandBuffer *VulkanCommandBuffer, getLinearBuffer func(uintptr) (vk.Buffer, uintptr, error), frame uint64) error {
 	g.SyncLock.Lock()
 	defer g.SyncLock.Unlock()

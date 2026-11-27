@@ -50,8 +50,15 @@ func (z *ImageDescriptor) InferredType() uint8 {
 	return z.Type
 }
 
-func (z *ImageDescriptor) ViewHash() uint64 {
+// ImageHash identifies the image backing a descriptor's views; views that
+// differ only in component selection or mip range share one image. 3D images
+// allocate only their declared levels, so their level count stays distinct.
+func (z *ImageDescriptor) ImageHash() uint64 {
 	clone := *z
+	clone.BaseLevel = 0
+	if z.InferredType() != gcn.GcnImageTypeColor3D {
+		clone.LastLevel = 0
+	}
 	clone.DstSelX = 0
 	clone.DstSelY = 0
 	clone.DstSelZ = 0

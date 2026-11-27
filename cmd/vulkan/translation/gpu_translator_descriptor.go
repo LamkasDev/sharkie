@@ -34,7 +34,7 @@ func viewImageDimension(view *vulkan.VulkanImageView) imageDimension {
 	if view.Image == nil {
 		return imageDimension2D
 	}
-	switch view.Image.FirstDescriptor.InferredType() {
+	switch view.Image.Descriptor.InferredType() {
 	case gcn.GcnImageTypeBuffer, gcn.GcnImageTypeColor1D:
 		return imageDimension1D
 	case gcn.GcnImageTypeColor3D:
