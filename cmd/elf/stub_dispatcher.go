@@ -319,6 +319,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(ClockId(ctx.DI), (*Timestamp)(unsafe.Pointer(ctx.SI))))
 		}
+	case func(Cstring) int32:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(Cstring(ctx.DI)))
+		}
 	case func(Cstring) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(Cstring(ctx.DI)))
@@ -338,6 +342,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 	case func(Cstring, *SaveDataMountInfo) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(Cstring(ctx.DI), (*SaveDataMountInfo)(unsafe.Pointer(ctx.SI))))
+		}
+	case func(Cstring, Cstring) int32:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(Cstring(ctx.DI), Cstring(ctx.SI)))
 		}
 	case func(Cstring, Cstring) uintptr:
 		return func(ctx *asm.RegContext) uintptr {

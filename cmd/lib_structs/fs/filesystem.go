@@ -449,6 +449,11 @@ func (shFs *SharkieFilesystem) Delete(path string) error {
 	return shFs.Fs.Remove(path)
 }
 
+// Rename moves a file or directory in the VFS and on the host.
+func (shFs *SharkieFilesystem) Rename(oldPath, newPath string) error {
+	return shFs.Fs.Rename(oldPath, newPath)
+}
+
 func (shFs *SharkieFilesystem) GetUsablePath(rawPath string) string {
 	hadTrailingSlash := len(rawPath) > 1 && strings.HasSuffix(rawPath, "/")
 	if !strings.HasPrefix(rawPath, "/") {
@@ -487,6 +492,8 @@ func FsToPosixError(err error) uintptr {
 		return ENOTDIR
 	case strings.Contains(msg, "directory not empty") || strings.Contains(msg, "not empty"):
 		return ENOTEMPTY
+	case strings.Contains(msg, "cross-device link"):
+		return EXDEV
 	case msg == "invalid file descriptor" || msg == "file not opened for reading" || msg == "file not opened for writing":
 		return EBADF
 	case msg == "negative offset" || msg == "negative size" || msg == "invalid whence" ||

@@ -36,6 +36,11 @@ func (k *KeyboardDevice) Read(data *PadData) {
 			buttons |= PadButtonOptions
 		}
 
+		// Touchpad click, like a gamepad's Back button.
+		if k.Window.GetKey(glfw.KeyBackspace) == glfw.Press {
+			buttons |= PadButtonTouchPad
+		}
+
 		// D-Pad.
 		if k.Window.GetKey(glfw.KeyUp) == glfw.Press {
 			buttons |= PadButtonUp

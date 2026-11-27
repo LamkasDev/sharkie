@@ -127,6 +127,8 @@ func RegisterPosixStubs() {
 	RegisterPosixStub("truncate_0", libScePosix_truncate)
 	RegisterPosixStub("ftruncate", libScePosix_ftruncate)
 	RegisterPosixStub("ftruncate_0", libScePosix_ftruncate)
+	RegisterPosixStub("unlink", libScePosix_unlink)
+	RegisterPosixStub("rename", libScePosix_rename)
 	RegisterPosixStub("ioctl", libScePosix_ioctl)
 	RegisterPosixStub("shm_open", libScePosix_shm_open)
 

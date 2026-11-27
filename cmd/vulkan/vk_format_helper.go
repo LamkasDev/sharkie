@@ -83,6 +83,30 @@ func GetFormatAspectFlags(format vk.Format) vk.ImageAspectFlags {
 	return vk.ImageAspectFlags(vk.ImageAspectDepthBit | vk.ImageAspectStencilBit)
 }
 
+// RedBlueSwappedFormat returns the 8-bit four-channel format of the opposite
+// byte order (RGBA for BGRA and back), or false for any other format.
+func RedBlueSwappedFormat(format vk.Format) (vk.Format, bool) {
+	pairs := [][2]vk.Format{
+		{vk.FormatR8g8b8a8Unorm, vk.FormatB8g8r8a8Unorm},
+		{vk.FormatR8g8b8a8Snorm, vk.FormatB8g8r8a8Snorm},
+		{vk.FormatR8g8b8a8Uscaled, vk.FormatB8g8r8a8Uscaled},
+		{vk.FormatR8g8b8a8Sscaled, vk.FormatB8g8r8a8Sscaled},
+		{vk.FormatR8g8b8a8Uint, vk.FormatB8g8r8a8Uint},
+		{vk.FormatR8g8b8a8Sint, vk.FormatB8g8r8a8Sint},
+		{vk.FormatR8g8b8a8Srgb, vk.FormatB8g8r8a8Srgb},
+	}
+	for _, pair := range pairs {
+		switch format {
+		case pair[0]:
+			return pair[1], true
+		case pair[1]:
+			return pair[0], true
+		}
+	}
+
+	return format, false
+}
+
 // IsBgraFormat reports whether an 8-bit four-channel format stores blue in its first byte.
 func IsBgraFormat(format vk.Format) bool {
 	switch format {

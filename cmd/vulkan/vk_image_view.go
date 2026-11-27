@@ -55,7 +55,7 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 	components := imageViewComponentMapping(request, storageLayout)
 	format := request.Image.ImageFormat
 	if storageLayout {
-		format = StorageImageFormat(format)
+		format = storageViewByteOrder(handles, request, StorageImageFormat(format))
 	}
 	if !request.IsSurface && !request.ForPresentation {
 		format = ShaderViewFormat(format)
@@ -151,6 +151,35 @@ func (view *VulkanImageView) Destroy(device vk.Device) {
 		vk.DestroyImageView(device, view.StorageImageView, nil)
 		view.StorageImageView = vk.NullImageView
 	}
+}
+
+// storageViewByteOrder picks the 8_8_8_8 storage view format whose byte order
+// matches the T#: an image store applies the inverse of its X/Z selectors, so
+// a Z,Y,X,W descriptor writes blue to the first byte. Storage views cannot
+// swizzle, so the R/B-exchanged format of the same class carries the swap.
+func storageViewByteOrder(handles *VulkanHandles, request VulkanImageViewRequest, format vk.Format) vk.Format {
+	descriptor := request.Descriptor
+	if descriptor.DataFormat != gcn2.GcnDataFormat8_8_8_8 {
+		return format
+	}
+	swapsRedBlue := descriptor.DstSelX == 6 && descriptor.DstSelZ == 4
+	if IsBgraFormat(format) == swapsRedBlue {
+		return format
+	}
+	swapped, ok := RedBlueSwappedFormat(format)
+	if !ok {
+		return format
+	}
+
+	// Keep the image's own order when the device can't store the other one.
+	var props vk.FormatProperties
+	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, swapped, &props)
+	props.Deref()
+	if props.OptimalTilingFeatures&vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit) == 0 {
+		return format
+	}
+
+	return swapped
 }
 
 func imageViewAspect(request VulkanImageViewRequest) vk.ImageAspectFlags {

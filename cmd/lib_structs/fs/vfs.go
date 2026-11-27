@@ -376,7 +376,7 @@ func (fsys *FS) Remove(name string) error {
 	dir.mu.Lock()
 	defer dir.mu.Unlock()
 
-	node, actualName := findVirtualChild(dir, baseName)
+	node, actualName := lookupChildLocked(dir, baseName)
 	if node == nil {
 		return fs.ErrNotExist
 	}
@@ -386,6 +386,13 @@ func (fsys *FS) Remove(name string) error {
 		return errors.New("directory not empty")
 	}
 	// TODO: remove if mounted.
+
+	// Delete the host entry too, or the next lookup would find it again.
+	if node.hostPath != "" {
+		if err := os.Remove(node.hostPath); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
 
 	// Remove from the parent's map.
 	delete(dir.children, actualName)

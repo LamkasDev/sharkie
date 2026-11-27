@@ -84,6 +84,8 @@ func RegisterKernelStubs() {
 	elf.RegisterStub("libkernel", "sceKernelPwrite", libKernel_sceKernelPwrite)
 	elf.RegisterStub("libkernel", "sceKernelTruncate", libKernel_sceKernelTruncate)
 	elf.RegisterStub("libkernel", "sceKernelFtruncate", libKernel_sceKernelFtruncate)
+	elf.RegisterStub("libkernel", "sceKernelUnlink", libKernel_sceKernelUnlink)
+	elf.RegisterStub("libkernel", "sceKernelRename", libKernel_sceKernelRename)
 	elf.RegisterStub("libkernel", "sceKernelLseek", libKernel_sceKernelLseek)
 	elf.RegisterStub("libkernel", "sceKernelStat", libKernel_sceKernelStat)
 	elf.RegisterStub("libkernel", "sceKernelFstat", libKernel_sceKernelFstat)

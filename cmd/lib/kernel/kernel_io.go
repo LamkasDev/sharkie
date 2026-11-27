@@ -131,6 +131,26 @@ func libKernel_sceKernelFtruncate(fd FileDescriptor, length int64) int32 {
 	return 0
 }
 
+// sceKernelUnlink deletes a file, returning a Sony error code on failure.
+func libKernel_sceKernelUnlink(pathPtr Cstring) int32 {
+	err := posix.Unlink(pathPtr)
+	if err != 0 {
+		return int32(emu.GetErrno() - SonyErrorOffset)
+	}
+
+	return 0
+}
+
+// sceKernelRename moves a file or directory, returning a Sony error code on failure.
+func libKernel_sceKernelRename(oldPathPtr, newPathPtr Cstring) int32 {
+	err := posix.Rename(oldPathPtr, newPathPtr)
+	if err != 0 {
+		return int32(emu.GetErrno() - SonyErrorOffset)
+	}
+
+	return 0
+}
+
 // 0x0000000000000970
 // __int64 __fastcall ioctl()
 func libKernel_ioctl(fd FileDescriptor, request uint64, argPtr uintptr) int32 {
