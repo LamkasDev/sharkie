@@ -107,8 +107,9 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 		imageUsage = vk.ImageUsageFlags(vk.ImageUsageSampledBit)
 	}
 	if (formatProps.OptimalTilingFeatures & vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit)) == 0 {
-		if imageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
-			logger.Printf("Failed assigning storage bit to format %d.\n", request.Image.ImageFormat)
+		// Sampled views of sRGB images drop the storage usage by design.
+		if storageLayout {
+			logger.Printf("Failed assigning storage bit to format %d.\n", format)
 		}
 		imageUsage &^= vk.ImageUsageFlags(vk.ImageUsageStorageBit)
 	}

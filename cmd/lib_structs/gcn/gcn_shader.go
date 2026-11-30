@@ -73,6 +73,9 @@ func NewGcnShader(stage GcnShaderStage, address uintptr) (*GcnShader, error) {
 	instructions, foundEndProgram, err := readShaderInstructions(stage, func(offset uintptr) uint32 {
 		return *(*uint32)(unsafe.Pointer(address + offset*4))
 	})
+	if decodeErr, ok := err.(*ShaderDecodeError); ok {
+		decodeErr.Address = address
+	}
 	if err != nil {
 		return shader, err
 	}
@@ -124,8 +127,8 @@ func (shader *GcnShader) MatchesMemory(stage GcnShaderStage) bool {
 }
 
 func readShaderInstructions(stage GcnShaderStage, read func(uintptr) uint32) ([]spec.Instruction, bool, error) {
-	// Retain the existing 16 KiB shader scan limit.
-	const limit = uintptr(GcnShaderMaxDwords / 4)
+	// Scan at most GcnShaderMaxDwords; large uber shaders branch past 16 KiB.
+	const limit = uintptr(GcnShaderMaxDwords)
 	var instructions []spec.Instruction
 	var furthestTarget uintptr
 	for offset := uintptr(0); offset < limit; {
@@ -143,7 +146,7 @@ func readShaderInstructions(stage GcnShaderStage, read func(uintptr) uint32) ([]
 		}
 		instruction, err := NewInstruction(offset, NewEncoding(word), words)
 		if err != nil {
-			return instructions, false, err
+			return instructions, false, newShaderDecodeError(stage, offset, word, instructions, read, err)
 		}
 		instructions = append(instructions, instruction)
 		if instruction.IsBranchTerminator() && word != GcnShaderEndProgramStandard {

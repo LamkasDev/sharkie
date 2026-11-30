@@ -3,9 +3,12 @@ package translation
 import (
 	"math"
 	"math/bits"
+	"sync"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
+	"github.com/LamkasDev/sharkie/cmd/logger"
+	"github.com/gookit/color"
 	"go101.org/nstd"
 )
 
@@ -235,8 +238,19 @@ func readScalarOperand(op uint32, instr *gcnSpec.Instruction, registers *gcnSpec
 	case op == gcnSpec.OpLiteral && instr.HasLiteral:
 		return instr.Literal
 	case op >= gcnSpec.OpVgpr0:
-		panic("unhandled")
+		// The scalar walk cannot know vector registers; like unwritten lanes, they read as zero.
+		logVectorScalarOperand(instr)
 	}
 
 	return 0
+}
+
+var loggedVectorScalarOperands sync.Map
+
+// logVectorScalarOperand reports, once per instruction text, a VGPR read where the resolver needs a scalar.
+func logVectorScalarOperand(instr *gcnSpec.Instruction) {
+	text := instr.String()
+	if _, seen := loggedVectorScalarOperands.LoadOrStore(text, true); !seen {
+		logger.Printf("[%s] resolver read a VGPR as a scalar operand, using 0: %s\n", color.Blue.Sprint("SHADER"), text)
+	}
 }

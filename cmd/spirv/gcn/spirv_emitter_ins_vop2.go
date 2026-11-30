@@ -159,6 +159,10 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		vec := b.EmitCompositeConstruct(ctx.GetId(BlockContextIdTypeV2Float), val0, val1)
 		resU := b.EmitExtInst(ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpPackHalf2x16, vec)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
+	case gcnSpec.Vop2OpCvtPknormI16F32, gcnSpec.Vop2OpCvtPknormU16F32:
+		emitVOP2PackNorm(b, instr, ctx, details)
+	case gcnSpec.Vop2OpCvtPkU16U32, gcnSpec.Vop2OpCvtPkI16I32:
+		emitVOP2PackInt16(b, instr, ctx, details)
 	case gcnSpec.Vop2OpLshlB32, gcnSpec.Vop2OpLshlrevB32, gcnSpec.Vop2OpLshrB32, gcnSpec.Vop2OpLshrrevB32,
 		gcnSpec.Vop2OpAshrI32, gcnSpec.Vop2OpAshrrevI32:
 		emitVOP2Shift(b, instr, ctx, details)
@@ -300,6 +304,42 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	default:
 		panic(fmt.Sprintf("unknown vop2 op %s", gcnSpec.Mnemotics[gcnSpec.EncVOP2][details.Op]))
 	}
+}
+
+// emitVOP2PackNorm packs two floats as 16-bit snorm/unorm with S0 in the low half.
+func emitVOP2PackNorm(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.VectorDetails) {
+	val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+	val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+	vec := b.EmitCompositeConstruct(ctx.GetId(BlockContextIdTypeV2Float), val0, val1)
+	op := spec.SpvGlslOpPackUnorm2x16
+	if details.Op == gcnSpec.Vop2OpCvtPknormI16F32 {
+		op = spec.SpvGlslOpPackSnorm2x16
+	}
+	resU := b.EmitExtInst(ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeGlsl), op, vec)
+	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
+}
+
+// emitVOP2PackInt16 saturates two 32-bit integers to 16 bits and packs them with S0 in the low half.
+func emitVOP2PackInt16(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.VectorDetails) {
+	typeUint, typeInt := ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeInt)
+	glsl := ctx.GetId(BlockContextIdTypeGlsl)
+	val0 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
+	val1 := GetOperandUintValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
+	saturate := func(value SpirvId) SpirvId {
+		if details.Op == gcnSpec.Vop2OpCvtPkU16U32 {
+			return b.EmitExtInst(typeUint, glsl, spec.SpvGlslOpUMin, value, b.EmitConstantUint(typeUint, 0xFFFF))
+		}
+		low := b.EmitBitcast(typeInt, b.EmitConstantUint(typeUint, 0xFFFF8000))
+		high := b.EmitBitcast(typeInt, b.EmitConstantUint(typeUint, 0x7FFF))
+		clamped := b.EmitExtInst(typeInt, glsl, spec.SpvGlslOpSClamp, b.EmitBitcast(typeInt, value), low, high)
+
+		return b.EmitBitwiseAnd(typeUint, b.EmitBitcast(typeUint, clamped), b.EmitConstantUint(typeUint, 0xFFFF))
+	}
+
+	// D = {sat16(S1), sat16(S0)}.
+	high := b.EmitShiftLeftLogical(typeUint, saturate(val1), b.EmitConstantUint(typeUint, 16))
+	resU := b.EmitBitwiseOr(typeUint, saturate(val0), high)
+	StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resU, false)
 }
 
 func emitLaneCarry(b *SpvBuilder, typeUint, typeUint64, mask, lane SpirvId) SpirvId {

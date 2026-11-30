@@ -307,9 +307,37 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 
 		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFma, val0, val1, val2)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
+	case details.Op == gcnSpec.Vop3OpLshlB64, details.Op == gcnSpec.Vop3OpLshrB64, details.Op == gcnSpec.Vop3OpAshrI64:
+		emitVOP3Shift64(b, instr, ctx, details)
 	default:
 		panic(fmt.Sprintf("unknown vop3 op %s", gcnSpec.Mnemotics[gcnSpec.EncVOP3][details.Op]))
 	}
+}
+
+// emitVOP3Shift64 shifts the 64-bit S0 by S1[5:0] and stores both halves of the result.
+func emitVOP3Shift64(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, details *gcnSpec.Vop3Details) {
+	typeUint, typeUint64 := ctx.GetId(BlockContextIdTypeUint), ctx.GetId(BlockContextIdTypeUint64)
+	lo, hi := ctx.GetOperand64Value(b, details.Src0, instr.Literal)
+	value := ctx.Pack64(b, lo, hi)
+	amount := b.EmitBitwiseAnd(typeUint, ctx.GetOperandUintValue(b, details.Src1, instr.Literal), b.EmitConstantUint(typeUint, 63))
+	amount = b.EmitUConvert(typeUint64, amount)
+
+	var result SpirvId
+	switch details.Op {
+	case gcnSpec.Vop3OpLshlB64:
+		result = b.EmitShiftLeftLogical(typeUint64, value, amount)
+	case gcnSpec.Vop3OpLshrB64:
+		result = b.EmitShiftRightLogical(typeUint64, value, amount)
+	default:
+		typeInt64 := ctx.GetId(BlockContextIdTypeInt64)
+		signed := b.EmitShiftRightArithmetic(typeInt64, b.EmitBitcast(typeInt64, value), amount)
+		result = b.EmitBitcast(typeUint64, signed)
+	}
+
+	// Write the low and high dwords to consecutive VGPRs.
+	ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0, b.EmitUConvert(typeUint, result))
+	high := b.EmitShiftRightLogical(typeUint64, result, ctx.GetConstId(ConstId64Uint32))
+	ctx.StoreRegisterPointerMasked(b, details.Vdst+gcnSpec.OpVgpr0+1, b.EmitUConvert(typeUint, high))
 }
 
 func emitMadU64U32(b *SpvBuilder, typeUint64, typeBool, x, y, accumulator SpirvId) (SpirvId, SpirvId) {

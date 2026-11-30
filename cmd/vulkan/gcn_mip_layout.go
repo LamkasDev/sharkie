@@ -73,8 +73,9 @@ func imageSizeMicroTiled(pitch, height, thickness, bpp, numSamples uint32) (pitc
 	return pitchAligned, heightAligned, int(logSz)
 }
 
-func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32, tilingIndex uint8) (pitchAligned, heightAligned uint32, size int) {
-	var pitchAlign, heightAlign uint32
+// macroTileAlignment returns the texel pitch and height a macro-tiled level
+// pads to, for a texel size in bits.
+func macroTileAlignment(bpp uint32, tilingIndex uint8) (pitchAlign, heightAlign uint32) {
 	switch bpp {
 	case 8: // 1 byte
 		pitchAlign, heightAlign = 256, 128
@@ -88,6 +89,12 @@ func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32, tilin
 	if tilingIndex == 14 && bpp == 64 {
 		pitchAlign = 128 // Thin2DThin mode 3 (16 banks, aspect 2).
 	}
+
+	return pitchAlign, heightAlign
+}
+
+func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32, tilingIndex uint8) (pitchAligned, heightAligned uint32, size int) {
+	pitchAlign, heightAlign := macroTileAlignment(bpp, tilingIndex)
 	pitchAligned = (pitch + pitchAlign - 1) &^ (pitchAlign - 1)
 	heightAligned = (height + heightAlign - 1) &^ (heightAlign - 1)
 	logSz := (pitchAligned * heightAligned * bpp * numSamples) / 8
@@ -95,20 +102,20 @@ func imageSizeMacroTiled(pitch, height, thickness, bpp, numSamples uint32, tilin
 	return pitchAligned, heightAligned, int(logSz)
 }
 
-// tileModeForMip downgrades small mip levels of Thin2DThin textures to 1D thin tiles.
+// tileModeForMip downgrades mip levels of Thin2DThin textures smaller than a
+// macro tile to 1D thin tiles. The threshold must match the macro padding, or
+// small levels of 1- and 2-byte formats pad to whole macro tiles and the
+// chain overruns the guest allocation.
 func tileModeForMip(descriptor spirvStructs.ImageDescriptor, mip, bytesPerPixel uint32) uint8 {
-	if descriptor.TilingIndex != 14 || mip == 0 || (bytesPerPixel != 4 && bytesPerPixel != 8 && bytesPerPixel != 16) {
+	if descriptor.TilingIndex != 14 || mip == 0 {
 		return descriptor.TilingIndex
 	}
 	w, h := mipTexelSize(descriptor.Width, descriptor.Height, descriptor.Pitch, uint8(mip), descriptor.Pow2Pad)
 	if descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && descriptor.DataFormat <= gcn2.GcnDataFormatBC7 {
 		w, h = max((w+3)/4, 1), max((h+3)/4, 1)
 	}
-	pitchAlign := uint32(128)
-	if bytesPerPixel == 16 {
-		pitchAlign = 64
-	}
-	if w < pitchAlign || h < 64 {
+	pitchAlign, heightAlign := macroTileAlignment(bytesPerPixel*8, descriptor.TilingIndex)
+	if w < pitchAlign || h < heightAlign {
 		return 13
 	}
 

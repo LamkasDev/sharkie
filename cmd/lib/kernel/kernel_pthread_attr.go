@@ -134,7 +134,21 @@ func libKernel_scePthreadAttrGet(threadPtr uintptr, attrHandlePtr *uintptr) uint
 		return err
 	}
 
-	thread := emu.GetCurrentThread()
+	// The attributes describe the target thread, not the caller. Like
+	// FreeBSD's pthread_attr_get_np, exited threads are not found; games
+	// poll this to wait for a thread to finish.
+	thread := emu.GetThreadForPtr(threadPtr)
+	if thread == nil || threadExited(thread) {
+		logger.Printf("%-132s %s failed due to invalid thread %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("scePthreadAttrGet"),
+			color.Yellow.Sprintf("0x%X", threadPtr),
+		)
+
+		err = ESRCH
+
+		return err - SonyErrorOffset
+	}
 	attr.StackAddress = thread.Stack.Address
 	attr.StackSize = thread.Stack.Size
 	attr.GuardSize = GuardPageSize
@@ -240,4 +254,12 @@ func libKernel_scePthreadAttrGetaffinity(attrHandlePtr *uintptr, outMaskPtr uint
 	}
 
 	return 0
+}
+
+// threadExited reports whether the thread has finished running.
+func threadExited(thread *emu.Thread) bool {
+	thread.Lock.RLock()
+	defer thread.Lock.RUnlock()
+
+	return thread.Exited
 }

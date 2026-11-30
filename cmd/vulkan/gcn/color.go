@@ -97,27 +97,20 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 
 	var r, g, b, a float32 = 0.0, 0.0, 0.0, 1.0
 	switch dataFormat {
-	case gcn.GcnDataFormat8:
-		switch numFormat {
-		case gcn.GcnNumFormatUnorm:
-			r = float32(word0&0xFF) / 255.0
-		default:
+	case gcn.GcnDataFormat8, gcn.GcnDataFormat8_8:
+		if !isNormFormat(numFormat) {
 			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
-	case gcn.GcnDataFormat8_8:
-		switch numFormat {
-		case gcn.GcnNumFormatUnorm:
-			r = float32(word0&0xFF) / 255.0
-			g = float32((word0>>8)&0xFF) / 255.0
-		default:
-			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
+		r = normChannel(word0, 8, numFormat)
+		if dataFormat == gcn.GcnDataFormat8_8 {
+			g = normChannel(word0>>8, 8, numFormat)
 		}
 	case gcn.GcnDataFormat16:
-		switch numFormat {
-		case gcn.GcnNumFormatUnorm:
-			r = float32(word0&0xFFFF) / 65535.0
-		case gcn.GcnNumFormatSfloat:
+		switch {
+		case numFormat == gcn.GcnNumFormatSfloat:
 			r = float16.Frombits(uint16(word0)).Float32()
+		case isNormFormat(numFormat):
+			r = normChannel(word0, 16, numFormat)
 		default:
 			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
@@ -128,11 +121,22 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 		default:
 			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
-	case gcn.GcnDataFormat16_16:
+	case gcn.GcnDataFormat32_32:
 		switch numFormat {
 		case gcn.GcnNumFormatSfloat:
+			r = math.Float32frombits(word0)
+			g = math.Float32frombits(word1)
+		default:
+			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
+		}
+	case gcn.GcnDataFormat16_16:
+		switch {
+		case numFormat == gcn.GcnNumFormatSfloat:
 			r = float16.Frombits(uint16(word0)).Float32()
 			g = float16.Frombits(uint16(word0 >> 16)).Float32()
+		case isNormFormat(numFormat):
+			r = normChannel(word0, 16, numFormat)
+			g = normChannel(word0>>16, 16, numFormat)
 		default:
 			panic(fmt.Sprintf("unhandled clear color format %d (number type %d)", dataFormat, numFormat))
 		}
@@ -225,6 +229,23 @@ func TranslateClearColor(word0 uint32, word1 uint32, dataFormat uint32, numForma
 	}
 
 	return []float32{r, g, b, a}
+}
+
+// isNormFormat reports whether clear words of this number type decode as unorm or snorm.
+func isNormFormat(numFormat uint32) bool {
+	return numFormat == gcn.GcnNumFormatUnorm || numFormat == gcn.GcnNumFormatSnorm
+}
+
+// normChannel decodes the low bits of word as a unorm or snorm channel.
+func normChannel(word uint32, bits uint, numFormat uint32) float32 {
+	mask := uint32(1)<<bits - 1
+	if numFormat == gcn.GcnNumFormatSnorm {
+		// Sign-extend; the most negative code clamps to -1.
+		value := int32(word<<(32-bits)) >> (32 - bits)
+		return max(float32(value)/float32(mask>>1), -1)
+	}
+
+	return float32(word&mask) / float32(mask)
 }
 
 func srgbToLinear(value float32) float32 {
