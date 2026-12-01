@@ -2,7 +2,6 @@ package translation
 
 import (
 	"fmt"
-	"syscall"
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
@@ -51,7 +50,7 @@ func (t *GpuTranslator) createFallbackTexture(imageType uint8) (*vulkan.VulkanSu
 		Type: imageType,
 	}
 	size := vulkan.DescriptorGuestSize(descriptor)
-	data, err := syscall.Mmap(-1, 0, int(size), syscall.PROT_READ|syscall.PROT_WRITE, syscall.MAP_ANON|syscall.MAP_PRIVATE)
+	data, err := allocHostMemory(int(size))
 	if err != nil {
 		return nil, fmt.Errorf("map fallback texture memory: %w", err)
 	}

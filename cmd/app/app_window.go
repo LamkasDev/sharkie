@@ -1,11 +1,15 @@
 package app
 
 import (
+	"bytes"
 	"fmt"
+	"image"
+	_ "image/png"
 	"log"
 	"time"
 
 	"github.com/LamkasDev/cimgui-go-vulkan/backend"
+	"github.com/LamkasDev/sharkie"
 	"github.com/elokore/glfw/v3.4/glfw"
 	vk "github.com/goki/vulkan"
 )
@@ -59,6 +63,7 @@ func getSwapchainDimensions(monitor *glfw.Monitor, videoMode *glfw.VidMode) *bac
 func createWindow(monitor *glfw.Monitor, videoMode *glfw.VidMode, dimensions *backend.SwapchainDimensions) *glfw.Window {
 	glfw.WindowHint(glfw.ClientAPI, glfw.NoAPI)
 	glfw.WindowHint(glfw.Resizable, glfw.False)
+	glfw.WindowHint(glfw.Visible, glfw.False)
 
 	if monitor != nil {
 		// Additional hints for exclusive fullscreen.
@@ -80,11 +85,13 @@ func createWindow(monitor *glfw.Monitor, videoMode *glfw.VidMode, dimensions *ba
 	if err != nil {
 		panic(fmt.Errorf("glfw.CreateWindow: %w", err))
 	}
+	setWindowIcons(window)
+	applyPlatformWindowStyle(window)
+	window.Show()
 
 	// Additional fullscreen setup.
 	if monitor != nil {
 		// Force window to front and focus.
-		window.Show()
 		window.Focus()
 
 		// Disable cursor in fullscreen.
@@ -92,4 +99,26 @@ func createWindow(monitor *glfw.Monitor, videoMode *glfw.VidMode, dimensions *ba
 	}
 
 	return window
+}
+
+// setWindowIcons gives the window the embedded app icons; the executable's
+// resource icon only covers Explorer and shortcuts.
+func setWindowIcons(window *glfw.Window) {
+	var icons []image.Image
+	for _, name := range []string{"winres/icon.png", "winres/icon16.png"} {
+		data, err := sharkie.Assets.ReadFile(name)
+		if err != nil {
+			log.Printf("window icon %s: %v", name, err)
+			continue
+		}
+		icon, _, err := image.Decode(bytes.NewReader(data))
+		if err != nil {
+			log.Printf("window icon %s: %v", name, err)
+			continue
+		}
+		icons = append(icons, icon)
+	}
+	if len(icons) != 0 {
+		window.SetIcon(icons)
+	}
 }

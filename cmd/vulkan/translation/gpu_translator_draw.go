@@ -9,6 +9,7 @@ import (
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
 	"github.com/gookit/color"
@@ -89,10 +90,6 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 	pushVs.VpXScale, pushVs.VpXOffset = transform.xScale, transform.xOffset
 	pushVs.VpYScale, pushVs.VpYOffset = transform.yScale, transform.yOffset
 	pushVs.VpZScale, pushVs.VpZOffset = transform.zScale, transform.zOffset
-	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
-		vk.ShaderStageFlags(vk.ShaderStageVertexBit|vk.ShaderStageComputeBit),
-		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushVs))
-
 	// The fragment control word's high bits carry per-target export remaps.
 	pushFs := pushVs
 	pushFs.UserSgprCount = gpu.DecodeUserSgprCount(draw.PixelShRsrc2)
@@ -102,9 +99,9 @@ func (t *GpuTranslator) pushDrawConstants(draw *gpu.LiverpoolDraw) spirvStructs.
 	pushFs.VteControl = t.activeVteControl |
 		t.activeColorExportSwapMask<<spirvStructs.FragmentColorSwapShift |
 		t.activeColorExportAlphaMask<<spirvStructs.FragmentColorAlphaToRedShift
-	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
-		vk.ShaderStageFlags(vk.ShaderStageFragmentBit),
-		spirvStructs.PushConstantsSize, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushFs))
+	block := spirvStructs.PackPushConstants(&pushVs, &pushFs)
+	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout, vulkan.PushConstantStageFlags,
+		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&block))
 
 	return pushVs
 }

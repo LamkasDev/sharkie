@@ -25,9 +25,25 @@ func ExceptionHandlerGo() uintptr {
 	code := exceptionInfo.ExceptionRecord.ExceptionCode
 	ctx := exceptionInfo.ContextRecord
 
-	// TODO: finish this.
-	if len(kernel.ExceptionHandlers) > 0 {
-		panic("not implemented")
+	// Pass control to guest exception handlers.
+	if orbisSignum := PlatformToOrbisSignal(int(code)); orbisSignum != 0 {
+		if handlerAddr, ok := kernel.GetExceptionHandler(orbisSignum); ok {
+			if logger.LogExceptions {
+				logger.Printf(
+					"[%s] Jumping to guest exception handler for signal %s at %s (%s)...\n",
+					color.Green.Sprint(thread.Name),
+					color.Green.Sprint(orbisSignum),
+					color.Yellow.Sprintf("0x%X", handlerAddr),
+					GlobalModuleManager.GetCallSiteTextShort(),
+				)
+			}
+			uctx := &kernel.Ucontext{}
+			exceptionInfo.CopyTo(uctx)
+			thread.CallAndWaitFromStub(handlerAddr, uintptr(orbisSignum), uintptr(unsafe.Pointer(uctx)))
+			exceptionInfo.CopyFrom(uctx)
+
+			return sys_struct.EXCEPTION_CONTINUE_EXECUTION
+		}
 	}
 
 	switch code {

@@ -32,13 +32,9 @@ func (t *GpuTranslator) Dispatch(frame uint64, dispatch *gpu.LiverpoolDispatch) 
 
 	pushData := t.basePushConstants(dispatch.UserDataHash, dispatch.ComputeShRsrc2, t.activeImageBases[imageTableRangeCompute])
 	pushData.AddressTranslationBase = t.activeTranslationBases[imageTableRangeCompute]
-	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
-		vk.ShaderStageFlags(vk.ShaderStageVertexBit|vk.ShaderStageComputeBit),
-		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&pushData))
-	var fragmentData spirvStructs.PushConstants
-	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout,
-		vk.ShaderStageFlags(vk.ShaderStageFragmentBit),
-		spirvStructs.PushConstantsSize, spirvStructs.PushConstantsSize, unsafe.Pointer(&fragmentData))
+	block := spirvStructs.PackPushConstants(&pushData, nil)
+	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout, vulkan.PushConstantStageFlags,
+		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&block))
 
 	// Workgroups wider than Vulkan allows are split along X.
 	dimX := dispatch.DimX

@@ -4,8 +4,6 @@ import (
 	"fmt"
 	"slices"
 	"sync"
-	"syscall"
-	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 )
@@ -256,8 +254,7 @@ func (m *MemoryManager) UpdateTraps(address, size uintptr, protState int) {
 		if runSize == 0 {
 			return
 		}
-		data := unsafe.Slice((*byte)(unsafe.Pointer(runStart)), runSize)
-		if err := syscall.Mprotect(data, sysProt); err != nil {
+		if err := hostProtect(runStart, runSize, sysProt); err != nil {
 			fmt.Printf("failed mprotect on %X (size %X): %v\n", runStart, runSize, err)
 		}
 		runSize = 0

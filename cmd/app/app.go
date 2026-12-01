@@ -5,8 +5,8 @@ import (
 	"context"
 	"fmt"
 	"log"
-	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"runtime/pprof"
 	"time"
 	"unsafe"
@@ -60,7 +60,7 @@ func SetupApplication() error {
 	if err := glfw.Init(); err != nil {
 		return fmt.Errorf("glfw init: %w", err)
 	}
-	gameControllerDb, err := sharkie.Assets.ReadFile(filepath.Join("data", "gamecontrollerdb.txt"))
+	gameControllerDb, err := sharkie.Assets.ReadFile("data/gamecontrollerdb.txt") // embed.FS paths always use forward slashes
 	if err != nil {
 		return fmt.Errorf("failed reading gamecontrollerdb.txt: %w", err)
 	}
@@ -122,7 +122,15 @@ func SetupApplication() error {
 }
 
 func RunApplication() error {
-	defer CloseApplication()
+	defer func() {
+		// CloseApplication ends in closer.Close(), which exits the process with
+		// code 0; running it while panicking would swallow the panic entirely.
+		if r := recover(); r != nil {
+			logger.Printf("renderer: main loop panicked: %v\n%s", r, debug.Stack())
+			panic(r)
+		}
+		CloseApplication()
+	}()
 
 	// Start goroutine to consume ring work/frames.
 	consumeRingWorkDone := make(chan struct{})
@@ -306,6 +314,7 @@ func (app *Application) VulkanDeviceExtensions() []string {
 	}
 	if runtime.GOOS == "windows" {
 		extensions = append(extensions, "VK_KHR_external_memory_win32")
+		extensions = append(extensions, "VK_EXT_external_memory_host")
 	}
 
 	return extensions
@@ -331,7 +340,6 @@ func (app *Application) VulkanDeviceCreateNext() unsafe.Pointer {
 		BufferDeviceAddress:               vk.True,
 		StorageBuffer8BitAccess:           vk.True,
 		UniformAndStorageBuffer8BitAccess: vk.True,
-		StoragePushConstant8:              vk.True,
 		ShaderInt8:                        vk.True,
 	}
 	features2 := &vk.PhysicalDeviceFeatures2{

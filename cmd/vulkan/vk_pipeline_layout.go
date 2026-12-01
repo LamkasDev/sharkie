@@ -8,15 +8,19 @@ import (
 	vk "github.com/goki/vulkan"
 )
 
+// PushConstantStageFlags are the stages of the shared push constant range;
+// every push to it must name all of them.
+const PushConstantStageFlags = vk.ShaderStageFlags(vk.ShaderStageVertexBit | vk.ShaderStageFragmentBit | vk.ShaderStageComputeBit)
+
 // CreateStubPipelineLayout creates the pipeline layout every translated
-// shader uses: the address translation set, the image table set and a push
-// constant range per vertex/compute and fragment stage.
+// shader uses: the address translation set, the image table set and one
+// push constant range all stages share.
 func CreateStubPipelineLayout(handles *VulkanHandles) (vk.PipelineLayout, vk.DescriptorSetLayout, vk.DescriptorSetLayout, error) {
 	limits := handles.DeviceProperties.Limits
 	limits.Deref()
-	if limit := limits.MaxPushConstantsSize; 2*spirvStructs.PushConstantsSize > limit {
+	if limit := limits.MaxPushConstantsSize; spirvStructs.PushConstantsSize > limit {
 		return vk.NullPipelineLayout, vk.NullDescriptorSetLayout, vk.NullDescriptorSetLayout,
-			fmt.Errorf("push constants need %d bytes, device allows %d", 2*spirvStructs.PushConstantsSize, limit)
+			fmt.Errorf("push constants need %d bytes, device allows %d", spirvStructs.PushConstantsSize, limit)
 	}
 
 	var globalLayout vk.DescriptorSetLayout
@@ -134,17 +138,12 @@ func CreateStubPipelineLayout(handles *VulkanHandles) (vk.PipelineLayout, vk.Des
 		SType: vk.StructureTypePipelineLayoutCreateInfo,
 		PPushConstantRanges: []vk.PushConstantRange{
 			{
-				StageFlags: vk.ShaderStageFlags(vk.ShaderStageVertexBit | vk.ShaderStageComputeBit),
+				StageFlags: PushConstantStageFlags,
 				Offset:     0,
 				Size:       spirvStructs.PushConstantsSize,
 			},
-			{
-				StageFlags: vk.ShaderStageFlags(vk.ShaderStageFragmentBit),
-				Offset:     spirvStructs.PushConstantsSize,
-				Size:       spirvStructs.PushConstantsSize,
-			},
 		},
-		PushConstantRangeCount: 2,
+		PushConstantRangeCount: 1,
 		PSetLayouts:            []vk.DescriptorSetLayout{globalLayout, imageLayout},
 		SetLayoutCount:         2,
 	}, nil, &layout)
