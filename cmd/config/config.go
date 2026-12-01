@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/LamkasDev/sharkie/cmd/pkg"
 	gap "github.com/muesli/go-app-paths"
 )
 
@@ -96,6 +97,9 @@ func SaveConfig() error {
 	if err != nil {
 		return err
 	}
+	if err = os.MkdirAll(filepath.Dir(configPath), 0755); err != nil {
+		return err
+	}
 
 	return os.WriteFile(configPath, data, 0644)
 }
@@ -146,41 +150,67 @@ func GetDownloadDir() string {
 	return downloadPath
 }
 
+// ResolveGame resolves a game directory, a .pkg file (extracted next to it on
+// first launch), or either of those by name inside a library directory.
 func ResolveGame(arg string) error {
-	// Try as an absolute or relative directory first.
-	info, err := os.Stat(arg)
-	if err == nil && info.IsDir() {
-		if _, err = os.Stat(filepath.Join(arg, "Image0", "eboot.bin")); err == nil {
-			GameDirectory = arg
-			GameName = filepath.Base(arg)
-			return nil
-		}
-		if _, err = os.Stat(filepath.Join(arg, "Image0", "eboot.elf")); err == nil {
-			GameDirectory = arg
-			GameName = filepath.Base(arg)
-			return nil
-		}
-	}
-
-	// Not a valid direct path, try searching in LibraryDirectories.
+	candidates := []string{arg}
 	if GlobalConfig != nil {
 		for _, libDir := range GlobalConfig.LibraryDirectories {
-			gamePath := filepath.Join(libDir, arg)
-			info, err = os.Stat(gamePath)
-			if err == nil && info.IsDir() {
-				if _, err = os.Stat(filepath.Join(gamePath, "Image0", "eboot.bin")); err == nil {
-					GameDirectory = gamePath
-					GameName = filepath.Base(gamePath)
-					return nil
-				}
-				if _, err = os.Stat(filepath.Join(gamePath, "Image0", "eboot.elf")); err == nil {
-					GameDirectory = gamePath
-					GameName = filepath.Base(gamePath)
-					return nil
-				}
+			candidates = append(candidates, filepath.Join(libDir, arg))
+		}
+	}
+	for _, candidate := range candidates {
+		info, err := os.Stat(candidate)
+		if err != nil {
+			continue
+		}
+		if info.IsDir() {
+			if isGameDirectory(candidate) {
+				GameDirectory = candidate
+				GameName = filepath.Base(candidate)
+				return nil
 			}
+			continue
+		}
+		if pkg.IsPkgPath(candidate) {
+			gameDir, err := InstallPkg(candidate)
+			if err != nil {
+				return err
+			}
+			GameDirectory = gameDir
+			GameName = filepath.Base(gameDir)
+			return nil
 		}
 	}
 
 	return fmt.Errorf("could not resolve game: %s (checked direct path and library directories)", arg)
+}
+
+func isGameDirectory(dir string) bool {
+	for _, eboot := range []string{"eboot.bin", "eboot.elf"} {
+		if _, err := os.Stat(filepath.Join(dir, "Image0", eboot)); err == nil {
+			return true
+		}
+	}
+
+	return false
+}
+
+// InstallPkg extracts a .pkg next to itself (once), printing progress, and returns the game directory.
+func InstallPkg(pkgPath string) (string, error) {
+	lastPercent := int64(-1)
+	gameDir, err := pkg.Install(pkgPath, filepath.Dir(pkgPath), func(done, total int64, _ string) {
+		if total <= 0 {
+			return
+		}
+		if percent := done * 100 / total; percent/10 != lastPercent/10 {
+			lastPercent = percent
+			fmt.Printf("Extracting %s... %d%%\n", filepath.Base(pkgPath), percent)
+		}
+	})
+	if err != nil {
+		return "", fmt.Errorf("install %s: %w", filepath.Base(pkgPath), err)
+	}
+
+	return gameDir, nil
 }

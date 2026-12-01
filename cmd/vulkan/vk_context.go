@@ -269,6 +269,8 @@ func (c *VulkanContext) Destroy() {
 
 	for i := range c.ImageAcquiredSemaphores {
 		vk.DestroySemaphore(c.Device, c.ImageAcquiredSemaphores[i], nil)
+	}
+	for i := range c.DrawCompleteSemaphores {
 		vk.DestroySemaphore(c.Device, c.DrawCompleteSemaphores[i], nil)
 		if c.PresentQueueIndex != c.GraphicsQueueIndex {
 			vk.DestroySemaphore(c.Device, c.ImageOwnershipSemaphores[i], nil)
@@ -440,10 +442,11 @@ func (c *VulkanContext) PrepareSwapchain(dimensions *backend.SwapchainDimensions
 	ret = vk.GetSwapchainImages(c.Device, c.Swapchain, &imageCount, swapchainImages)
 	orPanic(NewError(ret))
 
-	// Re-allocate semaphores if image count changed.
-	if len(c.ImageAcquiredSemaphores) != int(imageCount) {
-		for i := range c.ImageAcquiredSemaphores {
-			vk.DestroySemaphore(c.Device, c.ImageAcquiredSemaphores[i], nil)
+	// Re-allocate per-image semaphores if the image count changed. Acquire
+	// semaphores are indexed by FrameIndex (mod FrameLag) and keep their size:
+	// drivers may give fewer images than FrameLag (e.g. 2 on AMD with minImageCount 1).
+	if len(c.DrawCompleteSemaphores) != int(imageCount) {
+		for i := range c.DrawCompleteSemaphores {
 			vk.DestroySemaphore(c.Device, c.DrawCompleteSemaphores[i], nil)
 			if c.PresentQueueIndex != c.GraphicsQueueIndex {
 				vk.DestroySemaphore(c.Device, c.ImageOwnershipSemaphores[i], nil)
@@ -453,13 +456,10 @@ func (c *VulkanContext) PrepareSwapchain(dimensions *backend.SwapchainDimensions
 		semaphoreCreateInfo := &vk.SemaphoreCreateInfo{
 			SType: vk.StructureTypeSemaphoreCreateInfo,
 		}
-		c.ImageAcquiredSemaphores = make([]vk.Semaphore, imageCount)
 		c.DrawCompleteSemaphores = make([]vk.Semaphore, imageCount)
 		c.ImageOwnershipSemaphores = make([]vk.Semaphore, imageCount)
 		for i := uint32(0); i < imageCount; i++ {
-			ret := vk.CreateSemaphore(c.Device, semaphoreCreateInfo, nil, &c.ImageAcquiredSemaphores[i])
-			orPanic(NewError(ret))
-			ret = vk.CreateSemaphore(c.Device, semaphoreCreateInfo, nil, &c.DrawCompleteSemaphores[i])
+			ret := vk.CreateSemaphore(c.Device, semaphoreCreateInfo, nil, &c.DrawCompleteSemaphores[i])
 			orPanic(NewError(ret))
 			if c.PresentQueueIndex != c.GraphicsQueueIndex {
 				ret = vk.CreateSemaphore(c.Device, semaphoreCreateInfo, nil, &c.ImageOwnershipSemaphores[i])
@@ -617,7 +617,7 @@ func (c *VulkanContext) CurrentFrameFence() vk.Fence {
 }
 
 func (c *VulkanContext) CurrentImageAcquiredSemaphore(imageIdx int) vk.Semaphore {
-	return c.ImageAcquiredSemaphores[imageIdx]
+	return c.ImageAcquiredSemaphores[c.FrameIndex]
 }
 
 func (c *VulkanContext) CurrentDrawCompleteSemaphore(imageIdx int) vk.Semaphore {

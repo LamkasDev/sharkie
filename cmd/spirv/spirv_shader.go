@@ -186,30 +186,16 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	typePtrPcUint := b.EmitTypePointer(spec.SpvStoragePushConstant, typeUint)
 	typePtrPcFloat := b.EmitTypePointer(spec.SpvStoragePushConstant, typeFloat)
 
-	// Annotations for the push-constants.
-	baseOffset := uint32(0)
+	// Annotations for the push-constants. Members keep their declaration
+	// order; offsets place them in the block all stages share.
+	pcStage := PushConstantStageVertex
 	if shader.Stage == GcnShaderStageFragment {
-		baseOffset = PushConstantsSize
+		pcStage = PushConstantStageFragment
 	}
 	b.EmitDecorate(typePc, spec.SpvDecorationBlock)
-	b.EmitMemberDecorate(typePc, 0, spec.SpvDecorationOffset, baseOffset+0)
-	b.EmitMemberDecorate(typePc, 1, spec.SpvDecorationOffset, baseOffset+8)
-	b.EmitMemberDecorate(typePc, 2, spec.SpvDecorationOffset, baseOffset+16)
-	b.EmitMemberDecorate(typePc, 3, spec.SpvDecorationOffset, baseOffset+24)
-
-	b.EmitMemberDecorate(typePc, 4, spec.SpvDecorationOffset, baseOffset+32)
-	b.EmitMemberDecorate(typePc, 5, spec.SpvDecorationOffset, baseOffset+36)
-	b.EmitMemberDecorate(typePc, 6, spec.SpvDecorationOffset, baseOffset+40)
-	b.EmitMemberDecorate(typePc, 7, spec.SpvDecorationOffset, baseOffset+44)
-
-	b.EmitMemberDecorate(typePc, 8, spec.SpvDecorationOffset, baseOffset+48)
-	b.EmitMemberDecorate(typePc, 9, spec.SpvDecorationOffset, baseOffset+52)
-	b.EmitMemberDecorate(typePc, 10, spec.SpvDecorationOffset, baseOffset+56)
-	b.EmitMemberDecorate(typePc, 11, spec.SpvDecorationOffset, baseOffset+60)
-	b.EmitMemberDecorate(typePc, 12, spec.SpvDecorationOffset, baseOffset+64)
-	b.EmitMemberDecorate(typePc, 13, spec.SpvDecorationOffset, baseOffset+68)
-	b.EmitMemberDecorate(typePc, 14, spec.SpvDecorationOffset, baseOffset+72)
-	b.EmitMemberDecorate(typePc, 15, spec.SpvDecorationOffset, baseOffset+76)
+	for member, offset := range PushConstantMemberOffsets(pcStage) {
+		b.EmitMemberDecorate(typePc, uint32(member), spec.SpvDecorationOffset, offset)
+	}
 
 	// Global push-constant variable.
 	typePtrPc := b.EmitTypePointer(spec.SpvStoragePushConstant, typePc)
@@ -634,11 +620,13 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	// Prepare internal IDs.
 	ids := map[SpirvId]SpirvUsedId{
 		// Constants.
-		BlockContextIdFalse:           {Id: idFalse, Name: "false"},
-		BlockContextIdTrue:            {Id: idTrue, Name: "true"},
-		BlockContextIdTypeZeroVec4:    {Id: typeZeroVec4, Name: "zero_vec4_t"},
-		BlockContextIdTypeGlsl:        {Id: typeGLSL, Name: "glsl_t"},
-		BlockContextIdTypeDebugPrintf: {Id: typeDebugPrintf, Name: "debug_printf_t"},
+		BlockContextIdFalse:        {Id: idFalse, Name: "false"},
+		BlockContextIdTrue:         {Id: idTrue, Name: "true"},
+		BlockContextIdTypeZeroVec4: {Id: typeZeroVec4, Name: "zero_vec4_t"},
+		// Extended instruction sets stay unnamed: AMD's Windows compiler
+		// (23.19 branch) crashes on an OpName targeting an OpExtInstImport.
+		BlockContextIdTypeGlsl:        {Id: typeGLSL},
+		BlockContextIdTypeDebugPrintf: {Id: typeDebugPrintf},
 
 		// Scalar types.
 		BlockContextIdTypeVoid:   {Id: typeVoid, Name: "void_t"},
@@ -804,7 +792,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	// is keyed by them and missed on every run with random map order.
 	for _, key := range slices.Sorted(maps.Keys(blockContext.Ids)) {
 		c := blockContext.Ids[key]
-		if c.Id == 0 {
+		if c.Id == 0 || c.Name == "" {
 			continue
 		}
 		b.EmitName(c.Id, c.Name)

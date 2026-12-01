@@ -208,7 +208,12 @@ static void c_complete_sync_request() {
 */
 import "C"
 
-import "github.com/LamkasDev/sharkie/cmd/asm"
+import (
+	"syscall"
+	"unsafe"
+
+	"github.com/LamkasDev/sharkie/cmd/asm"
+)
 
 // SetupMemoryManagerSignalHandler installs the tracked-page fault handler and
 // lets the cooperative GC see faults in flight.
@@ -225,6 +230,11 @@ func cTrackPage(addr uintptr, protState int) {
 
 func cSetProtState(addr uintptr, protState int) {
 	C.c_set_prot_state(C.uintptr_t(addr), C.int(protState))
+}
+
+// hostProtect changes host page protection using posix PROT_* flags.
+func hostProtect(addr, size uintptr, prot int) error {
+	return syscall.Mprotect(unsafe.Slice((*byte)(unsafe.Pointer(addr)), size), prot)
 }
 
 func cUntrackPage(addr uintptr) {

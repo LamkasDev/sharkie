@@ -41,16 +41,113 @@ const FragmentColorSwapShift = uint32(24)
 // the swap mask, whose single stored channel takes the shader's alpha export.
 const FragmentColorAlphaToRedShift = uint32(16)
 
-const PushConstantsSize = uint32(unsafe.Sizeof(PushConstants{}))
+// PushConstantStage holds the PushConstants fields that differ between the
+// vertex/compute and fragment stages of one bind.
+type PushConstantStage struct {
+	UserSgprCount          uint32
+	ShaderRsrc2            uint32
+	VteControl             uint32
+	ImageTableBase         uint32
+	AddressTranslationBase uint32
+}
 
-// MaxPushConstantsSize is the push constant space desktop GPUs provide.
-// Vertex and fragment each get a copy, which exceeds the 128-byte Vulkan
-// minimum; pipeline layout creation checks the device limit.
-const MaxPushConstantsSize = 256
+// PushConstantBlock is the push constant memory every stage shares. Fields
+// equal across stages are stored once, so vertex and fragment fit in the
+// 128-byte Vulkan minimum (AMD Windows drivers expose no more).
+type PushConstantBlock struct {
+	UserDataAddress         uint64
+	OnionMemoryBaseAddress  uint64
+	GarlicMemoryBaseAddress uint64
+	GdsMemoryBaseAddress    uint64
+
+	ClipControl uint32
+	VpXScale    float32
+	VpXOffset   float32
+	VpYScale    float32
+	VpYOffset   float32
+	VpZScale    float32
+	VpZOffset   float32
+
+	// Stages holds the vertex/compute (PushConstantStageVertex) and
+	// fragment (PushConstantStageFragment) fields.
+	Stages [2]PushConstantStage
+}
+
+const (
+	PushConstantStageVertex   = 0
+	PushConstantStageFragment = 1
+)
+
+// PushConstantsSize is the byte size of PushConstantBlock without its tail padding.
+const PushConstantsSize = uint32(unsafe.Offsetof(PushConstantBlock{}.Stages) + 2*unsafe.Sizeof(PushConstantStage{}))
+
+// MaxPushConstantsSize is the push constant space Vulkan guarantees.
+const MaxPushConstantsSize = 128
 
 func init() {
-	if PushConstantsSize*2 > MaxPushConstantsSize {
-		panic("PushConstants exceed the push constant space")
+	if PushConstantsSize > MaxPushConstantsSize {
+		panic("PushConstantBlock exceeds the push constant space")
+	}
+}
+
+// PackPushConstants stores the vertex/compute and fragment views in one
+// block. Shared fields come from vs; fragment shaders read the same values.
+func PackPushConstants(vs, fs *PushConstants) PushConstantBlock {
+	block := PushConstantBlock{
+		UserDataAddress:         vs.UserDataAddress,
+		OnionMemoryBaseAddress:  vs.OnionMemoryBaseAddress,
+		GarlicMemoryBaseAddress: vs.GarlicMemoryBaseAddress,
+		GdsMemoryBaseAddress:    vs.GdsMemoryBaseAddress,
+		ClipControl:             vs.ClipControl,
+		VpXScale:                vs.VpXScale,
+		VpXOffset:               vs.VpXOffset,
+		VpYScale:                vs.VpYScale,
+		VpYOffset:               vs.VpYOffset,
+		VpZScale:                vs.VpZScale,
+		VpZOffset:               vs.VpZOffset,
+	}
+	block.Stages[PushConstantStageVertex] = vs.stage()
+	if fs != nil {
+		block.Stages[PushConstantStageFragment] = fs.stage()
+	}
+
+	return block
+}
+
+func (p *PushConstants) stage() PushConstantStage {
+	return PushConstantStage{
+		UserSgprCount:          p.UserSgprCount,
+		ShaderRsrc2:            p.ShaderRsrc2,
+		VteControl:             p.VteControl,
+		ImageTableBase:         p.ImageTableBase,
+		AddressTranslationBase: p.AddressTranslationBase,
+	}
+}
+
+// PushConstantMemberOffsets returns the PushConstantBlock byte offset of each
+// PushConstants member, in declaration order, for a stage's shader.
+func PushConstantMemberOffsets(stage int) [16]uint32 {
+	var b PushConstantBlock
+	s := uint32(unsafe.Offsetof(b.Stages)) + uint32(stage)*uint32(unsafe.Sizeof(PushConstantStage{}))
+	var st PushConstantStage
+
+	return [16]uint32{
+		uint32(unsafe.Offsetof(b.UserDataAddress)),
+		uint32(unsafe.Offsetof(b.OnionMemoryBaseAddress)),
+		uint32(unsafe.Offsetof(b.GarlicMemoryBaseAddress)),
+		uint32(unsafe.Offsetof(b.GdsMemoryBaseAddress)),
+		s + uint32(unsafe.Offsetof(st.UserSgprCount)),
+		s + uint32(unsafe.Offsetof(st.ShaderRsrc2)),
+		s + uint32(unsafe.Offsetof(st.VteControl)),
+		uint32(unsafe.Offsetof(b.ClipControl)),
+		uint32(unsafe.Offsetof(b.VpXScale)),
+		uint32(unsafe.Offsetof(b.VpXOffset)),
+		uint32(unsafe.Offsetof(b.VpYScale)),
+		uint32(unsafe.Offsetof(b.VpYOffset)),
+		s + uint32(unsafe.Offsetof(st.ImageTableBase)),
+		s + uint32(unsafe.Offsetof(st.AddressTranslationBase)),
+		uint32(unsafe.Offsetof(b.VpZScale)),
+		uint32(unsafe.Offsetof(b.VpZOffset)),
 	}
 }
 

@@ -2,7 +2,6 @@ package translation
 
 import (
 	"fmt"
-	"runtime"
 	"sort"
 
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
@@ -16,6 +15,7 @@ type DirectAllocation struct {
 	Memory        vk.DeviceMemory
 	DeviceAddress uint64
 	Length        uint64
+	Backing       directBacking // Platform-specific memory ownership.
 }
 
 // directAllocationRange is one allocation's inclusive address range.
@@ -58,8 +58,7 @@ func (t *GpuTranslator) installDirectMemoryHooks() {
 		t.directAllocationsMutex.Lock()
 		defer t.directAllocationsMutex.Unlock()
 		if alloc, ok := t.directAllocations[offset]; ok {
-			vk.DestroyBuffer(t.handles.Device, alloc.Buffer, nil)
-			vk.FreeMemory(t.handles.Device, alloc.Memory, nil)
+			t.releaseDirectAllocation(alloc)
 			delete(t.directAllocations, offset)
 			t.removeDirectMappingsOf(alloc.Buffer)
 		}
@@ -83,19 +82,12 @@ func (t *GpuTranslator) allocateDirectMemory(offset uintptr, length uint64) {
 	t.directAllocationsMutex.Lock()
 	defer t.directAllocationsMutex.Unlock()
 
-	buffer, mem, err := vulkan.AllocateExternalBuffer(t.handles, vk.DeviceSize(length),
-		vk.BufferUsageFlags(directAllocationUsage),
-		vk.MemoryPropertyFlags(vk.MemoryPropertyHostVisibleBit|vk.MemoryPropertyHostCoherentBit|vk.MemoryPropertyHostCachedBit),
-		vulkan.MemoryPriorityGpuWritten)
+	alloc, err := t.newDirectAllocation(length)
 	if err != nil {
 		panic(fmt.Errorf("GpuTranslator: allocate external buffer: %w", err))
 	}
-	t.directAllocations[offset] = DirectAllocation{
-		Buffer:        buffer,
-		Memory:        mem,
-		DeviceAddress: t.GetBufferAddress(buffer),
-		Length:        length,
-	}
+	alloc.DeviceAddress = t.GetBufferAddress(alloc.Buffer)
+	t.directAllocations[offset] = alloc
 }
 
 // mapDirectMemory maps the external memory of the allocation at offset into
@@ -109,13 +101,7 @@ func (t *GpuTranslator) mapDirectMemory(addr uintptr, length uint64, offset uint
 		fmt.Printf("GpuTranslator: HookMapMemoryVulkan failed to find direct allocation for offset 0x%X\n", offset)
 		return
 	}
-	var handle uintptr
-	if runtime.GOOS == "windows" {
-		handle = vulkan.GetMemoryWin32Handle(t.handles.Instance, t.handles.Device, alloc.Memory)
-	} else {
-		handle = uintptr(vulkan.GetMemoryFd(t.handles.Instance, t.handles.Device, alloc.Memory))
-	}
-	if err := MapVulkanMemory(addr, length, handle, 0); err != nil {
+	if err := t.mapDirectAllocation(alloc, addr, length); err != nil {
 		panic(fmt.Errorf("GpuTranslator: map external buffer: %w", err))
 	}
 
