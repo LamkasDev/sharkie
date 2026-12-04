@@ -51,6 +51,11 @@ type GpuTranslator struct {
 	// retained for a later dispatch have separate storage.
 	resourceBinding resourceBindingScratch
 
+	// Binds resolved ahead of recording, and the resolution of binds the
+	// render thread resolves itself outside a prefetch.
+	resolvePrefetch resolvePrefetcher
+	inlineResolved  resolvedBind
+
 	// Recompiled SPIR-V shaders mirroring Liverpool.LoadedShaders.
 	shadersMutex sync.Mutex
 	shaders      map[common.SpirvShaderKey]*spirv.SpirvShader

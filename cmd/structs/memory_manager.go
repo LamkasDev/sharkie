@@ -254,6 +254,7 @@ func (m *MemoryManager) UpdateTraps(address, size uintptr, protState int) {
 		if runSize == 0 {
 			return
 		}
+		cSetProtStateRange(runStart, runSize>>posix.SystemPageShift, protState)
 		if err := hostProtect(runStart, runSize, sysProt); err != nil {
 			fmt.Printf("failed mprotect on %X (size %X): %v\n", runStart, runSize, err)
 		}
@@ -267,7 +268,6 @@ func (m *MemoryManager) UpdateTraps(address, size uintptr, protState int) {
 			continue
 		}
 		pageAddr := addr << posix.SystemPageShift
-		cSetProtState(pageAddr, protState)
 		if runSize == 0 {
 			runStart = pageAddr
 		}

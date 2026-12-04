@@ -5,7 +5,6 @@ import (
 	"strings"
 	"unsafe"
 
-	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	"github.com/LamkasDev/sharkie/cmd/logger"
@@ -36,13 +35,14 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	if t.failureProgressBuffer != vk.NullBuffer {
 		t.recordFailureProgress(bind)
 	}
-	t.userDataBuffersMutex.Lock()
-	userData, _ := gpu.GetUserDataSnapshot(bind.UserDataHash)
-	t.userDataBuffersMutex.Unlock()
-
+	resolved := t.takeResolvedBind(bind)
 	scratch := &t.resourceBinding
 	defer scratch.reset()
-	t.bindShaders(bind, userData[:], scratch)
+	t.bindShaders(bind, resolved, scratch)
+
+	// The scratch takes the accesses; the resolution keeps the scratch's
+	// emptied storage for its next use.
+	scratch.resolvedAccesses, resolved.resolvedAccesses = resolved.resolvedAccesses, scratch.resolvedAccesses
 
 	// A raw surface copy needs no bindings; its dispatch copies on the GPU.
 	t.pendingRawCopy = t.detectRawImageCopy(bind, scratch)
@@ -67,47 +67,38 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	t.bindDescriptorSets(frame, resources)
 }
 
-// bindShaders resolves each bound shader's resources, translates it for the
-// context those resources imply and records its layout.
-func (t *GpuTranslator) bindShaders(bind *gpu.LiverpoolBindResources, userData []uint32, scratch *resourceBindingScratch) {
+// bindShaders translates each bound shader for the context its resolved
+// resources imply and records its layout.
+func (t *GpuTranslator) bindShaders(bind *gpu.LiverpoolBindResources, resolved *resolvedBind, scratch *resourceBindingScratch) {
 	t.activeVertexShader = boundShader{}
 	if shader := bind.VertexShader; shader != nil {
-		bind.VertexContext.FetchShaderAddress, bind.VertexContext.FetchShaderInstructions = t.fetchShader(shader, userData)
-		bind.VertexContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, shader, userData))
+		bind.VertexContext.FetchShaderAddress, bind.VertexContext.FetchShaderInstructions = resolved.fetchAddress, resolved.fetchInstructions
+		bind.VertexContext.MubufFormats = resolvedMubufFormats(resolved.stageBuffers(resolveStageVertex))
 		t.activeVertexShader = t.bindShader(shader, bind.VertexContext)
 	}
-	scratch.addShaderLayout(t.activeVertexShader)
+	scratch.addShaderLayout(t.activeVertexShader, resolved.ends[resolveStageVertex])
 
 	t.activeFragmentShader = boundShader{}
 	if shader := bind.FragmentShader; shader != nil {
-		bind.FragmentContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, shader, userData))
+		bind.FragmentContext.MubufFormats = resolvedMubufFormats(resolved.stageBuffers(resolveStageFragment))
 		t.activeFragmentShader = t.bindShader(shader, bind.FragmentContext)
 	}
-	scratch.addShaderLayout(t.activeFragmentShader)
+	scratch.addShaderLayout(t.activeFragmentShader, resolved.ends[resolveStageFragment])
 
 	t.activeGeometryShader = boundShader{}
 	if shader := bind.GeometryShader; shader != nil {
-		scratch.resolve(t, shader, userData)
 		t.activeGeometryShader = t.bindShader(shader, nil)
 	}
-	scratch.addShaderLayout(t.activeGeometryShader)
+	scratch.addShaderLayout(t.activeGeometryShader, resolved.ends[resolveStageGeometry])
 
 	// Graphics binds leave the compute shader bound.
 	if shader := bind.ComputeShader; shader != nil {
-		bufferAccesses := scratch.resolve(t, shader, userData)
+		bufferAccesses := resolved.stageBuffers(resolveStageCompute)
 		bind.ComputeContext.MubufFormats = resolvedMubufFormats(bufferAccesses)
 		t.handleMetadataClears(shader, bufferAccesses)
 		t.activeComputeShader = t.bindShader(shader, bind.ComputeContext)
-		scratch.addShaderLayout(t.activeComputeShader)
+		scratch.addShaderLayout(t.activeComputeShader, resolved.ends[resolveStageCompute])
 	}
-}
-
-// fetchShader returns the address and instructions of the fetch shader a
-// vertex shader calls; both are zero when it calls none.
-func (t *GpuTranslator) fetchShader(shader *gcn.GcnShader, userData []uint32) (uintptr, []*gcnSpec.Instruction) {
-	address := t.GetFetchShaderPC(shader, userData)
-
-	return address, fetchShaderInstructions(address)
 }
 
 // bindDescriptorSets binds the bind's address translation set, or the
@@ -115,13 +106,13 @@ func (t *GpuTranslator) fetchShader(shader *gcn.GcnShader, userData []uint32) (u
 // graphics and compute. Texture uploads bind other layouts in between, so
 // every bind rebinds both.
 func (t *GpuTranslator) bindDescriptorSets(frame uint64, resources boundResources) {
-	sets := []vk.DescriptorSet{t.globalDescriptorPool.DefaultSet(frame), t.imageDescriptorPool.DefaultSet(frame)}
+	globalSet, imageSet := t.globalDescriptorPool.DefaultSet(frame), t.imageDescriptorPool.DefaultSet(frame)
 	if resources.globalSet != vk.NullDescriptorSet {
-		sets[0] = resources.globalSet
+		globalSet = resources.globalSet
 	}
-	for _, bindPoint := range []vk.PipelineBindPoint{vk.PipelineBindPointGraphics, vk.PipelineBindPointCompute} {
-		vk.CmdBindDescriptorSets(t.commandBuffer.CommandBuffer, bindPoint, t.pipelineLayout,
-			spirvStructs.DescriptorSetSlotGlobal, uint32(len(sets)), sets, 0, nil)
+	for _, bindPoint := range [2]vk.PipelineBindPoint{vk.PipelineBindPointGraphics, vk.PipelineBindPointCompute} {
+		vulkan.CmdBindDescriptorSets2(t.commandBuffer.CommandBuffer, bindPoint, t.pipelineLayout,
+			spirvStructs.DescriptorSetSlotGlobal, globalSet, imageSet)
 	}
 }
 

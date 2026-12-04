@@ -182,6 +182,12 @@ static void c_set_prot_state(uintptr_t addr, int prot_state) {
     }
 }
 
+static void c_set_prot_state_range(uintptr_t addr, uintptr_t page_size, uintptr_t count, int prot_state) {
+    for (uintptr_t i = 0; i < count; i++) {
+        c_set_prot_state(addr + i * page_size, prot_state);
+    }
+}
+
 static void c_untrack_page(uintptr_t addr) {
     int idx = hash_addr(addr);
     for (int i = 0; i < HASH_MAP_CAPACITY; i++) {
@@ -261,8 +267,8 @@ func cTrackPage(addr uintptr, protState int) {
 	C.c_track_page(C.uintptr_t(addr), C.int(protState))
 }
 
-func cSetProtState(addr uintptr, protState int) {
-	C.c_set_prot_state(C.uintptr_t(addr), C.int(protState))
+func cSetProtStateRange(addr, count uintptr, protState int) {
+	C.c_set_prot_state_range(C.uintptr_t(addr), C.uintptr_t(posix.SystemPageSize), C.uintptr_t(count), C.int(protState))
 }
 
 func cUntrackPage(addr uintptr) {

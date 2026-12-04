@@ -5,6 +5,7 @@ import (
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	spirvCommon "github.com/LamkasDev/sharkie/cmd/spirv/common"
 	spirvStructs "github.com/LamkasDev/sharkie/cmd/spirv/structs"
 )
@@ -34,6 +35,7 @@ type resolveScratch struct {
 	storage  []gcnSpec.GcnRegisters
 	resolved []bool
 	spills   laneSpills
+	shadow   *gpu.DwordBlocks
 }
 
 var resolveScratchPool = sync.Pool{New: func() any {
@@ -88,13 +90,15 @@ func loadEntryRegisters(registers *gcnSpec.GcnRegisters, shader *gcn.GcnShader, 
 }
 
 // resolveResourcesInto walks the shader's plan from the bind's user data,
-// appending every resolved image, buffer and memory access.
-func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []uint32, accesses *resolvedAccesses) {
+// loading through shadow, and appends every resolved image, buffer and
+// memory access. It may run off the render thread.
+func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []uint32, shadow *gpu.DwordBlocks, accesses *resolvedAccesses) {
 	plan := getResolvePlan(shader)
 	scratch := resolveScratchPool.Get().(*resolveScratch)
 	defer resolveScratchPool.Put(scratch)
 	loadEntryRegisters(&scratch.entry, shader, userData)
 	scratch.spills = scratch.spills[:0]
+	scratch.shadow = shadow
 
 	n := len(shader.Cfg.Blocks)
 	if cap(scratch.states) < n {
@@ -119,7 +123,7 @@ func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []u
 			registers := &scratch.storage[block.id]
 			*registers = *base
 			for _, instr := range block.instructions {
-				t.resolveInstruction(shader, instr, registers, &scratch.spills, accesses)
+				t.resolveInstruction(shader, instr, registers, scratch, accesses)
 			}
 			base = registers
 		}
@@ -130,22 +134,23 @@ func (t *GpuTranslator) resolveResourcesInto(shader *gcn.GcnShader, userData []u
 
 // resolveInstruction applies one scalar instruction to registers, or appends
 // the resource a memory instruction accesses. A fetch shader call resolves
-// the fetch shader's accesses in place; lane moves go through spills.
-func (t *GpuTranslator) resolveInstruction(shader *gcn.GcnShader, instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters, spills *laneSpills, accesses *resolvedAccesses) {
+// the fetch shader's accesses in place; lane moves go through the scratch's
+// spills and scalar loads through its shadow.
+func (t *GpuTranslator) resolveInstruction(shader *gcn.GcnShader, instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters, scratch *resolveScratch, accesses *resolvedAccesses) {
 	if address, ok := swappcTarget(instr, registers); ok {
 		for _, fetchInstr := range fetchShaderInstructions(address) {
 			if _, ok := swappcTarget(fetchInstr, registers); !ok {
-				t.resolveInstruction(shader, fetchInstr, registers, spills, accesses)
+				t.resolveInstruction(shader, fetchInstr, registers, scratch, accesses)
 			}
 		}
 	}
-	if applyScalar(shader, instr, registers) || applyLane(instr, registers, spills) {
+	if applyScalar(shader, instr, registers) || applyLane(instr, registers, &scratch.spills) {
 		return
 	}
 
 	switch instr.Encoding {
 	case gcnSpec.EncSMRD:
-		accesses.memory = append(accesses.memory, t.applyAndResolveSMRD(instr, registers))
+		accesses.memory = append(accesses.memory, t.applyAndResolveSMRD(instr, registers, scratch.shadow))
 	case gcnSpec.EncMIMG:
 		accesses.images = append(accesses.images, resolveMIMG(instr, registers))
 	case gcnSpec.EncMUBUF, gcnSpec.EncMTBUF:

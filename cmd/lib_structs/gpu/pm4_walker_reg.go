@@ -147,6 +147,12 @@ func (l *Liverpool) handleWaitRegMemory(stream *LiverpoolCommandStream, payload 
 	mask := payload[4]
 	reference := payload[3] & mask
 
+	// A wait every masked value passes never stalls the CP. Recording it
+	// would split the command buffer and drain the GPU to test it.
+	if waitRegMemAlwaysPasses(function, reference, mask) {
+		return
+	}
+
 	// Construct wait reg memory.
 	waitRegMem := LiverpoolWaitRegMemory{
 		LiverpoolWaitRegMemoryInternal: LiverpoolWaitRegMemoryInternal{
@@ -171,6 +177,24 @@ func (l *Liverpool) handleWaitRegMemory(stream *LiverpoolCommandStream, payload 
 		logger.Printf("[%s] deferred wait on reg memory.\n",
 			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)),
 		)
+	}
+}
+
+// waitRegMemAlwaysPasses reports whether a WAIT_REG_MEM comparison holds for
+// every value masked by mask, such as an unsigned >= 0. The masked value
+// never exceeds mask.
+func waitRegMemAlwaysPasses(function, reference, mask uint32) bool {
+	switch function {
+	case 0:
+		return true
+	case 1:
+		return reference > mask
+	case 2:
+		return reference >= mask
+	case 5:
+		return reference == 0
+	default:
+		return false
 	}
 }
 

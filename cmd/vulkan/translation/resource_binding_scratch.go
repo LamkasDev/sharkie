@@ -1,7 +1,6 @@
 package translation
 
 import (
-	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	spirvCommon "github.com/LamkasDev/sharkie/cmd/spirv/common"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
@@ -76,23 +75,15 @@ type resourceAccessCounts struct {
 }
 
 // addShaderLayout records a bound shader's static layout without copying
-// it; an empty binding adds nothing. Each layout follows its shader's
-// resolve, so it owns the accesses appended since the previous layout.
-func (s *resourceBindingScratch) addShaderLayout(bound boundShader) {
+// it; an empty binding adds nothing. end is where its shader's resolved
+// accesses end, so the layout owns those since the previous layout.
+func (s *resourceBindingScratch) addShaderLayout(bound boundShader, end resourceAccessCounts) {
 	if bound.shader == nil {
 		return
 	}
 	s.layouts = append(s.layouts, bound.shader.StaticLayout)
 	s.layoutRanges = append(s.layoutRanges, stageImageTableRange(bound.shader.GcnShader.Stage))
-	s.layoutEnds = append(s.layoutEnds, resourceAccessCounts{len(s.images), len(s.buffers), len(s.memory)})
-}
-
-// resolve appends a shader's resolved accesses and returns its buffer accesses.
-func (s *resourceBindingScratch) resolve(t *GpuTranslator, shader *gcn.GcnShader, userData []uint32) []ResolvedBufferAccess {
-	start := len(s.buffers)
-	t.resolveResourcesInto(shader, userData, &s.resolvedAccesses)
-
-	return s.buffers[start:]
+	s.layoutEnds = append(s.layoutEnds, end)
 }
 
 // indexAccesses pairs every resolved access with its own shader's layout

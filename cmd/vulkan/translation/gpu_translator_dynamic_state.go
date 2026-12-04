@@ -4,6 +4,7 @@ import (
 	"math"
 
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
+	"github.com/LamkasDev/sharkie/cmd/vulkan"
 	vkGcn "github.com/LamkasDev/sharkie/cmd/vulkan/gcn"
 	vk "github.com/goki/vulkan"
 )
@@ -84,7 +85,7 @@ func (t *GpuTranslator) setViewport(dynamicState *gpu.LiverpoolSetDynamicState) 
 	viewport.MinDepth = max(0.0, min(1.0, viewport.MinDepth))
 	viewport.MaxDepth = max(0.0, min(1.0, viewport.MaxDepth))
 	if t.recordedDynamicState.viewport.update(viewportKey(viewport)) {
-		vk.CmdSetViewport(t.commandBuffer.CommandBuffer, 0, 1, []vk.Viewport{viewport})
+		vulkan.CmdSetViewport(t.commandBuffer.CommandBuffer, viewport)
 	}
 }
 
@@ -156,6 +157,6 @@ func (t *GpuTranslator) setScissor(dynamicState *gpu.LiverpoolSetDynamicState) {
 		rect = vk.Rect2D{Extent: vk.Extent2D{Width: uint32(targetWidth), Height: uint32(targetHeight)}}
 	}
 	if t.recordedDynamicState.scissor.update(scissorKey(rect)) {
-		vk.CmdSetScissor(t.commandBuffer.CommandBuffer, 0, 1, []vk.Rect2D{rect})
+		vulkan.CmdSetScissor(t.commandBuffer.CommandBuffer, rect)
 	}
 }

@@ -158,9 +158,7 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 		}
 		r.GpuTranslator.StartCommandBuffer()
 		r.GpuTranslator.BeforeTranslate()
-		for _, stream := range [2]*gpu.LiverpoolCommandStream{computeStream, graphicsStream} {
-			r.GpuTranslator.Translate(ringWork.Number, stream)
-		}
+		r.GpuTranslator.TranslateStreams(ringWork.Number, computeStream, graphicsStream)
 		r.GpuTranslator.DisableDebugDump()
 
 		// Submit command buffer.

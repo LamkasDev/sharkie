@@ -36,8 +36,9 @@ func swappcTarget(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) (
 }
 
 // GetFetchShaderPC simulates a vertex shader's scalar code up to its fetch
-// shader call and returns the call target, or zero when it makes none.
-func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint32) uintptr {
+// shader call, loading through shadow and returns the call target or zero
+// when it makes none.
+func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint32, shadow *gpu.DwordBlocks) uintptr {
 	var registers gcnSpec.GcnRegisters
 	loadEntryRegisters(&registers, shader, userData)
 
@@ -48,7 +49,7 @@ func (t *GpuTranslator) GetFetchShaderPC(shader *gcn.GcnShader, userData []uint3
 				return address
 			}
 			if !applyScalar(shader, instr, &registers) && instr.Encoding == gcnSpec.EncSMRD {
-				t.applyAndResolveSMRD(instr, &registers)
+				t.applyAndResolveSMRD(instr, &registers, shadow)
 			}
 		}
 	}

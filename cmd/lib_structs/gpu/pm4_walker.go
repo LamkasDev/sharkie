@@ -149,7 +149,7 @@ func (l *Liverpool) walkStream(stream *LiverpoolCommandStream, dwords []uint32) 
 }
 
 func (l *Liverpool) dispatchType3Packet(stream *LiverpoolCommandStream, opcode uint8, payload []uint32) {
-	if handler, ok := l.PM4Handlers[opcode]; ok {
+	if handler := l.PM4Handlers[opcode]; handler != nil {
 		handler(stream, payload)
 		return
 	}

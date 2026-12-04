@@ -81,7 +81,14 @@ func libScePosix_nanosleep(timestamp, remainingTimestamp *Timestamp) uintptr {
 			color.Yellow.Sprintf("0x%X", timestamp.Nanoseconds),
 		)
 	}
-	time.Sleep(timeout)
+
+	// A zero sleep still yields on the console; time.Sleep would return at
+	// once and turn guest yield loops into HLE-call spins.
+	if timeout == 0 {
+		HostYield()
+	} else {
+		time.Sleep(timeout)
+	}
 	if remainingTimestamp != nil {
 		remainingTimestamp.Seconds = 0
 		remainingTimestamp.Nanoseconds = 0

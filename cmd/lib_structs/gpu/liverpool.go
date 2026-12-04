@@ -30,7 +30,7 @@ type Liverpool struct {
 	LoadedShaders map[uintptr]*GcnShader
 
 	DisplaySurfaces map[uintptr]*LiverpoolDisplaySurface
-	PM4Handlers     map[uint8]PM4Handler
+	PM4Handlers     [256]PM4Handler
 
 	OnRegisterDisplaySurface func(address uintptr, attribute *VideoOutBufferAttribute)
 	OnFlip                   func(flip *VideoOutFlip)
@@ -54,7 +54,6 @@ func NewLiverpool() *Liverpool {
 		LoadedShaders: map[uintptr]*GcnShader{},
 
 		DisplaySurfaces: map[uintptr]*LiverpoolDisplaySurface{},
-		PM4Handlers:     map[uint8]PM4Handler{},
 	}
 	l.Registers.SetDefaults()
 	l.SetupPM4Handlers()

@@ -221,6 +221,7 @@ func (c *VulkanContext) Init(cfg ContextConfig) error {
 		return NewError(ret)
 	}
 	c.Device = device
+	InitFastCommands(c.Instance, c.Device)
 
 	allocatedQueues := make([]*VulkanQueue, graphicsQueueCount)
 	for i := uint32(0); i < graphicsQueueCount; i++ {

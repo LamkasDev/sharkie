@@ -49,7 +49,10 @@ func (t *GpuTranslator) GetSurface(descriptor spirvStructs.ImageDescriptor, comp
 	}
 	surface.Address = descriptor.BaseAddress
 	surface.FirstUse = true
-	surface.ContentValid = false
+
+	// An image holding GPU writes, such as one synced from another format's
+	// view of the same memory, must load them; only undefined content clears.
+	surface.ContentValid = image.HasSync(surface.ImageView.Mips(), vulkan.ImageSyncGpuModified)
 	surface.FrameUsed = 0
 	surface.TextureId = imgui.TextureRef{}
 	t.surfacesMutex.Lock()

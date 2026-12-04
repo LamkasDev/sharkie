@@ -5,6 +5,7 @@ import (
 	"unsafe"
 
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
+	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	spirvGcn "github.com/LamkasDev/sharkie/cmd/spirv/gcn"
 )
 
@@ -15,8 +16,9 @@ type ResolvedMemoryAccess struct {
 }
 
 // applyAndResolveSMRD performs a scalar memory load into registers when its
-// address lies in direct memory, and returns the base address it loads from.
-func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters) ResolvedMemoryAccess {
+// address lies in direct memory, overlaid with the const RAM dumps in
+// shadow and returns the base address it loads from.
+func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, registers *gcnSpec.GcnRegisters, shadow *gpu.DwordBlocks) ResolvedMemoryAccess {
 	details := instr.Details.(*gcnSpec.SmrdDetails)
 	if details.Dst >= uint32(len(registers)) {
 		return ResolvedMemoryAccess{Instruction: instr}
@@ -45,7 +47,7 @@ func (t *GpuTranslator) applyAndResolveSMRD(instr *gcnSpec.Instruction, register
 	}
 	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(address+offset)), len(dst))
 	copy(dst, dwords)
-	t.applyConstRamShadow(address+offset, dst)
+	applyConstRamShadow(shadow, address+offset, dst)
 
 	if t.IsDebugDumpEnabled() {
 		values := make([]float32, len(dwords))
