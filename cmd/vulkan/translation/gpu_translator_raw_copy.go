@@ -6,6 +6,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gpu"
 	spirvCommon "github.com/LamkasDev/sharkie/cmd/spirv/common"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
+	vk "github.com/goki/vulkan"
 )
 
 // rawImageCopy is a compute dispatch that copies a whole color surface's
@@ -57,8 +58,8 @@ func (t *GpuTranslator) detectRawImageCopy(bind *gpu.LiverpoolBindResources, scr
 	}
 	source := group.LeadingImage
 	size := uintptr(src.NumRecords) * uintptr(src.Stride)
-	if source == nil || !source.IsSurface(source.GuestMips()) || vulkan.IsDepthFormat(source.ImageFormat) ||
-		source.HasSync(source.GuestMips(), vulkan.ImageSyncCpuModified) || size != source.GuestSize {
+	if source == nil || !source.IsSurface(source.GuestMips()) ||
+		source.HasSync(source.GuestMips(), vulkan.ImageSyncCpuModified) || !rawCopyCoversSource(source, size, src.Stride) {
 		return nil
 	}
 	if dst.BaseAddress < src.BaseAddress+size && src.BaseAddress < dst.BaseAddress+size {
@@ -66,6 +67,19 @@ func (t *GpuTranslator) detectRawImageCopy(bind *gpu.LiverpoolBindResources, scr
 	}
 
 	return &rawImageCopy{source: source, destination: dst.BaseAddress}
+}
+
+// rawCopyCoversSource reports whether a copy of size bytes in stride-byte
+// elements carries the whole source surface. Depth copies may also cover the
+// guest's padding past our layout; only 32-bit float depth is carried.
+func rawCopyCoversSource(source *vulkan.VulkanImage, size uintptr, stride uint16) bool {
+	if !vulkan.IsDepthFormat(source.ImageFormat) {
+		return size == source.GuestSize
+	}
+	format := source.ImageFormat
+	isFloatDepth := format == vk.FormatD32Sfloat || format == vk.FormatD32SfloatS8Uint
+
+	return isFloatDepth && stride == 4 && size >= source.GuestSize
 }
 
 // copiedRegister returns the VGPR a load fills and a store writes back when
@@ -113,6 +127,13 @@ func isPureCopyShader(shader *gcn.GcnShader, vdata uint32) bool {
 // layout at the destination, leaving the destination's guest memory to be
 // downloaded on CPU access.
 func (t *GpuTranslator) recordRawImageCopy(copy *rawImageCopy) {
+	if vulkan.IsDepthFormat(copy.source.ImageFormat) {
+		t.recordRawDepthCopy(copy)
+		return
+	}
+	if t.recordRawLayerCopy(copy) {
+		return
+	}
 	descriptor := copy.source.Descriptor
 	descriptor.BaseAddress = copy.destination
 	image, err, _ := t.GetImage(descriptor, 0, false)
@@ -127,5 +148,54 @@ func (t *GpuTranslator) recordRawImageCopy(copy *rawImageCopy) {
 	// The copy's closing barrier already made it visible to later reads.
 	image.MarkGpuModified(t.currentGuestFrame, mips)
 	image.ClearSync(mips, vulkan.ImageSyncNeedsReadBarrier)
+	t.computeWritesVisible = false
+}
+
+// recordRawLayerCopy copies the source surface into an array layer past the
+// first of an existing texture whose memory the destination is (such as a
+// cube face) and reports whether it found one. An image of its own there
+// would never reach the texture.
+func (t *GpuTranslator) recordRawLayerCopy(copy *rawImageCopy) bool {
+	for _, group := range t.containingImageGroups(copy.destination) {
+		image, level, layer, ok := group.FindLayer(copy.destination, copy.source)
+		if !ok {
+			continue
+		}
+		err := copy.source.CopyToLayer(t.handles, t.commandBuffer, image, t.currentGuestFrame, level, layer, t.GetLinearBuffer)
+		if err != nil {
+			panic(err)
+		}
+		t.computeWritesVisible = false
+
+		return true
+	}
+
+	return false
+}
+
+// recordRawDepthCopy copies the source depth into a 32-bit float color image
+// at the destination; the group's existing image is reused when it fits,
+// which spares a copy at the texture bind.
+func (t *GpuTranslator) recordRawDepthCopy(copy *rawImageCopy) {
+	var image *vulkan.VulkanImage
+	if group := t.GetImageByAddress(copy.destination); group != nil {
+		leading := group.LeadingImage
+		if leading != nil && leading.Address == copy.destination && copy.source.CanCopyDepthToColor(leading) &&
+			leading.Descriptor.Width == copy.source.Descriptor.Width && leading.Descriptor.Height == copy.source.Descriptor.Height {
+			image = leading
+		}
+	}
+	if image == nil {
+		descriptor := copy.source.Descriptor
+		descriptor.BaseAddress = copy.destination
+		descriptor.DataFormat, descriptor.NumFormat = gcn.GcnDataFormat32, gcn.GcnNumFormatSfloat
+		var err error
+		if image, err, _ = t.GetImage(descriptor, 0, false); err != nil {
+			panic(err)
+		}
+	}
+	if err := copy.source.CopyDepthToColor(t.handles, t.commandBuffer, image, t.currentGuestFrame); err != nil {
+		panic(err)
+	}
 	t.computeWritesVisible = false
 }

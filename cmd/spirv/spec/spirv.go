@@ -125,6 +125,7 @@ const (
 	SpvDecorationBuiltIn        = uint32(11)
 	SpvDecorationFlat           = uint32(14)
 	SpvDecorationVolatile       = uint32(21)
+	SpvDecorationNoContraction  = uint32(42)
 	SpvDecorationCoherent       = uint32(23)
 	SpvDecorationNonWritable    = uint32(24)
 	SpvDecorationLocation       = uint32(30)

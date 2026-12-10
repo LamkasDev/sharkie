@@ -39,6 +39,7 @@ func SmrdLoadDwordCount(op uint32) uint32 {
 	}
 }
 
+// emitSMRDLoadScalar emits s_load_dword*: count dwords from a 64-bit SGPR base.
 func emitSMRDLoadScalar(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, count uint32) {
 	details := instr.Details.(*gcnSpec.SmrdDetails)
 	typeUint := ctx.GetId(BlockContextIdTypeUint)
@@ -61,9 +62,11 @@ func emitSMRDLoadScalar(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlo
 	outOfRange := ctx.GetId(BlockContextIdFalse)
 	bindingIndex := ctx.StaticLayout[instr].BindingIndex
 
-	emitSMRDLoadFromBase(b, instr, ctx, count, bindingIndex, byteOffset, outOfRange)
+	emitSMRDLoadFromBase(b, instr, ctx, count, bindingIndex, byteOffset, outOfRange, 0)
 }
 
+// emitSMRDLoadBuffer emits s_buffer_load_dword*: count dwords from a V#,
+// bounds-checked against its size.
 func emitSMRDLoadBuffer(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, count uint32) {
 	details := instr.Details.(*gcnSpec.SmrdDetails)
 	typeUint := ctx.GetId(BlockContextIdTypeUint)
@@ -88,19 +91,20 @@ func emitSMRDLoadBuffer(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlo
 		byteOffset = ctx.GetOperandUintValue(b, gcnSpec.OpSgpr0+details.Offset, 0)
 	}
 
-	// Buffer resource bounds check.
-	// Stride is zero: clamp if (offset >= num_records).
-	// Stride is non-zero: clamp if (offset >= (stride * num_records)).
+	// Buffer resource bounds check, in bytes; num_records with a zero
+	// stride, stride * num_records otherwise.
 	strideIsZero := b.EmitIEqual(typeBool, stride, ctx.GetConstId(ConstIdUint0))
-	outOfRangeZero := b.EmitUGreaterThanEqual(typeBool, byteOffset, numRecords)
-	outOfRangeNonZero := b.EmitUGreaterThanEqual(typeBool, byteOffset, b.EmitIMul(typeUint, stride, numRecords))
-	outOfRange := b.EmitSelect(typeBool, strideIsZero, outOfRangeZero, outOfRangeNonZero)
+	limit := b.EmitSelect(typeUint, strideIsZero, numRecords, b.EmitIMul(typeUint, stride, numRecords))
+	outOfRange := b.EmitUGreaterThanEqual(typeBool, byteOffset, limit)
 	bindingIndex := ctx.StaticLayout[instr].BindingIndex
 
-	emitSMRDLoadFromBase(b, instr, ctx, count, bindingIndex, byteOffset, outOfRange)
+	emitSMRDLoadFromBase(b, instr, ctx, count, bindingIndex, byteOffset, outOfRange, limit)
 }
 
-func emitSMRDLoadFromBase(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, count uint32, bindingIndex uint32, byteOffset, outOfRange SpirvId) {
+// emitSMRDLoadFromBase loads count dwords into consecutive SGPRs. Dwords at
+// or past a nonzero byte limit, and every dword of an out-of-range or
+// unmapped access, read zero as on hardware.
+func emitSMRDLoadFromBase(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext, count uint32, bindingIndex uint32, byteOffset, outOfRange, limit SpirvId) {
 	details := instr.Details.(*gcnSpec.SmrdDetails)
 	typeUint := ctx.GetId(BlockContextIdTypeUint)
 	typeUint64 := ctx.GetId(BlockContextIdTypeUint64)
@@ -127,19 +131,34 @@ func emitSMRDLoadFromBase(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvB
 	b.EmitSelectionMerge(mergeLabel, spec.SpvSelectionControlNone)
 	b.EmitBranchConditional(isValid, validLabel, invalidLabel)
 
-	// Load dwords.
+	// Load dwords. A dword past the limit loads the in-range first dword
+	// instead, so the access stays valid, and then reads as zero.
 	b.EmitLabel(validLabel)
+	zero := ctx.GetConstId(ConstIdUint0)
 	for i := range count {
-		ptr := b.EmitPtrAccessChain(idPtrPsbUint, ptrBase, ctx.GetConstId(ConstIdUint0+SpirvId(i)))
+		index := ctx.GetConstId(ConstIdUint0 + SpirvId(i))
+		inRange := SpirvId(0)
+		if limit != 0 && i != 0 {
+			dwordOffset := b.EmitIAdd(typeUint, byteOffset, b.EmitConstantUint(typeUint, 4*i))
+			inRange = b.EmitULessThan(typeBool, dwordOffset, limit)
+			index = b.EmitSelect(typeUint, inRange, index, zero)
+		}
+		ptr := b.EmitPtrAccessChain(idPtrPsbUint, ptrBase, index)
 		val := b.EmitLoad(typeUint, ptr, spec.SpvMemoryAccessAligned, 4)
+		if inRange != 0 {
+			val = b.EmitSelect(typeUint, inRange, val, zero)
+		}
 		ctx.StoreRegisterPointer(b, gcnSpec.OpSgpr0+details.Dst+i, val)
 	}
 	b.EmitBranch(mergeLabel)
 
-	// If the memory address is out-of-range (clamped), the operation is not performed.
+	// Out-of-range or unmapped accesses return zeros.
 	b.EmitLabel(invalidLabel)
 	ctx.EmitDebugPrintf(b, "TranslateAddress failed (shader code 0x%lx): unmapped address base[%d] + offset 0x%x\n",
 		b.EmitConstantUint64(typeUint64, ctx.CodeHash), b.EmitConstantUint(typeUint, bindingIndex), byteOffset)
+	for i := range count {
+		ctx.StoreRegisterPointer(b, gcnSpec.OpSgpr0+details.Dst+i, zero)
+	}
 	b.EmitBranch(mergeLabel)
 
 	b.EmitLabel(mergeLabel)

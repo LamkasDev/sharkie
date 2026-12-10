@@ -46,17 +46,30 @@ func (b *SpvBuilder) EmitISub(resultType, op1, op2 SpirvId) SpirvId {
 	return id
 }
 
-// EmitFAdd emits OpFAdd and returns the result ID.
+// noContraction keeps a float result from being fused into an FMA; GCN's
+// v_mad/v_mac round the product and the sum separately and positions of
+// depth prepasses must match the base pass bit for bit.
+func (b *SpvBuilder) noContraction(id SpirvId) {
+	b.EmitDecorate(id, spec.SpvDecorationNoContraction)
+}
+
+// EmitFAdd emits OpFAdd, never fused with neighbouring operations and
+// returns the result ID.
 func (b *SpvBuilder) EmitFAdd(resultType, op1, op2 SpirvId) SpirvId {
 	id := b.AllocId()
 	b.instr(&b.code, spec.SpvOpFAdd, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	b.noContraction(id)
+
 	return id
 }
 
-// EmitFSub emits OpFSub and returns the result ID.
+// EmitFSub emits OpFSub, never fused with neighbouring operations and
+// returns the result ID.
 func (b *SpvBuilder) EmitFSub(resultType, op1, op2 SpirvId) SpirvId {
 	id := b.AllocId()
 	b.instr(&b.code, spec.SpvOpFSub, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	b.noContraction(id)
+
 	return id
 }
 
@@ -74,10 +87,13 @@ func (b *SpvBuilder) EmitIMul(resultType, op1, op2 SpirvId) SpirvId {
 	return id
 }
 
-// EmitFMul emits OpFMul and returns the result ID.
+// EmitFMul emits OpFMul, never fused with neighbouring operations and
+// returns the result ID.
 func (b *SpvBuilder) EmitFMul(resultType, op1, op2 SpirvId) SpirvId {
 	id := b.AllocId()
 	b.instr(&b.code, spec.SpvOpFMul, uint32(resultType), uint32(id), uint32(op1), uint32(op2))
+	b.noContraction(id)
+
 	return id
 }
 

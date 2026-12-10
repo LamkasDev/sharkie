@@ -22,13 +22,19 @@ func (t *GpuTranslator) handleColorMetadata(frame uint64, bind *gpu.LiverpoolBin
 		t.resolveColorTarget(frame, bind)
 		return true
 	case reg.CbModeEliminateFastClear:
-		// An elimination after color writes preserves those pixels; before
-		// any, it materializes the clear.
+		// We don't track CMASK, so pixels written since the previous
+		// elimination stand for the tiles drawn after the fast clear. An
+		// elimination after such writes preserves them; without any, it
+		// materializes the clear. The writes may come from earlier ring works.
 		for slot, surface := range t.activeColorSurfaces {
 			target := bind.ColorTargets[slot]
-			if surface != nil && target.Info.FastClear() && !(surface.ContentValid && surface.ColorFrameWritten == frame) {
+			if surface == nil || !target.Info.FastClear() {
+				continue
+			}
+			if !(surface.ContentValid && surface.ColorWrittenSinceEliminate) {
 				t.clearColorTarget(frame, surface, target)
 			}
+			surface.ColorWrittenSinceEliminate = false
 		}
 
 		return true
@@ -61,7 +67,7 @@ func markColorWritten(frame uint64, surface *vulkan.VulkanSurface) {
 	surface.ImageView.Image.MarkGpuModified(frame, surface.ImageView.Mips())
 	surface.ContentValid = true
 	surface.FrameUsed = frame
-	surface.ColorFrameWritten = frame
+	surface.ColorWrittenSinceEliminate = true
 }
 
 // resolveColorTarget performs a CB resolve pass, copying target 0 into target 1.

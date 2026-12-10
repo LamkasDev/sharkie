@@ -30,8 +30,9 @@ type VulkanSurface struct {
 	DepthFrameUsed   uint64
 	StencilFrameUsed uint64
 
-	// ColorFrameWritten is the last frame a draw wrote color (non-zero write mask) to this surface.
-	ColorFrameWritten uint64
+	// ColorWrittenSinceEliminate tracks whether color was written (non-zero
+	// write mask) since the last fast-clear elimination.
+	ColorWrittenSinceEliminate bool
 }
 
 type VulkanSurfaceRequest struct {

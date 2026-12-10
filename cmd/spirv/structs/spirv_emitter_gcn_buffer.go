@@ -1,7 +1,6 @@
 package structs
 
 import (
-	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
 	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	. "github.com/LamkasDev/sharkie/cmd/spirv/common"
@@ -152,10 +151,7 @@ func CalculateBufferRangeCheck(b *SpvBuilder, ctx *SpirvBlockContext, res Buffer
 	// Only the structured check runs: with a stride, num_records counts
 	// elements and an index at or past it reads zero. Raw byte-range checks
 	// stay off, since their GCN interpretation produced false positives that
-	// zeroed valid vertices. Vertex fetches skip the check for the same reason.
-	if ctx.Stage == gcn.GcnShaderStageVertex {
-		return ctx.GetId(BlockContextIdFalse)
-	}
+	// zeroed valid vertices.
 	typeBool := ctx.GetId(BlockContextIdTypeBool)
 	structured := b.EmitLogicalAnd(typeBool, idxenOrAddTidEnable, b.EmitINotEqual(typeBool, res.Stride, ctx.GetConstId(ConstIdUint0)))
 

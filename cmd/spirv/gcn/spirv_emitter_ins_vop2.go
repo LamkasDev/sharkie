@@ -151,7 +151,7 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, 0, 1)
 		valD := b.EmitBitcast(ctx.GetId(BlockContextIdTypeFloat), ctx.LoadRegisterPointer(b, details.Vdst+gcnSpec.OpVgpr0))
-		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFma, val0, val1, valD)
+		resF := EmitUnfusedMad(b, ctx, val0, val1, valD)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
 	case gcnSpec.Vop2OpCvtPkrtzF16F32:
 		val0 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src0, instr.Literal, 0)
@@ -251,7 +251,7 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		valK := b.EmitBitcast(typeFloat, b.EmitConstantUint(typeUint, instr.Literal))
 
 		// D.f = S0.f * K + S1.f
-		resF := b.EmitExtInst(typeFloat, ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFma, val0, valK, val1)
+		resF := EmitUnfusedMad(b, ctx, val0, valK, val1)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
 	case gcnSpec.Vop2OpMadakF32:
 		typeUint := ctx.GetId(BlockContextIdTypeUint)
@@ -262,7 +262,7 @@ func EmitVOP2(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		valK := b.EmitBitcast(typeFloat, b.EmitConstantUint(typeUint, instr.Literal))
 
 		// D.f = S0.f * S1.f + K
-		resF := b.EmitExtInst(typeFloat, ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFma, val0, val1, valK)
+		resF := EmitUnfusedMad(b, ctx, val0, val1, valK)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
 	case gcnSpec.Vop2OpMulI32I24:
 		typeInt := ctx.GetId(BlockContextIdTypeInt)

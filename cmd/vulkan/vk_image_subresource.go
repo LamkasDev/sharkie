@@ -76,3 +76,43 @@ func (image *VulkanImage) SubresourceDescriptor(level, layer uint32) spirvStruct
 
 	return descriptor
 }
+
+// FindLayer returns an image of the group, a level and an array layer past
+// the first that starts at address and matches src's base level extent and
+// copy format. The guest fills cube faces this way, copying separate render
+// targets' memory into each face.
+func (g *VulkanImageGroup) FindLayer(address uintptr, src *VulkanImage) (*VulkanImage, uint32, uint32, bool) {
+	g.SyncLock.Lock()
+	defer g.SyncLock.Unlock()
+	for _, image := range g.Images {
+		if level, layer, ok := image.layerAt(address, src); ok {
+			return image, level, layer, true
+		}
+	}
+
+	return nil, 0, 0, false
+}
+
+// layerAt returns the level and layer past the first of an array image
+// starting at address, when its extent matches src's base level and src can
+// be copied into it.
+func (image *VulkanImage) layerAt(address uintptr, src *VulkanImage) (uint32, uint32, bool) {
+	if image.ArrayLayers <= 1 || !src.CanCopyToImage(image) {
+		return 0, 0, false
+	}
+	for level := range image.MipLevels {
+		start, _ := image.mipGuestRange(level)
+		layerSize := uintptr(image.Layouts[level].LayerSize)
+		if address <= start || layerSize == 0 || (address-start)%layerSize != 0 {
+			continue
+		}
+		layer := uint32((address - start) / layerSize)
+		width := max(uint32(image.Descriptor.Width)>>level, 1)
+		height := max(uint32(image.Descriptor.Height)>>level, 1)
+		if layer < image.ArrayLayers && width == uint32(src.Descriptor.Width) && height == uint32(src.Descriptor.Height) {
+			return level, layer, true
+		}
+	}
+
+	return 0, 0, false
+}

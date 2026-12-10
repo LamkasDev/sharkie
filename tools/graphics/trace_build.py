@@ -38,10 +38,12 @@ replace_source("cmd/spirv/spirv_emitter_block.go", [
      "\t\temitInstruction(b, &block.Instructions[i], ctx)\n\t\ttraceInstruction(b, &block.Instructions[i], ctx, false)\n"),
 ])
 replace_source("cmd/vulkan/translation/gpu_translator_bind_resources.go", [
-    ("\t\tbind.VertexContext.MubufFormats = resolvedMubufFormats(scratch.resolve(t, shader, userData))\n",
-     "\t\ttraceAccesses := scratch.resolve(t, shader, userData)\n"
+    ("\t\tbind.VertexContext.MubufFormats = resolvedMubufFormats(resolved.stageBuffers(resolveStageVertex))\n",
+     "\t\ttraceAccesses := resolved.stageBuffers(resolveStageVertex)\n"
      "\t\tbind.VertexContext.MubufFormats = resolvedMubufFormats(traceAccesses)\n"
-     "\t\tt.traceBind(shader, bind.VertexContext.FetchShaderInstructions, traceAccesses, userData)\n"),
+     "\t\tif traceUserData, ok := gpu.GetUserDataSnapshot(bind.UserDataHash); ok {\n"
+     "\t\t\tt.traceBind(shader, bind.VertexContext.FetchShaderInstructions, traceAccesses, traceUserData[:])\n"
+     "\t\t}\n"),
 ])
 add_source("cmd/spirv/zz_trace_hook.go", "trace-hook-spirv.go.txt")
 add_source("cmd/vulkan/translation/zz_trace_hook.go", "trace-hook-translator.go.txt")

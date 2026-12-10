@@ -43,7 +43,7 @@ func (t *GpuTranslator) Draw(frame uint64, draw *gpu.LiverpoolDraw) {
 		)
 	}
 	t.recordDraw(draw)
-	t.markDrawTargetsWritten(frame)
+	t.markDrawTargetsWritten()
 	t.graphicsWritesPending = t.graphicsWritesPending || t.activeGraphicsStores
 }
 
@@ -126,7 +126,7 @@ func (t *GpuTranslator) recordDraw(draw *gpu.LiverpoolDraw) {
 }
 
 // markDrawTargetsWritten marks the bound targets valid and GPU-modified.
-func (t *GpuTranslator) markDrawTargetsWritten(frame uint64) {
+func (t *GpuTranslator) markDrawTargetsWritten() {
 	// Masked-out targets (e.g. stencil-only passes) keep their pixels, so
 	// they do not count as color writes.
 	for slot, surface := range t.activeColorSurfaces {
@@ -136,7 +136,7 @@ func (t *GpuTranslator) markDrawTargetsWritten(frame uint64) {
 		surface.ContentValid = true
 		surface.ImageView.Image.MarkGpuModified(t.currentGuestFrame, surface.ImageView.Mips())
 		if targetMaskEnabled(t.activeColorTargetMask, slot) {
-			surface.ColorFrameWritten = frame
+			surface.ColorWrittenSinceEliminate = true
 		}
 	}
 	if t.activeDepthSurface != nil {

@@ -59,7 +59,7 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		val1 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src1, instr.Literal, 1)
 		val2 := GetOperandFloatValueModified(b, ctx, details.Abs, details.Neg, details.Src2, instr.Literal, 2)
 
-		resF := b.EmitExtInst(ctx.GetId(BlockContextIdTypeFloat), ctx.GetId(BlockContextIdTypeGlsl), spec.SpvGlslOpFma, val0, val1, val2)
+		resF := EmitUnfusedMad(b, ctx, val0, val1, val2)
 		StoreRegisterPointerMaskedModified(b, ctx, details.Clamp, details.OMod, details.Vdst+gcnSpec.OpVgpr0, resF, true)
 	case details.Op == gcnSpec.Vop3OpMadLegacyF32:
 		typeFloat := ctx.GetId(BlockContextIdTypeFloat)
@@ -312,6 +312,14 @@ func EmitVOP3(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	default:
 		panic(fmt.Sprintf("unknown vop3 op %s", gcnSpec.Mnemotics[gcnSpec.EncVOP3][details.Op]))
 	}
+}
+
+// EmitUnfusedMad emits a*b+c with the product rounded before the add, as
+// GCN's v_mad_f32 family does (only v_fma_f32 is fused).
+func EmitUnfusedMad(b *SpvBuilder, ctx *SpirvBlockContext, a, m, c SpirvId) SpirvId {
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+
+	return b.EmitFAdd(typeFloat, b.EmitFMul(typeFloat, a, m), c)
 }
 
 // emitVOP3Shift64 shifts the 64-bit S0 by S1[5:0] and stores both halves of the result.
