@@ -3,9 +3,12 @@ package video
 type VideoOutPixelFormat uint32
 
 const (
-	VideoOutPixelFormat_A8R8G8B8_SRGB    = VideoOutPixelFormat(0x0000)
-	VideoOutPixelFormat_A8B8G8R8_SRGB    = VideoOutPixelFormat(0x2200)
-	VideoOutPixelFormat_A2R10G10B10_SRGB = VideoOutPixelFormat(0x6000)
+	VideoOutPixelFormat_A8R8G8B8_SRGB         = VideoOutPixelFormat(0x80000000)
+	VideoOutPixelFormat_A8B8G8R8_SRGB         = VideoOutPixelFormat(0x80002200)
+	VideoOutPixelFormat_A2R10G10B10           = VideoOutPixelFormat(0x88060000)
+	VideoOutPixelFormat_A2R10G10B10_SRGB      = VideoOutPixelFormat(0x88000000)
+	VideoOutPixelFormat_A2R10G10B10_BT2020_PQ = VideoOutPixelFormat(0x88740000)
+	VideoOutPixelFormat_A16R16G16B16A16_FLOAT = VideoOutPixelFormat(0xC1060000)
 )
 
 type VideoOutTilingMode uint32

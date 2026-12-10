@@ -1,6 +1,7 @@
 package translation
 
 import (
+	"encoding/binary"
 	"fmt"
 	"os"
 	"os/exec"
@@ -9,12 +10,27 @@ import (
 
 	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/gcn"
+	gcnSpec "github.com/LamkasDev/sharkie/cmd/lib_structs/gcn/spec"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/LamkasDev/sharkie/cmd/spirv"
 	"github.com/LamkasDev/sharkie/cmd/spirv/common"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
+	"github.com/cespare/xxhash"
 	vk "github.com/goki/vulkan"
 )
+
+// fetchCodeHash hashes the code of inlined fetch shader instructions.
+func fetchCodeHash(fetch []*gcnSpec.Instruction) uint64 {
+	digest := xxhash.New()
+	var buffer [8]byte
+	for _, instr := range fetch {
+		binary.LittleEndian.PutUint32(buffer[0:], instr.Dwords[0])
+		binary.LittleEndian.PutUint32(buffer[4:], instr.Dwords[1])
+		_, _ = digest.Write(buffer[:4*instr.DwordLen])
+	}
+
+	return digest.Sum64()
+}
 
 // GetShaderWithContext returns the translated SPIR-V variant of a GCN
 // shader for a context, translating and optionally dumping it on first use.
@@ -29,14 +45,25 @@ func (t *GpuTranslator) GetShaderWithContext(gcnShader *gcn.GcnShader, context c
 	case common.SpirvFragmentShaderContext:
 		key.ContextHash = c.Hash()
 	case common.SpirvVertexShaderContext:
-		key.ContextHash = c.Hash()
+		// The context hash covers the fetch shader's address, not its code.
+		key.ContextHash = c.Hash() ^ fetchCodeHash(c.FetchShaderInstructions)
 	}
 
 	// Translation stays under the lock so each variant is translated once.
+	// A cached variant translated from an earlier parse of the same code is
+	// rebound to this parse's instructions.
 	t.shadersMutex.Lock()
 	defer t.shadersMutex.Unlock()
 	if shader, ok := t.shaders[key]; ok {
-		return shader, key
+		var fetch []*gcnSpec.Instruction
+		if vertex, isVertex := context.(common.SpirvVertexShaderContext); isVertex {
+			fetch = vertex.FetchShaderInstructions
+		}
+		if rebound := shader.Rebind(gcnShader, fetch); rebound != nil {
+			t.shaders[key] = rebound
+			return rebound, key
+		}
+		panic(fmt.Sprintf("shader 0x%X: cached translation does not match its re-parsed code", gcnShader.Address))
 	}
 	shader, err := spirv.NewSpirvShader(gcnShader, context)
 	if err != nil {

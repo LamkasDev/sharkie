@@ -29,8 +29,9 @@ type Liverpool struct {
 	ShadersMutex  sync.Mutex
 	LoadedShaders map[uintptr]*GcnShader
 
-	DisplaySurfaces map[uintptr]*LiverpoolDisplaySurface
-	PM4Handlers     [256]PM4Handler
+	DisplaySurfacesMutex sync.Mutex
+	DisplaySurfaces      map[uintptr]*LiverpoolDisplaySurface
+	PM4Handlers          [256]PM4Handler
 
 	OnRegisterDisplaySurface func(address uintptr, attribute *VideoOutBufferAttribute)
 	OnFlip                   func(flip *VideoOutFlip)
@@ -64,7 +65,9 @@ func NewLiverpool() *Liverpool {
 	return l
 }
 
+// RegisterDisplaySurface records a video-out buffer and notifies the renderer.
 func (l *Liverpool) RegisterDisplaySurface(address uintptr, attribute *VideoOutBufferAttribute, attributeIndex uint32) {
+	l.DisplaySurfacesMutex.Lock()
 	l.DisplaySurfaces[address] = &LiverpoolDisplaySurface{
 		GpuAddress:     address,
 		PixelFormat:    attribute.PixelFormat,
@@ -74,9 +77,22 @@ func (l *Liverpool) RegisterDisplaySurface(address uintptr, attribute *VideoOutB
 		PitchPixels:    attribute.PitchInPixel,
 		AttributeIndex: attributeIndex,
 	}
+	l.DisplaySurfacesMutex.Unlock()
 	if l.OnRegisterDisplaySurface != nil {
 		l.OnRegisterDisplaySurface(address, attribute)
 	}
+}
+
+// GetDisplaySurface returns the video-out buffer registered at address.
+func (l *Liverpool) GetDisplaySurface(address uintptr) (LiverpoolDisplaySurface, bool) {
+	l.DisplaySurfacesMutex.Lock()
+	defer l.DisplaySurfacesMutex.Unlock()
+	surface, ok := l.DisplaySurfaces[address]
+	if !ok {
+		return LiverpoolDisplaySurface{}, false
+	}
+
+	return *surface, true
 }
 
 func (l *Liverpool) SubmitCommandBuffers(indirectBuffers []PM4IndirectBuffer) {

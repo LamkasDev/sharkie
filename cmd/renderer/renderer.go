@@ -215,7 +215,7 @@ func (r *Renderer) consumeFlip(frame *Flip) {
 
 	// Transition surface and update texture ID for display.
 	if surface != nil {
-		presentation, err := r.getPresentationSurface(surface.ImageView)
+		presentation, err := r.getPresentationSurface(surface.ImageView, frame.Flip.GpuAddress)
 		if err != nil {
 			panic(err)
 		}

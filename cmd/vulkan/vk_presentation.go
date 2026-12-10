@@ -18,10 +18,11 @@ func PresentationExtent(source *VulkanImageView) vk.Extent3D {
 	}
 }
 
-// CreatePresentationSurface owns a host image independent of guest allocations.
+// CreatePresentationSurface owns a host image of format, which must be
+// size-compatible with the source, independent of guest allocations.
 // Only completed frame copies write it; the frontend never samples a guest
 // render target that may be cleared or replaced for the next frame.
-func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) (_ *VulkanSurface, err error) {
+func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView, format vk.Format) (_ *VulkanSurface, err error) {
 	if source.Image.ImageAspect != vk.ImageAspectFlags(vk.ImageAspectColorBit) {
 		return nil, fmt.Errorf("presentation requires a color image")
 	}
@@ -34,7 +35,7 @@ func CreatePresentationSurface(handles *VulkanHandles, source *VulkanImageView) 
 	descriptor.BaseArray, descriptor.LastArray, descriptor.Depth = 0, 0, 0
 	image := &VulkanImage{
 		Descriptor:  descriptor,
-		ImageFormat: PresentationFormat(source.Image.ImageFormat),
+		ImageFormat: format,
 		ImageAspect: vk.ImageAspectFlags(vk.ImageAspectColorBit),
 		ImageUsage:  vk.ImageUsageFlags(vk.ImageUsageSampledBit | vk.ImageUsageTransferDstBit | vk.ImageUsageTransferSrcBit),
 		MipLevels:   1,

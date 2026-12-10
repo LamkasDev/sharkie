@@ -17,9 +17,10 @@ import (
 )
 
 type SpirvShader struct {
-	GcnShader    *GcnShader
-	Code         []uint32
-	StaticLayout SpirvShaderStaticLayout
+	GcnShader         *GcnShader
+	Code              []uint32
+	StaticLayout      SpirvShaderStaticLayout
+	FetchInstructions []*gcnSpec.Instruction
 }
 
 func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, error) {
@@ -836,9 +837,14 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	// Andddd we're done :)
 	b.EmitFunctionEnd()
 
-	return &SpirvShader{
+	spirvShader := &SpirvShader{
 		GcnShader:    shader,
 		Code:         b.Assemble(),
 		StaticLayout: staticLayout,
-	}, nil
+	}
+	if vertex, ok := ctx.(SpirvVertexShaderContext); ok {
+		spirvShader.FetchInstructions = vertex.FetchShaderInstructions
+	}
+
+	return spirvShader, nil
 }
