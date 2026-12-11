@@ -21,6 +21,8 @@ func (k *KeyboardDevice) Read(data *PadData) {
 	data.LeftStick.Y = 128
 	data.RightStick.X = 128
 	data.RightStick.Y = 128
+	data.AnalogButtons.L2 = 0
+	data.AnalogButtons.R2 = 0
 
 	buttons := uint32(0)
 	if k.Window != nil {
@@ -39,6 +41,28 @@ func (k *KeyboardDevice) Read(data *PadData) {
 		}
 		if k.Window.GetKey(glfw.KeyTab) == glfw.Press {
 			buttons |= PadButtonOptions
+		}
+
+		// Shoulders and stick clicks; triggers report full analog travel.
+		if k.Window.GetKey(glfw.Key1) == glfw.Press {
+			buttons |= PadButtonL1
+		}
+		if k.Window.GetKey(glfw.Key3) == glfw.Press {
+			buttons |= PadButtonR1
+		}
+		if k.Window.GetKey(glfw.Key2) == glfw.Press {
+			buttons |= PadButtonL2
+			data.AnalogButtons.L2 = 255
+		}
+		if k.Window.GetKey(glfw.Key4) == glfw.Press {
+			buttons |= PadButtonR2
+			data.AnalogButtons.R2 = 255
+		}
+		if k.Window.GetKey(glfw.KeyF) == glfw.Press {
+			buttons |= PadButtonL3
+		}
+		if k.Window.GetKey(glfw.KeyH) == glfw.Press {
+			buttons |= PadButtonR3
 		}
 
 		// Touchpad click, like a gamepad's Back button.
@@ -92,6 +116,7 @@ func (k *KeyboardDevice) Read(data *PadData) {
 		data.Buttons = 0
 		data.LeftStick.X, data.LeftStick.Y = 128, 128
 		data.RightStick.X, data.RightStick.Y = 128, 128
+		data.AnalogButtons.L2, data.AnalogButtons.R2 = 0, 0
 
 		return
 	}

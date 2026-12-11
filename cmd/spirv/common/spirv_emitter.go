@@ -400,6 +400,14 @@ func (b *SpvBuilder) EmitAtomicUMin(resultType, pointer, scope, semantics, value
 	return id
 }
 
+// EmitAtomicOp emits a read-modify-write atomic with one value operand
+// (OpAtomicIAdd through OpAtomicXor, or OpAtomicExchange) and returns the original value.
+func (b *SpvBuilder) EmitAtomicOp(opcode uint32, resultType, pointer, scope, semantics, value SpirvId) SpirvId {
+	id := b.AllocId()
+	b.instr(&b.code, opcode, uint32(resultType), uint32(id), uint32(pointer), uint32(scope), uint32(semantics), uint32(value))
+	return id
+}
+
 // EmitImageTexelPointer emits OpImageTexelPointer and returns the result ID.
 func (b *SpvBuilder) EmitImageTexelPointer(resultType, image, coordinate, sample SpirvId) SpirvId {
 	id := b.AllocId()
@@ -412,6 +420,12 @@ func (b *SpvBuilder) EmitAtomicCompareExchange(resultType, pointer, scope, seman
 	id := b.AllocId()
 	b.instr(&b.code, spec.SpvOpAtomicCompareExchange, uint32(resultType), uint32(id), uint32(pointer), uint32(scope), uint32(semanticsEqual), uint32(semanticsUnequal), uint32(value), uint32(comparator))
 	return id
+}
+
+// EmitAtomicCompareExchangeTo emits OpAtomicCompareExchange into a pre-allocated result ID
+// (for loops whose phi names the result before it is emitted).
+func (b *SpvBuilder) EmitAtomicCompareExchangeTo(id, resultType, pointer, scope, semanticsEqual, semanticsUnequal, value, comparator SpirvId) {
+	b.instr(&b.code, spec.SpvOpAtomicCompareExchange, uint32(resultType), uint32(id), uint32(pointer), uint32(scope), uint32(semanticsEqual), uint32(semanticsUnequal), uint32(value), uint32(comparator))
 }
 
 // EmitSelect emits OpSelect and returns the result ID.

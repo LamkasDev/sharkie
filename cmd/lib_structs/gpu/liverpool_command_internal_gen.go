@@ -218,19 +218,21 @@ func (z *LiverpoolDmaCopyInternal) MarshalHash() (o []byte, err error) {
 // AppendHash appends the hash encoding to caller-owned storage.
 func (z *LiverpoolDmaCopyInternal) AppendHash(b []byte) (o []byte, err error) {
 	o = hsp.Require(b, z.Msgsize())
-	// map header, size 5
-	o = append(o, 0x85)
+	// map header, size 7
+	o = append(o, 0x87)
 	o = hsp.AppendUint32(o, z.Count)
 	o = hsp.AppendUint64(o, uint64(z.DstAddress))
+	o = hsp.AppendBool(o, z.DstGds)
 	o = hsp.AppendUint32(o, z.FillValue)
 	o = hsp.AppendBool(o, z.IsFill)
 	o = hsp.AppendUint64(o, uint64(z.SrcAddress))
+	o = hsp.AppendBool(o, z.SrcGds)
 	return
 }
 
 // Msgsize returns an upper bound estimate of the number of bytes occupied by the serialized message
 func (z *LiverpoolDmaCopyInternal) Msgsize() (s int) {
-	s = 1 + 6 + hsp.Uint32Size + hsp.Uint64Size + 10 + hsp.Uint32Size + 7 + hsp.BoolSize + hsp.Uint64Size
+	s = 1 + 6 + hsp.Uint32Size + hsp.Uint64Size + 7 + hsp.BoolSize + 10 + hsp.Uint32Size + 7 + hsp.BoolSize + hsp.Uint64Size + 7 + hsp.BoolSize
 	return
 }
 

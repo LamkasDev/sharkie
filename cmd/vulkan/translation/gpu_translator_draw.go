@@ -158,6 +158,7 @@ func (t *GpuTranslator) basePushConstants(userDataHash uint32, shRsrc2 uint32, i
 		UserDataAddress:         t.userDataBufferAddress + uint64(userDataOffset),
 		OnionMemoryBaseAddress:  GlobalAllocator.DeviceAddress,
 		GarlicMemoryBaseAddress: GlobalGpuAllocator.DeviceAddress,
+		GdsMemoryBaseAddress:    t.gdsBufferAddress,
 		UserSgprCount:           gpu.DecodeUserSgprCount(shRsrc2),
 		ShaderRsrc2:             shRsrc2,
 		ImageTableBase:          imageBase,

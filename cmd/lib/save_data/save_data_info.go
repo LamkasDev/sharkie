@@ -98,38 +98,21 @@ func libSceSaveData_sceSaveDataDirNameSearch(cond *SaveDataDirNameSearchCond, re
 		return less
 	})
 
-	// Populate result.
-	maxCount := len(searchResults)
-	if result.DirNamesNum > 0 && uint32(maxCount) > result.DirNamesNum {
-		maxCount = int(result.DirNamesNum)
-	}
+	// Only DirNamesNum entries fit in the caller's arrays; 0 asks for the hit count alone.
+	maxCount := min(len(searchResults), int(result.DirNamesNum))
 	result.HitNum = uint32(len(searchResults))
 	result.SetNum = uint32(maxCount)
 
-	// Clear every output slot first; games read unused entries, such as a
-	// slot's modification date, even when the search found nothing.
-	for i := range min(int(result.DirNamesNum), len(SaveDataDirNameSearchResult{}.DirNames)) {
-		if result.DirNames != nil {
-			result.DirNames[i] = SaveDataDirName{}
-		}
-		if result.Params != nil {
-			result.Params[i] = SaveDataParam{}
-		}
-		if result.Infos != nil {
-			result.Infos[i] = SaveDataSearchInfo{}
-		}
-	}
-	for i := 0; i < maxCount; i++ {
+	// Write only the SetNum entries; games size the params and infos arrays
+	// for the hits they expect, not DirNamesNum.
+	for i := range maxCount {
 		res := searchResults[i]
 		if result.DirNames != nil {
-			copy(result.DirNames[i].Data[:], make([]byte, 32))
+			result.DirNames[i] = SaveDataDirName{}
 			copy(result.DirNames[i].Data[:], res.DirName)
 		}
 		if result.Params != nil {
-			copy(result.Params[i].Title[:], make([]byte, 128))
-			copy(result.Params[i].Subtitle[:], make([]byte, 128))
-			copy(result.Params[i].Detail[:], make([]byte, 1024))
-
+			result.Params[i] = SaveDataParam{}
 			copy(result.Params[i].Title[:], res.Psf.MapStrings[SaveParamMainTitle])
 			copy(result.Params[i].Subtitle[:], res.Psf.MapStrings[SaveParamSubtitle])
 			copy(result.Params[i].Detail[:], res.Psf.MapStrings[SaveParamDetail])
@@ -137,6 +120,7 @@ func libSceSaveData_sceSaveDataDirNameSearch(cond *SaveDataDirNameSearchCond, re
 			result.Params[i].MTime = res.SfoInfo.ModTime().Unix()
 		}
 		if result.Infos != nil {
+			result.Infos[i] = SaveDataSearchInfo{}
 			result.Infos[i].Blocks = GetMaxBlocksFromSfo(res.Psf)
 			result.Infos[i].FreeBlocks = result.Infos[i].Blocks
 		}

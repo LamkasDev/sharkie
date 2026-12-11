@@ -203,6 +203,10 @@ type LiverpoolDmaCopyInternal struct {
 	// IsFill writes FillValue to every destination dword instead of copying.
 	IsFill    bool
 	FillValue uint32
+
+	// SrcGds and DstGds make that side a byte offset into GDS instead of memory.
+	SrcGds bool
+	DstGds bool
 }
 
 type LiverpoolWaitRegMemoryInternal struct {

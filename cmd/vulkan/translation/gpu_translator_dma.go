@@ -11,6 +11,17 @@ import (
 // marks the images over the destination CPU-modified.
 func (t *GpuTranslator) DmaCopy(frame uint64, dmaCopy *gpu.LiverpoolDmaCopy) {
 	t.EndRenderPass()
+	if dmaCopy.SrcGds || dmaCopy.DstGds {
+		// Shader atomics on GDS must finish before the transfer and later shaders see its result.
+		t.commandBuffer.MemoryBarrier(vk.PipelineStageAllCommandsBit, vk.PipelineStageTransferBit,
+			vk.AccessShaderWriteBit|vk.AccessTransferWriteBit, vk.AccessTransferReadBit|vk.AccessTransferWriteBit)
+		if err := t.dmaGdsCopy(dmaCopy); err != nil {
+			logger.Printf("[%s] %s.\n", color.Blue.Sprintf("Frame %d", frame), err.Error())
+		}
+		t.commandBuffer.MemoryBarrier(vk.PipelineStageTransferBit, vk.PipelineStageAllCommandsBit,
+			vk.AccessTransferWriteBit, vk.AccessShaderReadBit|vk.AccessShaderWriteBit|vk.AccessTransferReadBit|vk.AccessIndirectCommandReadBit)
+		return
+	}
 	if dmaCopy.IsFill {
 		t.DmaFill(frame, dmaCopy)
 		return

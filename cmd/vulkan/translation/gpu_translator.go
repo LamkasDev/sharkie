@@ -101,6 +101,11 @@ type GpuTranslator struct {
 	userDataWriteOffset   uint32
 	userDataOffsets       map[uint32]uint32
 
+	// gdsBuffer backs the global data share (append/consume counters).
+	gdsBuffer        vk.Buffer
+	gdsBufferMem     vk.DeviceMemory
+	gdsBufferAddress uint64
+
 	// Command pool/buffer for this frame's GPU work.
 	pool                  vk.CommandPool
 	commandBuffer         *vulkan.VulkanCommandBuffer
@@ -268,6 +273,9 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 	if err = t.createHostBuffers(); err != nil {
 		return nil, err
 	}
+	if err = t.createGdsBuffer(); err != nil {
+		return nil, err
+	}
 	if err = t.createDescriptorPools(); err != nil {
 		return nil, err
 	}
@@ -386,6 +394,7 @@ func (t *GpuTranslator) destroyPipelines() {
 func (t *GpuTranslator) destroyBuffers() {
 	device := t.handles.Device
 	t.zpass.destroy(device)
+	t.destroyGdsBuffer()
 	if t.failureProgressBuffer != vk.NullBuffer {
 		vk.UnmapMemory(device, t.failureProgressMemory)
 		vk.DestroyBuffer(device, t.failureProgressBuffer, nil)

@@ -93,31 +93,35 @@ func (l *Liverpool) handleDmaData(stream *LiverpoolCommandStream, payload []uint
 		return
 	}
 
-	// SRC_SEL 2 fills with the source dword. DST_SEL 1 targets GDS, which is
-	// not emulated yet (games use it for append/consume counters).
+	// SRC_SEL: 0/3 memory, 1 GDS, 2 fill with the source dword. DST_SEL: 0 memory,
+	// 1 GDS. GDS sides use the low address dword as a byte offset (games keep
+	// append/consume counters there).
 	srcSel := (payload[0] >> 29) & 0x3
 	dstSel := (payload[0] >> 20) & 0x3
-	if dstSel == 1 {
-		return
-	}
-	if dstSel != 0 {
-		logger.Printf("[%s] unsupported dma data destination select %d.\n",
-			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)), dstSel,
+	if dstSel > 1 {
+		logger.Printf("[%s] unsupported dma data selects (src=%d, dst=%d).\n",
+			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)), srcSel, dstSel,
 		)
 		return
 	}
-	if srcSel == 2 && dstAddr != 0 {
-		l.recordDmaCopy(stream, LiverpoolDmaCopyInternal{DstAddress: dstAddr, Count: count, IsFill: true, FillValue: payload[1]})
-		return
+
+	dmaCopy := LiverpoolDmaCopyInternal{SrcAddress: srcAddr, DstAddress: dstAddr, Count: count, SrcGds: srcSel == 1, DstGds: dstSel == 1}
+	if dmaCopy.SrcGds {
+		dmaCopy.SrcAddress = uintptr(srcAddrLow)
 	}
-	if srcAddr == 0 || dstAddr == 0 {
+	if dmaCopy.DstGds {
+		dmaCopy.DstAddress = uintptr(dstAddrLow)
+	}
+	if srcSel == 2 {
+		dmaCopy.SrcAddress, dmaCopy.IsFill, dmaCopy.FillValue = 0, true, payload[1]
+	}
+	if (!dmaCopy.DstGds && dstAddr == 0) || (!dmaCopy.SrcGds && !dmaCopy.IsFill && srcAddr == 0) {
 		logger.Printf("[%s] failed dma data invalid address.\n",
 			color.Green.Sprintf("PM4-%s/%d", stream.Name, len(payload)),
 		)
 		return
 	}
-
-	l.recordDmaCopy(stream, LiverpoolDmaCopyInternal{SrcAddress: srcAddr, DstAddress: dstAddr, Count: count})
+	l.recordDmaCopy(stream, dmaCopy)
 
 	if LogPM4Packets {
 		logger.Printf("[%s] copied %s bytes from %s to %s\n",

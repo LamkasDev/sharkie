@@ -18,7 +18,16 @@ func EmitDS(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext) {
 		emitDsSwizzleB32(b, instr, ctx, details)
 		return
 	}
-	if ctx.Stage == gcn.GcnShaderStageFragment && !details.Gds {
+	isFragmentLds := ctx.Stage == gcn.GcnShaderStageFragment && !details.Gds
+	if (details.Op == gcnSpec.DsOpAppend || details.Op == gcnSpec.DsOpConsume) && !isFragmentLds {
+		emitDsAppendConsume(b, ctx, details)
+		return
+	}
+	if atomic, ok := dsAtomics[details.Op]; ok && !isFragmentLds {
+		emitDsAtomic(b, ctx, details, atomic)
+		return
+	}
+	if isFragmentLds {
 		emitFragmentLdsScratch(b, ctx, details)
 		return
 	}
