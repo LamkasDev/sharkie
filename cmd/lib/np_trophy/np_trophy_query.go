@@ -70,3 +70,25 @@ func libSceNpTrophy_sceNpTrophyGetTrophyInfo(contextId, handleId, trophyId uint3
 	)
 	return 0
 }
+
+// 0x0000000000001DC0
+// __int64 __fastcall sceNpTrophyGetGameInfo(unsigned int a1, unsigned int a2, _QWORD *a3, _QWORD *a4, double a5)
+func libSceNpTrophy_sceNpTrophyGetGameInfoPlaceholder(contextId, handleId uint32, details *TrophyGameDetails, data *TrophyGameData) uintptr {
+	if details != nil {
+		size := details.Size
+		*details = TrophyGameDetails{Size: size, NumTrophies: PlaceholderNumThrophies, NumBronze: PlaceholderNumThrophies}
+	}
+	if data != nil {
+		size := data.Size
+		*data = TrophyGameData{Size: size}
+	}
+
+	logger.Printf("%-132s %s returned placeholder trophy game info (contextId=%s, handleId=%s, trophies=%s).\n",
+		emu.GlobalModuleManager.GetCallSiteText(),
+		color.Magenta.Sprint("sceNpTrophyGetGameInfo"),
+		color.Yellow.Sprintf("0x%X", contextId),
+		color.Yellow.Sprintf("0x%X", handleId),
+		color.Yellow.Sprintf("%d", PlaceholderNumThrophies),
+	)
+	return 0
+}

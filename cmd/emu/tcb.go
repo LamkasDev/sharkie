@@ -26,6 +26,7 @@ func NewTcb(thread *Thread) *Tcb {
 	addr := GlobalGoAllocator.Malloc(totalSize)
 	tcbAddr := addr + tcbOffset
 	tcb := (*Tcb)(unsafe.Pointer(tcbAddr))
+	*tcb = Tcb{}
 	tcb.Self = tcb
 
 	tcb.Dtv, _ = allocateDtv(maxTlsIndex+2, nil)

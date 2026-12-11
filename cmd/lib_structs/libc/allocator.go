@@ -66,12 +66,16 @@ func (allocator *GoAllocator) Malloc(size uintptr) uintptr {
 	return allocator.MallocAligned(size, AllocationAlignment)
 }
 
-// MallocAligned allocates size bytes at the given alignment, tracking the
-// block by the returned pointer.
+// MallocAligned allocates size bytes at the given alignment, but at least
+// AllocationAlignment, tracking the block by the returned pointer.
 func (allocator *GoAllocator) MallocAligned(size, alignment uintptr) uintptr {
 	if size == 0 {
 		size = 1
 	}
+
+	// Like dlmalloc, never align below the default; games use aligned vector
+	// stores on blocks they requested with a smaller alignment.
+	alignment = max(alignment, AllocationAlignment)
 	allocator.Lock.Lock()
 	defer allocator.Lock.Unlock()
 

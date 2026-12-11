@@ -19,7 +19,7 @@ func RegisterNpTrophyStubs() {
 
 	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyGetGroupInfo", libSceNpTrophy_stub)
 	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyGetTrophyInfo", libSceNpTrophy_stub)
-	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyGetGameInfo", libSceNpTrophy_stub)
+	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyGetGameInfo", libSceNpTrophy_sceNpTrophyGetGameInfoPlaceholder)
 	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyUnlockTrophy", libSceNpTrophy_stub)
 	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyDestroyContext", libSceNpTrophy_stub)
 	elf.RegisterStub("libSceNpTrophy", "sceNpTrophyDestroyHandle", libSceNpTrophy_stub)

@@ -19,8 +19,8 @@ func libSceSysmodule_sceSysmoduleIsLoaded(id SysmoduleId) uintptr {
 		)
 		return 0x805A1000
 	}
-	if module := emu.GlobalModuleManager.GetModule(moduleName); module != nil {
-		return uintptr(module.ModuleIndex)
+	if emu.GlobalModuleManager.GetModule(moduleName) != nil {
+		return 0
 	}
 
 	return 0x805A1001

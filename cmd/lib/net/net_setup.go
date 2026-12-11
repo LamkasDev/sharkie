@@ -89,3 +89,44 @@ func libSceNet_sceNetInetPton(family uintptr, src Cstring, dst uintptr) uintptr 
 
 	return result
 }
+
+// 0x00000000000038C0
+// __int64 sceNetInetNtop()
+func libSceNet_sceNetInetNtop(family uintptr, src *byte, dst Cstring, size uint32) uintptr {
+	return libSceNet_sceNetInetNtop_0(family, src, dst, size)
+}
+
+// 0x00000000000062D0
+// __int64 __fastcall sceNetInetNtop_0(char *, unsigned __int8 *, __int64, unsigned int, __m128 _XMM0)
+func libSceNet_sceNetInetNtop_0(family uintptr, src *byte, dst Cstring, size uint32) uintptr {
+	var text string
+	switch family {
+	case NetFamilyInet:
+		text = netip.AddrFrom4(*(*[4]byte)(unsafe.Pointer(src))).String()
+	case NetFamilyInet6:
+		text = netip.AddrFrom16(*(*[16]byte)(unsafe.Pointer(src))).String()
+	default:
+		emu.SetNetErrno(SCE_NET_EAFNOSUPPORT)
+		return 0
+	}
+	if uint32(len(text)) >= size {
+		logger.Printf("%-132s %s failed due to not enough space.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceNetInetNtop_0"),
+		)
+		emu.SetNetErrno(SCE_NET_ENOSPC)
+		return 0
+	}
+
+	// Copy text to the buffer.
+	CString(dst, text)
+	if logger.LogMisc {
+		logger.Printf("%-132s %s formatted %s.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceNetInetNtop"),
+			color.Blue.Sprint(text),
+		)
+	}
+
+	return uintptr(dst)
+}

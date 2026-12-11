@@ -1,5 +1,7 @@
 package np_trophy
 
+const PlaceholderNumThrophies = 128
+
 type TrophyGameDetails struct {
 	Size        uint64
 	NumGroups   uint32

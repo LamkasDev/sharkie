@@ -173,6 +173,10 @@ func TranslateGcnFormat(dataFormat, numFormat uint8, compSwap uint32) (vk.Format
 			return vk.FormatR8g8Uint, 2
 		case gcn.GcnNumFormatSint:
 			return vk.FormatR8g8Sint, 2
+		case gcn.GcnNumFormatSrgb:
+			// R8G8_SRGB is optional and missing on NVIDIA, so the image is sampled
+			// without sRGB decoding.
+			return vk.FormatR8g8Unorm, 2
 		}
 	case gcn.GcnDataFormat32:
 		switch numFormat {

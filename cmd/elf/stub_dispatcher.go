@@ -19,7 +19,7 @@ import (
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/mouse"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/net"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/np_manager"
-	_ "github.com/LamkasDev/sharkie/cmd/lib_structs/np_trophy"
+	. "github.com/LamkasDev/sharkie/cmd/lib_structs/np_trophy"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/pad"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/save_data"
@@ -655,6 +655,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), uint32(ctx.SI)))
 		}
+	case func(uint32, uint32, *TrophyGameDetails, *TrophyGameData) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), uint32(ctx.SI), (*TrophyGameDetails)(unsafe.Pointer(ctx.DX)), (*TrophyGameData)(unsafe.Pointer(ctx.CX))))
+		}
 	case func(uint32, uint32, *uint64) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), uint32(ctx.SI), (*uint64)(unsafe.Pointer(ctx.DX))))
@@ -762,6 +766,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 	case func(uintptr, *VideoOutVblankStatus) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(ctx.DI, (*VideoOutVblankStatus)(unsafe.Pointer(ctx.SI))))
+		}
+	case func(uintptr, *byte, Cstring, uint32) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(ctx.DI, (*byte)(unsafe.Pointer(ctx.SI)), Cstring(ctx.DX), uint32(ctx.CX)))
 		}
 	case func(uintptr, *uintptr) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
