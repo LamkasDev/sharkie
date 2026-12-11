@@ -33,6 +33,10 @@ type VulkanSurface struct {
 	// ColorWrittenSinceEliminate tracks whether color was written (non-zero
 	// write mask) since the last fast-clear elimination.
 	ColorWrittenSinceEliminate bool
+
+	// DepthReversed records that the last ordering depth test on this surface
+	// passed on greater values (reversed Z, cleared to 0).
+	DepthReversed bool
 }
 
 type VulkanSurfaceRequest struct {

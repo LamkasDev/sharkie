@@ -48,6 +48,7 @@ func (t *GpuTranslator) bindPipeline(frame uint64, bind *gpu.LiverpoolBindPipeli
 	}
 	t.activeDepthSurface = depthSurface
 	t.trackDepthHtile(bind, depthSurface)
+	recordDepthConvention(bind, depthSurface)
 	width, height, err := t.bindColorTargets(frame, bind)
 	if err != nil {
 		return false

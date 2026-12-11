@@ -338,6 +338,13 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 
 // imageAccessView returns the image view and sampler an image access binds.
 func (t *GpuTranslator) imageAccessView(access ResolvedImageAccess) (*vulkan.VulkanImageView, vk.Sampler, error) {
+	if isFmaskFormat(access.Descriptor.DataFormat) && !isStorageImageAccess(access.Kind) {
+		descriptor, err := t.fmaskDescriptor(access.Descriptor)
+		if err != nil {
+			return nil, vk.NullSampler, err
+		}
+		access.Descriptor = descriptor
+	}
 	if access.Kind != spirvCommon.ImageAccessSample {
 		view, err, _ := t.GetImageView(access.Descriptor, 0, !isStorageImageAccess(access.Kind))
 

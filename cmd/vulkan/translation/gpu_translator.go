@@ -89,6 +89,9 @@ type GpuTranslator struct {
 	// Addresses of image descriptors already reported as unbindable.
 	unbindableImages map[uintptr]struct{}
 
+	// Zeroed host memory standing in for guest FMASK surfaces, by layout.
+	zeroFmasks map[spirvStructs.ImageDescriptor]uintptr
+
 	// Physical buffers for User Data snapshots.
 	userDataBuffersMutex  sync.Mutex
 	userDataBuffer        vk.Buffer
@@ -249,6 +252,7 @@ func NewGpuTranslator(handles *vulkan.VulkanHandles, bknd backend.Backend[glfwvu
 		imageViews:        map[uint64]*vulkan.VulkanImageView{},
 		samplers:          newLockedCache[samplerKey, vk.Sampler](),
 		unbindableImages:  map[uintptr]struct{}{},
+		zeroFmasks:        map[spirvStructs.ImageDescriptor]uintptr{},
 		userDataOffsets:   map[uint32]uint32{},
 		directAllocations: map[uintptr]DirectAllocation{},
 		directMappings:    map[uintptr]DirectAllocation{},

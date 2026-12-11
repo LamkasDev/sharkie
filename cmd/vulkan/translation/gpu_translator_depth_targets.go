@@ -88,7 +88,7 @@ func (t *GpuTranslator) depthStencilAttachments(frame uint64, bind *gpu.Liverpoo
 	t.LogDebug("  Depth/stencil attachment: depthLoad=%d stencilLoad=%d depthValid=%t stencilValid=%t", depthLoad, stencilLoad, surface.DepthContentValid, surface.StencilContentValid)
 
 	clearValue := vk.ClearValue{}
-	clearValue.SetDepthStencil(depthClearValue(bind), bind.DbStencilClearValue)
+	clearValue.SetDepthStencil(depthClearValue(bind, surface), bind.DbStencilClearValue)
 	attachment := vk.RenderingAttachmentInfo{
 		SType:       vk.StructureTypeRenderingAttachmentInfo,
 		ImageView:   view,
@@ -103,11 +103,25 @@ func (t *GpuTranslator) depthStencilAttachments(frame uint64, bind *gpu.Liverpoo
 	return []vk.RenderingAttachmentInfo{attachment}, []vk.RenderingAttachmentInfo{stencilAttachment}
 }
 
+// recordDepthConvention notes whether a bind's depth test orders depth as
+// reversed Z; tests that don't order values (ALWAYS, EQUAL, ...) keep the
+// surface's previous convention.
+func recordDepthConvention(bind *gpu.LiverpoolBindPipeline, surface *vulkan.VulkanSurface) {
+	if surface == nil || !bind.DbDepthControl.ZEnable() {
+		return
+	}
+	switch bind.DbDepthControl.Zfunc() {
+	case vkGcn.CompareOpLess, vkGcn.CompareOpLessOrEqual:
+		surface.DepthReversed = false
+	case vkGcn.CompareOpGreater, vkGcn.CompareOpGreaterOrEqual:
+		surface.DepthReversed = true
+	}
+}
+
 // depthClearValue returns the depth clear value, treating an unset zero as
-// the far plane unless the depth test passes on greater values.
-func depthClearValue(bind *gpu.LiverpoolBindPipeline) float32 {
-	zfunc := bind.DbDepthControl.Zfunc()
-	if bind.DbDepthClearValue == 0 && zfunc != vkGcn.CompareOpGreater && zfunc != vkGcn.CompareOpGreaterOrEqual {
+// the far plane unless the surface's depth tests pass on greater values.
+func depthClearValue(bind *gpu.LiverpoolBindPipeline, surface *vulkan.VulkanSurface) float32 {
+	if bind.DbDepthClearValue == 0 && !surface.DepthReversed {
 		return 1.0
 	}
 
