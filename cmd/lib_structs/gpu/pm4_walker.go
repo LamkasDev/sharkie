@@ -46,6 +46,7 @@ func (l *Liverpool) SetupPM4Handlers() {
 	l.PM4Handlers[PM4_IT_INCREMENT_DE_COUNTER] = l.handleIncrementDeCounter
 	l.PM4Handlers[PM4_IT_WAIT_ON_CE_COUNTER] = l.handleWaitOnCeCounter
 	l.PM4Handlers[PM4_IT_DISPATCH_DIRECT] = l.handleDispatchDirect
+	l.PM4Handlers[PM4_IT_INDIRECT_BUFFER] = l.handleIndirectBuffer
 }
 
 // Walk drains both rings into caller-owned streams and updates GPU registers.
@@ -105,6 +106,7 @@ func (l *Liverpool) walkIndirectBuffer(stream *LiverpoolCommandStream, buffer PM
 
 	dwords := unsafe.Slice((*uint32)(unsafe.Pointer(buffer.Address)), int(buffer.SizeDW))
 	l.walkStream(stream, dwords)
+	l.indirectChained = false
 }
 
 func (l *Liverpool) walkStream(stream *LiverpoolCommandStream, dwords []uint32) {
@@ -145,6 +147,11 @@ func (l *Liverpool) walkStream(stream *LiverpoolCommandStream, dwords []uint32) 
 		}
 
 		i = end
+
+		// A chained INDIRECT_BUFFER replaces the rest of this stream.
+		if l.indirectChained {
+			break
+		}
 	}
 }
 

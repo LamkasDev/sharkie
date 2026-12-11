@@ -121,6 +121,7 @@ func RegisterPosixStubs() {
 	RegisterPosixStub("lseek_0", libScePosix_lseek)
 	RegisterPosixStub("close", libScePosix_close)
 	RegisterPosixStub("_close", libScePosix_close)
+	RegisterPosixStub("poll", libScePosix_poll)
 	RegisterPosixStub("stat", libScePosix_stat)
 	RegisterPosixStub("fstat", libScePosix_fstat)
 	RegisterPosixStub("truncate", libScePosix_truncate)

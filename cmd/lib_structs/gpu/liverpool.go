@@ -26,6 +26,10 @@ type Liverpool struct {
 	constantEngine constantEngineState
 	constRamDumps  constRamDumpTracker
 
+	// indirectDepth and indirectChained track nested INDIRECT_BUFFER walks.
+	indirectDepth   int
+	indirectChained bool
+
 	ShadersMutex  sync.Mutex
 	LoadedShaders map[uintptr]*GcnShader
 

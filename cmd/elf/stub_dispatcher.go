@@ -819,6 +819,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(ctx.DI, uint32(ctx.SI)))
 		}
+	case func(uintptr, uint32, int32) int32:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(ctx.DI, uint32(ctx.SI), int32(ctx.DX)))
+		}
 	case func(uintptr, uint32, uint64, uintptr, uint64, uintptr, uint64, uintptr) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			arg7 := *(*uint64)(unsafe.Add(unsafe.Pointer(ctx), asm.RegContextSize+8))

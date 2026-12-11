@@ -20,6 +20,9 @@ func RegisterKernelStubs() {
 	// Environment variables.
 	environ := elf.RegisterVariableStub("libkernel", "environ", 8)
 	environListAddr := GlobalGoAllocator.Malloc(8)
+
+	// The guest starts with no variables; the list is just its NULL terminator.
+	WriteAddress(environListAddr, 0)
 	WriteAddress(environ.Address, environListAddr)
 
 	// Pointer to current program name.
