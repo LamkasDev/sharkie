@@ -41,6 +41,13 @@ func (node *Node) ReadAt(b []byte, off int64) (int, error) {
 	if off < 0 {
 		return 0, errors.New("negative offset")
 	}
+	if node.image != nil {
+		reader, err := node.imageReaderAt()
+		if err != nil {
+			return 0, err
+		}
+		return reader.ReadAt(b, off)
+	}
 	if off >= int64(len(node.data)) {
 		return 0, io.EOF
 	}

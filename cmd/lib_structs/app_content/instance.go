@@ -23,7 +23,11 @@ func NewAppContentInstance() *AppContentInstance {
 
 	// Load app metadata.
 	sfoPath := filepath.Join(config.GameDirectory, "Sc0", "param.sfo")
-	p, err := psf.NewPsfFromPath(sfoPath)
+	sfoData, err := config.ReadGameFile(sfoPath)
+	if err != nil {
+		panic(err)
+	}
+	p, err := psf.NewPsfFromData(sfoData)
 	if err != nil {
 		panic(err)
 	}

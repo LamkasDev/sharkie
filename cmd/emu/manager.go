@@ -3,7 +3,6 @@ package emu
 
 import (
 	"fmt"
-	"os"
 	"path"
 	"path/filepath"
 	"slices"
@@ -12,6 +11,7 @@ import (
 	"unsafe"
 
 	"github.com/LamkasDev/sharkie/cmd/asm"
+	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/elf"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
@@ -70,7 +70,7 @@ func (m *ModuleManager) GetModulePath(name string) *string {
 	}
 	for _, possibleName := range possibleNames {
 		if filepath.IsAbs(possibleName) {
-			if _, err := os.Stat(possibleName); err == nil {
+			if _, err := config.StatGameFile(possibleName); err == nil {
 				return &possibleName
 			}
 		}
@@ -78,7 +78,7 @@ func (m *ModuleManager) GetModulePath(name string) *string {
 	for _, linkPath := range m.LinkPaths {
 		for _, possibleName := range possibleNames {
 			modulePath := path.Join(linkPath, possibleName)
-			if _, err := os.Stat(modulePath); err == nil {
+			if _, err := config.StatGameFile(modulePath); err == nil {
 				return &modulePath
 			}
 		}

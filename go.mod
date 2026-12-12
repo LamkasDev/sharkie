@@ -22,6 +22,7 @@ require (
 )
 
 require (
+	github.com/LamkasDev/sharkie-pkg v0.0.0-00010101000000-000000000000
 	github.com/ebitengine/purego v0.9.0 // indirect
 	github.com/mitchellh/go-homedir v1.1.0 // indirect
 	github.com/philhofer/fwd v1.2.0 // indirect
@@ -33,3 +34,5 @@ replace github.com/langhuihui/gomem => ./third_party/gomem
 replace github.com/LamkasDev/cimgui-go-vulkan => ./third_party/cimgui-go-vulkan
 
 replace github.com/goki/vulkan => ./third_party/vulkan
+
+replace github.com/LamkasDev/sharkie-pkg => ../sharkie-pkg

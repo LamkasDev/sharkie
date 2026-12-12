@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/LamkasDev/sharkie/cmd/pkg"
+	"github.com/LamkasDev/sharkie-pkg/cmd/pkg"
 	gap "github.com/muesli/go-app-paths"
 )
 
@@ -15,6 +15,23 @@ type Config struct {
 	InputMode          string   `json:"input_mode"` // "keyboard" or "controller"
 	SyncGuestFlips     bool     `json:"sync_guest_flips"`
 	NetworkEnabled     bool     `json:"network_enabled"`
+	PackageMode        string   `json:"package_mode"` // PackageModeStream or PackageModeExtract
+}
+
+const (
+	// PackageModeStream runs a .pkg in place, decrypting files as the game reads them.
+	PackageModeStream = "stream"
+	// PackageModeExtract extracts a .pkg into the library on first launch.
+	PackageModeExtract = "extract"
+)
+
+// GetPackageMode returns how .pkg files are launched, defaulting to streaming.
+func (c *Config) GetPackageMode() string {
+	if c != nil && c.PackageMode == PackageModeExtract {
+		return PackageModeExtract
+	}
+
+	return PackageModeStream
 }
 
 func NewDefaultConfig() (*Config, error) {
@@ -27,6 +44,7 @@ func NewDefaultConfig() (*Config, error) {
 		LibraryDirectories: []string{dataDir},
 		InputMode:          "keyboard",
 		NetworkEnabled:     true,
+		PackageMode:        PackageModeStream,
 	}, nil
 }
 
@@ -40,10 +58,6 @@ var (
 func init() {
 	AppScope = gap.NewScope(gap.User, "sharkie")
 	err := os.MkdirAll(GetLibDir(), 0755)
-	if err != nil {
-		panic(err)
-	}
-	err = os.MkdirAll(GetToolsDir(), 0755)
 	if err != nil {
 		panic(err)
 	}
@@ -130,11 +144,6 @@ func GetLibDir() string {
 	return libPath
 }
 
-func GetToolsDir() string {
-	toolsPath, _ := AppScope.DataPath("tools")
-	return toolsPath
-}
-
 func GetSavesDir() string {
 	savesPath, _ := AppScope.DataPath("saves")
 	return savesPath
@@ -150,8 +159,9 @@ func GetDownloadDir() string {
 	return downloadPath
 }
 
-// ResolveGame resolves a game directory, a .pkg file (extracted next to it on
-// first launch) or either of those by name inside a library directory.
+// ResolveGame resolves a game directory, a .pkg file (streamed, or extracted
+// next to it on first launch, per PackageMode) or either of those by name
+// inside a library directory.
 func ResolveGame(arg string) error {
 	candidates := []string{arg}
 	if GlobalConfig != nil {
@@ -173,6 +183,9 @@ func ResolveGame(arg string) error {
 			continue
 		}
 		if pkg.IsPkgPath(candidate) {
+			if GlobalConfig.GetPackageMode() == PackageModeStream {
+				return OpenGamePackage(candidate)
+			}
 			gameDir, err := InstallPkg(candidate)
 			if err != nil {
 				return err
@@ -196,7 +209,6 @@ func isGameDirectory(dir string) bool {
 	return false
 }
 
-// TODO: don't install implicitly, make it setting.
 // InstallPkg extracts a .pkg next to itself (once), printing progress and returns the game directory.
 func InstallPkg(pkgPath string) (string, error) {
 	lastPercent := int64(-1)

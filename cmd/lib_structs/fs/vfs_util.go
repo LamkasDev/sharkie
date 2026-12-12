@@ -1,6 +1,7 @@
 package fs
 
 import (
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -37,32 +38,61 @@ func resolveHostPath(parentPath, name string) (string, os.FileInfo, error) {
 	return "", nil, fs.ErrNotExist
 }
 
-// lookupChildLocked finds a child of dir, caching a node for a host entry not
-// seen yet. The caller holds dir.mu.
+// lookupChildLocked finds a child of dir, caching a node for a host or image
+// entry not seen yet. The caller holds dir.mu for writing.
 func lookupChildLocked(dir *Node, name string) (*Node, string) {
 	if child, actualName := findVirtualChild(dir, name); child != nil {
 		return child, actualName
 	}
-	if dir.hostPath == "" {
-		return nil, ""
-	}
-	hostPath, info, err := resolveHostPath(dir.hostPath, name)
+	child, err := newBackedChild(dir, name)
 	if err != nil {
 		return nil, ""
-	}
-	child := &Node{
-		name:     info.Name(),
-		isDir:    info.IsDir(),
-		mode:     info.Mode(),
-		modTime:  info.ModTime(),
-		hostPath: hostPath,
-		ReadOnly: dir.ReadOnly,
-		size:     info.Size(),
-		children: make(map[string]*Node),
 	}
 	dir.children[child.name] = child
 
 	return child, child.name
+}
+
+// newBackedChild builds, without caching, a node for an entry of dir's host
+// directory or image. The caller holds dir.mu.
+func newBackedChild(dir *Node, name string) (*Node, error) {
+	var info fs.FileInfo
+	child := &Node{ReadOnly: dir.ReadOnly, children: make(map[string]*Node)}
+	switch {
+	case dir.image != nil:
+		image, imageInfo, err := resolveImagePath(dir.image, name)
+		if err != nil {
+			return nil, err
+		}
+		child.image, info = image, imageInfo
+	case dir.hostPath != "":
+		hostPath, hostInfo, err := resolveHostPath(dir.hostPath, name)
+		if err != nil {
+			return nil, err
+		}
+		child.hostPath, info = hostPath, hostInfo
+	default:
+		return nil, fs.ErrNotExist
+	}
+	child.name = info.Name()
+	child.isDir = info.IsDir()
+	child.mode = info.Mode()
+	child.modTime = info.ModTime()
+	child.size = info.Size()
+
+	return child, nil
+}
+
+// backingHostPath returns the host path behind a node, or the host-style alias of its image entry.
+func (node *Node) backingHostPath() (string, error) {
+	switch {
+	case node.hostPath != "":
+		return node.hostPath, nil
+	case node.image != nil:
+		return node.image.hostPath, nil
+	}
+
+	return "", errors.New("node has no host path")
 }
 
 // findVirtualChild performs a case-insensitive search in a virtual Node's children map.

@@ -2,6 +2,7 @@ package fs
 
 import (
 	"errors"
+	"io"
 	"io/fs"
 	"os"
 	"path"
@@ -25,10 +26,15 @@ type Node struct {
 	modTime  time.Time
 	data     []byte
 	hostPath string
+	image    *imageBacking
 	ReadOnly bool
 	size     int64
 	children map[string]*Node
 	mu       sync.RWMutex
+
+	// imageReader caches the opened image file; imageMu guards opening it.
+	imageReader io.ReaderAt
+	imageMu     sync.Mutex
 }
 
 // NewFS creates a new in-memory file system tree.
@@ -58,27 +64,9 @@ func (fsys *FS) resolveDir(path string) (*Node, error) {
 			continue
 		}
 		curr.mu.Lock()
-		child, actualPart := findVirtualChild(curr, part)
-		ok := child != nil
-		if !ok && curr.hostPath != "" {
-			if targetHostPath, info, err := resolveHostPath(curr.hostPath, part); err == nil {
-				actualPart = info.Name()
-				child = &Node{
-					name:     actualPart,
-					isDir:    info.IsDir(),
-					mode:     info.Mode(),
-					modTime:  info.ModTime(),
-					hostPath: targetHostPath,
-					ReadOnly: curr.ReadOnly,
-					size:     info.Size(),
-					children: make(map[string]*Node),
-				}
-				curr.children[actualPart] = child
-				ok = true
-			}
-		}
+		child, _ := lookupChildLocked(curr, part)
 		curr.mu.Unlock()
-		if !ok {
+		if child == nil {
 			return nil, fs.ErrNotExist
 		}
 		if !child.isDir {
@@ -125,28 +113,20 @@ func (fsys *FS) GetHostPath(path string) (string, error) {
 		return "", err
 	}
 	if baseName == "" {
-		if dir.hostPath == "" {
-			return "", errors.New("node has no host path")
-		}
-		return dir.hostPath, nil
+		return dir.backingHostPath()
 	}
 
 	dir.mu.RLock()
 	defer dir.mu.RUnlock()
 	node, _ := findVirtualChild(dir, baseName)
-	if node != nil {
-		if node.hostPath == "" {
-			return "", errors.New("node has no host path")
-		}
-		return node.hostPath, nil
+	if node == nil {
+		node, _ = newBackedChild(dir, baseName)
 	}
-	if dir.hostPath != "" {
-		if targetHostPath, _, err := resolveHostPath(dir.hostPath, baseName); err == nil {
-			return targetHostPath, nil
-		}
+	if node == nil {
+		return "", fs.ErrNotExist
 	}
 
-	return "", fs.ErrNotExist
+	return node.backingHostPath()
 }
 
 // MkdirAll creates a directory and all its parents.
@@ -278,29 +258,12 @@ func (fsys *FS) GetOrCreateNode(name string, create bool, excl bool, perm os.Fil
 	dir.mu.Lock()
 	defer dir.mu.Unlock()
 
-	node, actualName := findVirtualChild(dir, baseName)
+	node, actualName := lookupChildLocked(dir, baseName)
 	exists := node != nil
 	var targetHostPath string
 	if !exists && dir.hostPath != "" {
-		if foundHostPath, info, err := resolveHostPath(dir.hostPath, baseName); err == nil {
-			actualName = info.Name()
-			targetHostPath = foundHostPath
-			node = &Node{
-				name:     actualName,
-				isDir:    info.IsDir(),
-				mode:     info.Mode(),
-				modTime:  info.ModTime(),
-				hostPath: targetHostPath,
-				ReadOnly: dir.ReadOnly,
-				size:     info.Size(),
-				children: make(map[string]*Node),
-			}
-			dir.children[actualName] = node
-			exists = true
-		} else {
-			targetHostPath = filepath.Join(dir.hostPath, baseName)
-			actualName = baseName
-		}
+		targetHostPath = filepath.Join(dir.hostPath, baseName)
+		actualName = baseName
 	}
 	if !exists {
 		if !create {
@@ -410,7 +373,10 @@ func (node *Node) ReadDir() ([]fs.FileInfo, error) {
 	}
 	entriesMap := make(map[string]fs.FileInfo)
 
-	// Fetch from host filesystem if mounted.
+	// Fetch from the host filesystem or image if mounted.
+	if node.image != nil {
+		readImageDir(node.image, entriesMap)
+	}
 	if node.hostPath != "" {
 		entries, err := os.ReadDir(node.hostPath)
 		if err == nil {
@@ -453,6 +419,7 @@ func (fsys *FS) Mount(path string, hostPath string, readOnly bool) error {
 	defer node.mu.Unlock()
 
 	node.hostPath = hostPath
+	node.image = nil
 	node.ReadOnly = readOnly
 	node.children = make(map[string]*Node)
 
@@ -470,6 +437,7 @@ func (fsys *FS) Unmount(path string) error {
 	defer node.mu.Unlock()
 
 	node.hostPath = ""
+	node.image = nil
 	node.ReadOnly = false
 	node.children = make(map[string]*Node)
 

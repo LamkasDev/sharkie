@@ -4,11 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"os"
 	"path/filepath"
 	"strings"
 
 	"github.com/LamkasDev/sharkie/cmd/asm"
+	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/elf"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/module"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
@@ -104,7 +104,7 @@ func (m *ModuleManager) _RecursiveLoadModule(pathOrName string, force bool) (*el
 		color.Green.Sprint(moduleIndex),
 		color.Blue.Sprint(*modulePath),
 	)
-	data, err := os.ReadFile(*modulePath)
+	data, err := config.ReadGameFile(*modulePath)
 	if err != nil {
 		return nil, err
 	}

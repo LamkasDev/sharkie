@@ -2,12 +2,13 @@ package bootstrap
 
 import (
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"slices"
 
+	"github.com/LamkasDev/sharkie-pkg/cmd/pkg"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/psf"
-	"github.com/LamkasDev/sharkie/cmd/pkg"
 )
 
 type GameInfo struct {
@@ -15,10 +16,12 @@ type GameInfo struct {
 	Title    string
 	TitleId  string
 	IconPath *string
+	// IconData holds a package's icon, which has no path on disk.
+	IconData []byte
 }
 
 // GetLibraryGames scans a list of directories and returns a list of games.
-// Packages (.pkg) are listed until they are extracted on first launch.
+// Packages (.pkg) are listed unless a directory with the same title ID is.
 func GetLibraryGames(libraryDirs []string) ([]GameInfo, error) {
 	var games []GameInfo
 	for _, libraryDir := range libraryDirs {
@@ -88,6 +91,9 @@ func getPkgGameInfo(pkgPath string) (GameInfo, error) {
 	gameInfo := GameInfo{Path: pkgPath}
 	gameInfo.Title, _ = psfData.MapStrings["TITLE"]
 	gameInfo.TitleId, _ = psfData.MapStrings["TITLE_ID"]
+	if fsys, err := p.FS(); err == nil {
+		gameInfo.IconData, _ = fs.ReadFile(fsys, "Sc0/icon0.png")
+	}
 
 	return gameInfo, nil
 }

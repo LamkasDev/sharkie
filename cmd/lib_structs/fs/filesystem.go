@@ -44,15 +44,11 @@ func NewFilesystem() *SharkieFilesystem {
 		panic(err)
 	}
 
-	// Mount the game directory as read-only.
-	image0Path := filepath.Join(config.GameDirectory, "Image0")
-	if err := shFs.Fs.Mount(shFs.GetUsablePath("/app0"), image0Path, true); err != nil {
-		panic(err)
-	}
-
-	// Some titles read their package through the devkit host alias instead.
-	if err := shFs.Fs.Mount(shFs.GetUsablePath("/hostapp"), image0Path, true); err != nil {
-		panic(err)
+	// Mount the game as read-only; some titles read it through the devkit host alias instead.
+	for _, mountPath := range []string{"/app0", "/hostapp"} {
+		if err := shFs.mountGameImage(shFs.GetUsablePath(mountPath)); err != nil {
+			panic(err)
+		}
 	}
 
 	// Mount additional directories.
@@ -65,6 +61,16 @@ func NewFilesystem() *SharkieFilesystem {
 	}
 
 	return shFs
+}
+
+// mountGameImage mounts the game's Image0, from its directory or straight from a streamed package.
+func (shFs *SharkieFilesystem) mountGameImage(path string) error {
+	image0Path := filepath.Join(config.GameDirectory, "Image0")
+	if config.GameFS != nil {
+		return shFs.Fs.MountImage(path, config.GameFS, "Image0", image0Path)
+	}
+
+	return shFs.Fs.Mount(path, image0Path, true)
 }
 
 // Create creates a new file and returns the file descriptor.
