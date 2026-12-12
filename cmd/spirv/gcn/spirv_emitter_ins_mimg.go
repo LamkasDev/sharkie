@@ -42,6 +42,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 	isCubeOrArray := b.EmitUGreaterThanEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeCubeOrArray))
 	isCubeOrArray = b.EmitLogicalAnd(typeBool, isCubeOrArray,
 		b.EmitINotEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeColor2DMsaa)))
+	isCube := b.EmitIEqual(typeBool, resourceType, b.EmitConstantUint(typeUint, gcn.GcnImageTypeCubeOrArray))
 
 	binding, ok := ctx.StaticLayout[instr]
 	if !ok {
@@ -123,7 +124,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		coord1D := coordX
 		coord2D := b.EmitCompositeConstruct(typeV2Float, coordX, coordY)
 		coord3D := b.EmitCompositeConstruct(typeV3Float, coordX, coordY, coordZ)
-		coord2DArray := coord3D
+		coord2DArray := cubeFaceCoord(b, ctx, coord3D, isCube)
 
 		// Image sample.
 		resVec4 := EmitResourceTypeSwitch(b, typeV4Float, is1D, is3D, isCubeOrArray,
@@ -172,6 +173,9 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 						vectorType = typeV3Float
 					}
 					coord = loadVector(dimensions*2, coordinateCount, vectorType)
+					if resType == ResType2DArray {
+						coord = cubeFaceCoord(b, ctx, coord, isCube)
+					}
 				}
 
 				// Manually apply the offset to the coordinates before sampling.
@@ -440,7 +444,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 				vgprOffset++
 			}
 		}
-	case gcnSpec.MimgOpStore:
+	case gcnSpec.MimgOpStore, gcnSpec.MimgOpStoreMip:
 		idStaticStorageTextures1D := ctx.GetId(BlockContextIdStaticStorageTextures1d)
 		idStaticStorageTextures2D := ctx.GetId(BlockContextIdStaticStorageTextures2d)
 		idStaticStorageTextures3D := ctx.GetId(BlockContextIdStaticStorageTextures3d)
@@ -469,6 +473,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		coordX := b.EmitBitcast(typeInt, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr))
 		coordY := b.EmitBitcast(typeInt, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+1))
 		coordZ := b.EmitBitcast(typeInt, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+2))
+		coordW := b.EmitBitcast(typeInt, ctx.LoadRegisterPointer(b, gcnSpec.OpVgpr0+details.Vaddr+3))
 
 		coord1D := coordX
 		coord2D := b.EmitCompositeConstruct(typeV2Int, coordX, coordY)
@@ -505,7 +510,12 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 			storageImage1D, storageImage2D, storageImage3D, storageImage2DArray,
 			coord1D, coord2D, coord3D, coord2DArray,
 			func(imageId, coord SpirvId, resType int) SpirvId {
-				b.EmitImageWrite(imageId, coord, texel)
+				if details.Op == gcnSpec.MimgOpStore {
+					b.EmitImageWrite(imageId, coord, texel)
+					return 0
+				}
+				emitStoreMipWrite(b, ctx, imageId, coord, texel, storeMipLod(resType, coordY, coordZ, coordW))
+
 				return 0
 			},
 		)
@@ -596,7 +606,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 		coord1D := coordX
 		coord2D := b.EmitCompositeConstruct(typeV2Float, coordX, coordY)
 		coord3D := b.EmitCompositeConstruct(typeV3Float, coordX, coordY, coordZ)
-		coord2DArray := coord3D
+		coord2DArray := cubeFaceCoord(b, ctx, coord3D, isCube)
 
 		// Query LOD.
 		resVec2 := EmitResourceTypeSwitch(b, typeV2Float, is1D, is3D, isCubeOrArray,
@@ -909,4 +919,45 @@ func emitGetResinfo(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlock
 			vgprOffset++
 		}
 	}
+}
+
+// storeMipLod picks image_store_mip's mip operand (the VGPR after the coordinates).
+func storeMipLod(resType int, coordY, coordZ, coordW SpirvId) SpirvId {
+	switch resType {
+	case ResType1D:
+		return coordY
+	case ResType2D:
+		return coordZ
+	}
+
+	return coordW
+}
+
+// emitStoreMipWrite writes a texel when its mip is the view's base level; storage views bind only
+// that level, so writes to other levels are dropped rather than landing in the wrong one.
+func emitStoreMipWrite(b *SpvBuilder, ctx *SpirvBlockContext, imageId, coord, texel, lod SpirvId) {
+	writeLabel := b.AllocId()
+	mergeLabel := b.AllocId()
+	isBaseLevel := b.EmitIEqual(ctx.GetId(BlockContextIdTypeBool), lod, b.EmitBitcast(ctx.GetId(BlockContextIdTypeInt), ctx.GetConstId(ConstIdUint0)))
+	b.EmitSelectionMerge(mergeLabel, spec.SpvSelectionControlNone)
+	b.EmitBranchConditional(isBaseLevel, writeLabel, mergeLabel)
+	b.EmitLabel(writeLabel)
+	b.EmitImageWrite(imageId, coord, texel)
+	b.EmitBranch(mergeLabel)
+	b.EmitLabel(mergeLabel)
+}
+
+// cubeFaceCoord maps a cube sample's face coordinates from the [1, 2] range
+// the CUBESC/CUBETC math produces (with its +1.5 bias) to the face layer's
+// [0, 1]; other array coordinates pass through unchanged.
+func cubeFaceCoord(b *SpvBuilder, ctx *SpirvBlockContext, coord, isCube SpirvId) SpirvId {
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+	typeV3Float := ctx.GetId(BlockContextIdTypeV3Float)
+	one := b.EmitConstantFloat(typeFloat, 1)
+	shift := func(index uint32) SpirvId {
+		value := b.EmitCompositeExtract(typeFloat, coord, index)
+		return b.EmitSelect(typeFloat, isCube, b.EmitFSub(typeFloat, value, one), value)
+	}
+
+	return b.EmitCompositeConstruct(typeV3Float, shift(0), shift(1), b.EmitCompositeExtract(typeFloat, coord, 2))
 }

@@ -141,6 +141,7 @@ type GpuTranslator struct {
 	directAllocations        map[uintptr]DirectAllocation
 	directMappings           map[uintptr]DirectAllocation
 	directAllocationLookup   directAllocationLookup
+	framesInFlight           atomic.Int32 // Frames between translation and completed submission.
 	addressTranslationRing   *vulkan.VulkanBufferRing
 	addressTranslationOffset uint32
 

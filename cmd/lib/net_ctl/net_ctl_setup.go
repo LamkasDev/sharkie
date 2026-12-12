@@ -43,7 +43,16 @@ func libSceNetCtl_sceNetCtlGetState(state *uint32) uintptr {
 
 // 0x0000000000001DF0
 // __int64 __fastcall sceNetCtlRegisterCallback(__int64, __int64, unsigned int *)
-func libSceNetCtl_sceNetCtlRegisterCallback() uintptr {
+func libSceNetCtl_sceNetCtlRegisterCallback(callback uintptr, arg uintptr, cidPtr *int32) uintptr {
+	if callback == 0 || cidPtr == nil {
+		logger.Printf("%-132s %s failed due to invalid callback or id pointer.\n",
+			emu.GlobalModuleManager.GetCallSiteText(),
+			color.Magenta.Sprint("sceNetCtlRegisterCallback"),
+		)
+		return SCE_NET_CTL_ERROR_INVALID_ADDR
+	}
+	*cidPtr = 0
+
 	return 0
 }
 

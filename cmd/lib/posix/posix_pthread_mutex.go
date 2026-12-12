@@ -146,6 +146,7 @@ func libScePosix_pthread_mutex_destroy(mutexHandlePtr *uintptr) uintptr {
 		)
 		return EFAULT
 	}
+	MutexRepo.Delete(mutexAddr)
 
 	logger.Printf("%-132s %s destroyed mutex %s.\n",
 		emu.GlobalModuleManager.GetCallSiteText(),

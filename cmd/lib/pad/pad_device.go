@@ -45,6 +45,9 @@ func padInputPressed(data *PadData) bool {
 		data.RightStick.X != 128 || data.RightStick.Y != 128
 }
 
+// padStickDeadZone approximates a DualShock 4's reported stick dead zone.
+const padStickDeadZone = 13
+
 // GetControllerInformation describes a standard local pad, connected when the slot has a device.
 func (d *PlayerDevice) GetControllerInformation(info *PadControllerInformation) {
 	info.Connected = input.Connected(d.Slot)
@@ -54,8 +57,12 @@ func (d *PlayerDevice) GetControllerInformation(info *PadControllerInformation) 
 	}
 	info.ConnectionType = 0 // Local
 	info.DeviceClass = 0    // Standard
-	info.StickInfo.DeadZoneLeft = 0
-	info.StickInfo.DeadZoneRight = 0
+
+	// Real pads report a nonzero dead zone and games divide by the axis
+	// magnitude once it exceeds that; the host stick
+	// mapping applies its own dead zone, so this only needs to be nonzero.
+	info.StickInfo.DeadZoneLeft = padStickDeadZone
+	info.StickInfo.DeadZoneRight = padStickDeadZone
 	info.TouchPadInfo.ResolutionX = 1920
 	info.TouchPadInfo.ResolutionY = 900
 	info.TouchPadInfo.PixelDensity = 44.0

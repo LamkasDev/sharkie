@@ -178,9 +178,12 @@ func RegisterKernelStubs() {
 
 	// Rwlock functions.
 	elf.RegisterStub("libkernel", "scePthreadRwlockInit", libKernel_scePthreadRwlockInit)
+	elf.RegisterStub("libkernel", "scePthreadRwlockDestroy", libKernel_scePthreadRwlockDestroy)
 	elf.RegisterStub("libkernel", "scePthreadRwlockRdlock", libKernel_scePthreadRwlockRdlock)
 	elf.RegisterStub("libkernel", "scePthreadRwlockWrlock", libKernel_scePthreadRwlockWrlock)
 	elf.RegisterStub("libkernel", "scePthreadRwlockUnlock", libKernel_scePthreadRwlockUnlock)
+	elf.RegisterStub("libkernel", "scePthreadRwlockTryrdlock", libKernel_scePthreadRwlockTryrdlock)
+	elf.RegisterStub("libkernel", "scePthreadRwlockTrywrlock", libKernel_scePthreadRwlockTrywrlock)
 
 	// Key functions.
 	elf.RegisterStub("libkernel", "scePthreadKeyCreate", libKernel_scePthreadKeyCreate)

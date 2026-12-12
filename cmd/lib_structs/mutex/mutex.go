@@ -4,29 +4,18 @@ import "sync"
 
 var (
 	// MutexRepo maps guest addresses (uintptr) to host mutexes (*sync.Mutex).
-	MutexRepo = map[uintptr]*sync.Mutex{}
+	MutexRepo sync.Map
 
-	// MutexLock protects MutexRepo, so multiple threads can look up locks safely.
-	MutexLock sync.RWMutex
+	// MutexLock serializes static mutex initialization in guest memory.
+	MutexLock sync.Mutex
 )
 
 // GetMutex retrieves or creates Go sync.Mutex corresponding to a guest address.
 func GetMutex(guestAddress uintptr) *sync.Mutex {
-	MutexLock.RLock()
-	mutex, ok := MutexRepo[guestAddress]
-	MutexLock.RUnlock()
-	if ok {
-		return mutex
+	if mutex, ok := MutexRepo.Load(guestAddress); ok {
+		return mutex.(*sync.Mutex)
 	}
+	mutex, _ := MutexRepo.LoadOrStore(guestAddress, &sync.Mutex{})
 
-	// Create new mutex.
-	MutexLock.Lock()
-	defer MutexLock.Unlock()
-	if mutex, ok = MutexRepo[guestAddress]; ok {
-		return mutex
-	}
-
-	mutex = &sync.Mutex{}
-	MutexRepo[guestAddress] = mutex
-	return mutex
+	return mutex.(*sync.Mutex)
 }

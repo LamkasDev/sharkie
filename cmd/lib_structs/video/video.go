@@ -68,10 +68,23 @@ func NewVideoOutHandle(id uint32) *VideoOutHandle {
 	}
 }
 
+// SubmitFlip counts a flip as pending and queues it for the next vblank.
 func (vh *VideoOutHandle) SubmitFlip(flip *VideoOutFlip) {
+	vh.ReserveFlip()
+	vh.SubmitReservedFlip(flip)
+}
+
+// ReserveFlip counts a flip as pending before its rendering has completed.
+// Games pace buffer reuse on the pending count, so an EOP flip must be
+// counted when it is submitted, not once the GPU reaches it.
+func (vh *VideoOutHandle) ReserveFlip() {
 	vh.FlipStatus.GcQueueNumber++
 	vh.FlipStatus.FlipPendingNumber++
 	vh.FlipStatus.SubmitTsc = uint64(ReadTsc())
+}
+
+// SubmitReservedFlip queues a flip already counted by ReserveFlip.
+func (vh *VideoOutHandle) SubmitReservedFlip(flip *VideoOutFlip) {
 	vh.NextFlip <- flip
 }
 

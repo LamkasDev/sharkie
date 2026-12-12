@@ -33,6 +33,7 @@ func libKernel_sceKernelReleaseDirectMemory(start uintptr, length uint64) uintpt
 		}
 	}
 	structs.GlobalMemoryManager.ReleaseDirect(start, uintptr(length))
+	HookFreeMemoryVulkan(start, length)
 
 	logger.Printf("%-132s %s released %s bytes at %s (unmapped %s ranges).\n",
 		emu.GlobalModuleManager.GetCallSiteText(),

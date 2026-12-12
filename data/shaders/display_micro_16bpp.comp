@@ -1,0 +1,82 @@
+// Display micro-tiling for 16bpp texels. Each invocation converts one 32-bit word and
+// gathers its texels from the other buffer, so detiling and retiling never race on partial words.
+
+#version 450
+
+layout (local_size_x = 32, local_size_y = 1, local_size_z = 1) in;
+
+#define GLOBAL_ID_X (gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * (gl_NumWorkGroups.x * gl_WorkGroupSize.x))
+
+layout(std430, binding = 0) buffer input_buf {
+    uint in_data[];
+};
+layout(std430, binding = 1) buffer output_buf {
+    uint out_data[];
+};
+
+layout(push_constant) uniform image_info {
+    uint num_levels;
+    uint pitch;
+    uint height;
+    uint c0;
+    uint c1;
+    uint is_retile;
+} info;
+
+#define BPP                 (16u)
+#define MICRO_TILE_DIM      (8u)
+#define TEXELS_PER_TILE     (64u)
+#define TEXELS_PER_WORD     (32u / BPP)
+#define TEXEL_MASK          ((1u << BPP) - 1u)
+
+// Display micro-tile element order for 16bpp: x0, x1, x2, y0, y1, y2 (AddrLib), row-major in the tile.
+uint microIndex(uint x, uint y) {
+    return x | (y << 3);
+}
+
+// Returns the in-tile coordinate of element index i.
+uvec2 microCoord(uint i) {
+    return uvec2(i & 7u, i >> 3);
+}
+
+// Reads texel i of the input buffer.
+uint readTexel(uint i) {
+    return (in_data[i / TEXELS_PER_WORD] >> ((i % TEXELS_PER_WORD) * BPP)) & TEXEL_MASK;
+}
+
+// Returns the tiled texel index of linear texel (x, y) in slice z.
+uint tiledIndex(uint x, uint y, uint z) {
+    uint tile = (y / MICRO_TILE_DIM) * info.c0 + x / MICRO_TILE_DIM;
+    return (z * info.c1 + tile) * TEXELS_PER_TILE + microIndex(x % MICRO_TILE_DIM, y % MICRO_TILE_DIM);
+}
+
+// Returns the linear texel index of tiled texel i.
+uint linearIndex(uint i) {
+    uint z = i / (info.c1 * TEXELS_PER_TILE);
+    uint tile = (i / TEXELS_PER_TILE) % info.c1;
+    uvec2 xy = microCoord(i % TEXELS_PER_TILE);
+    uint x = (tile % info.c0) * MICRO_TILE_DIM + xy.x;
+    uint y = (tile / info.c0) * MICRO_TILE_DIM + xy.y;
+    return (z * info.height + y) * info.pitch + x;
+}
+
+void main() {
+    uint first = GLOBAL_ID_X * TEXELS_PER_WORD;
+    uint word = 0u;
+    for (uint k = 0u; k < TEXELS_PER_WORD; ++k) {
+        uint texel = first + k;
+        uint source;
+        if (info.is_retile == 1u) {
+            // The output is tiled: gather from the linear input.
+            source = linearIndex(texel);
+        } else {
+            // The output is linear: gather from the tiled input.
+            uint x = texel % info.pitch;
+            uint y = (texel / info.pitch) % info.height;
+            uint z = texel / (info.pitch * info.height);
+            source = tiledIndex(x, y, z);
+        }
+        word |= readTexel(source) << (k * BPP);
+    }
+    out_data[GLOBAL_ID_X] = word;
+}

@@ -92,7 +92,16 @@ const (
 type FileOperation int32
 
 const (
+	F_GETFD = FileOperation(1)
+	F_SETFD = FileOperation(2)
 	F_GETFL = FileOperation(3)
+	F_SETFL = FileOperation(4)
+)
+
+// FileStatusFlags are the open flags F_GETFL reports, and of those, F_SETFL may change FileSettableFlags.
+const (
+	FileStatusFlags   = O_ACCMODE | O_NONBLOCK | O_APPEND | O_ASYNC | O_FSYNC
+	FileSettableFlags = O_NONBLOCK | O_APPEND | O_ASYNC | O_FSYNC
 )
 
 func ParseFileMode(modeStr string) (FileFlags, FileMode, LibcFileMode, error) {

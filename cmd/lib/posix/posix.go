@@ -101,9 +101,12 @@ func RegisterPosixStubs() {
 
 	// Rwlock functions.
 	RegisterPosixStub("pthread_rwlock_init", libScePosix_pthread_rwlock_init)
+	RegisterPosixStub("pthread_rwlock_destroy", libScePosix_pthread_rwlock_destroy)
 	RegisterPosixStub("pthread_rwlock_rdlock", libScePosix_pthread_rwlock_rdlock)
 	RegisterPosixStub("pthread_rwlock_wrlock", libScePosix_pthread_rwlock_wrlock)
 	RegisterPosixStub("pthread_rwlock_unlock", libScePosix_pthread_rwlock_unlock)
+	RegisterPosixStub("pthread_rwlock_tryrdlock", libScePosix_pthread_rwlock_tryrdlock)
+	RegisterPosixStub("pthread_rwlock_trywrlock", libScePosix_pthread_rwlock_trywrlock)
 
 	// IO functions.
 	RegisterPosixStub("open", libScePosix_open)

@@ -14,29 +14,18 @@ func NewGuestRWLock() *GuestRWLock {
 
 var (
 	// RwlockRepo maps guest addresses (uintptr) to host rwlocks (*GuestRWLock).
-	RwlockRepo = map[uintptr]*GuestRWLock{}
+	RwlockRepo sync.Map
 
-	// RwlockLock protects RwlockRepo, so multiple threads can look up locks safely.
-	RwlockLock sync.RWMutex
+	// RwlockLock serializes static rwlock initialization in guest memory.
+	RwlockLock sync.Mutex
 )
 
 // GetRwlock retrieves or creates Go GuestRWLock corresponding to a guest address.
 func GetRwlock(guestAddress uintptr) *GuestRWLock {
-	RwlockLock.RLock()
-	rwlock, ok := RwlockRepo[guestAddress]
-	RwlockLock.RUnlock()
-	if ok {
-		return rwlock
+	if rwlock, ok := RwlockRepo.Load(guestAddress); ok {
+		return rwlock.(*GuestRWLock)
 	}
+	rwlock, _ := RwlockRepo.LoadOrStore(guestAddress, NewGuestRWLock())
 
-	// Create new rwlock.
-	RwlockLock.Lock()
-	defer RwlockLock.Unlock()
-	if rwlock, ok = RwlockRepo[guestAddress]; ok {
-		return rwlock
-	}
-
-	rwlock = NewGuestRWLock()
-	RwlockRepo[guestAddress] = rwlock
-	return rwlock
+	return rwlock.(*GuestRWLock)
 }

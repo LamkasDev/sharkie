@@ -10,10 +10,13 @@ package vulkan
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/micro_32bpp.comp -o ../../data/shaders/detile_micro_32bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/micro_64bpp.comp -o ../../data/shaders/detile_micro_64bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/micro_128bpp.comp -o ../../data/shaders/detile_micro_128bpp.spv
+//go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_8bpp.comp -o ../../data/shaders/detile_display_micro_8bpp.spv
+//go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_16bpp.comp -o ../../data/shaders/detile_display_micro_16bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_32bpp.comp -o ../../data/shaders/detile_display_micro_32bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/display_micro_64bpp.comp -o ../../data/shaders/detile_display_micro_64bpp.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/thick_micro.comp -o ../../data/shaders/detile_thick_micro.spv
 //go:generate glslc --target-env=vulkan1.2 ../../data/shaders/thin_macro.comp -o ../../data/shaders/detile_thin_macro.spv
+//go:generate glslc --target-env=vulkan1.2 -DDISPLAY_MICRO ../../data/shaders/thin_macro.comp -o ../../data/shaders/detile_display_thin_macro.spv
 
 import (
 	"fmt"
@@ -94,6 +97,9 @@ func DetilePoolsLow(frame uint64, margin int) bool {
 func detileShaderKey(bpp int, tilingIndex uint8) string {
 	if tilingIndex == 14 && (bpp == 4 || bpp == 8 || bpp == 16) {
 		return "thin_macro"
+	}
+	if tilingIndex == 10 && (bpp == 4 || bpp == 8 || bpp == 16) {
+		return "display_thin_macro"
 	}
 	modeStr := "macro"
 	if usesDisplayMicroTiling(tilingIndex) {

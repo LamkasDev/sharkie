@@ -11,8 +11,8 @@ import (
 )
 
 var (
-	// Guest admission and closing the GC gate must be atomic with respect to
-	// each other. gcMutex serializes collectors and module-loading GC windows.
+	// guestEntryMutex guards gcDone and the gate transitions; guest admission
+	// itself is lock-free. gcMutex serializes collectors and module-loading GC windows.
 	guestEntryMutex sync.Mutex
 	gcMutex         sync.Mutex
 	gcTickerOnce    sync.Once
@@ -135,11 +135,24 @@ func CheckAndRunGC() {
 	updateHeapGoal()
 }
 
+// GuestEnter admits the calling thread back into guest code, waiting while
+// a collection or the PM4 walker's fence holds the gate closed.
 func GuestEnter() {
 	if GuestEnterCallback != nil {
 		GuestEnterCallback()
 	}
 	for {
+		// Publish the entry before checking the gate. A collector stores
+		// GCInProgress before reading ActiveGuestThreads, so with sequentially
+		// consistent atomics one side always sees the other, and the common
+		// path never touches guestEntryMutex.
+		ActiveGuestThreads.Add(1)
+		if !GCInProgress.Load() && !GCFence.Load() {
+			return
+		}
+		backOutOfGuest()
+
+		// gcDone is only stable under guestEntryMutex.
 		guestEntryMutex.Lock()
 		if GCInProgress.Load() {
 			done := gcDone
@@ -147,13 +160,20 @@ func GuestEnter() {
 			<-done
 			continue
 		}
-		if !GCFence.Load() {
-			ActiveGuestThreads.Add(1)
-			guestEntryMutex.Unlock()
-			return
-		}
 		guestEntryMutex.Unlock()
 		runtime.Gosched()
+	}
+}
+
+// backOutOfGuest withdraws a refused entry and wakes a collector that may
+// have seen it.
+func backOutOfGuest() {
+	ActiveGuestThreads.Add(-1)
+	if GCInProgress.Load() {
+		select {
+		case guestParked <- struct{}{}:
+		default:
+		}
 	}
 }
 

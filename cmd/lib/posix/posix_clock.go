@@ -134,3 +134,18 @@ func libScePosix_gettimeofday(timevalue *Timevalue, timezone *Timezone) uintptr 
 	}
 	return 0
 }
+
+// ClockDeadline converts an absolute time on a guest clock to host time.
+// Monotonic and uptime clocks count from TscStartTime (like clock_gettime).
+func ClockDeadline(clockId ClockId, timestamp *Timestamp) time.Time {
+	switch clockId {
+	case ClockIdMonotonic, ClockIdMonotonicFast, ClockIdMonotonicPrecise,
+		ClockIdUptime, ClockIdUptimeFast, ClockIdUptimePrecise:
+		// Clamp "wait forever" deadlines that would overflow a Duration.
+		seconds := min(timestamp.Seconds, int64(100*365*24*3600))
+		offset := time.Duration(seconds)*time.Second + time.Duration(timestamp.Nanoseconds)
+		return TscStartTime.Add(offset)
+	default:
+		return time.Unix(timestamp.Seconds, timestamp.Nanoseconds)
+	}
+}

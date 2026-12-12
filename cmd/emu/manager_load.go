@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"log"
 	"path/filepath"
-	"strings"
 
 	"github.com/LamkasDev/sharkie/cmd/asm"
 	"github.com/LamkasDev/sharkie/cmd/config"
@@ -82,6 +81,9 @@ func (m *ModuleManager) loadModuleLocked(pathOrName string, force bool) (*elf.El
 	return loadedModule, nil
 }
 
+// ErrModuleNotFound means no module file exists for a requested name.
+var ErrModuleNotFound = errors.New("could not find module")
+
 // _RecursiveLoadModule loads a module and dependencies without linking.
 func (m *ModuleManager) _RecursiveLoadModule(pathOrName string, force bool) (*elf.Elf, error) {
 	// Check if module is loaded already.
@@ -92,11 +94,7 @@ func (m *ModuleManager) _RecursiveLoadModule(pathOrName string, force bool) (*el
 	// Get module path.
 	modulePath := m.GetModulePath(pathOrName)
 	if modulePath == nil {
-		if strings.Contains(pathOrName, "libSceNpToolkit.") {
-			logger.Printf("failed to find libSceNpToolkit...")
-			return nil, nil
-		}
-		return nil, errors.New(fmt.Sprintf("could not find module %s", pathOrName))
+		return nil, fmt.Errorf("%w %s", ErrModuleNotFound, pathOrName)
 	}
 
 	// Read module binary.
@@ -154,8 +152,15 @@ func (m *ModuleManager) _RecursiveLoadModule(pathOrName string, force bool) (*el
 		if !force && !IsBootModule(neededName) {
 			continue
 		}
+		// Like the console's loader, a missing dependency leaves its imports unresolved instead of failing the load.
 		if _, err = m._RecursiveLoadModule(needed, true); err != nil {
-			return nil, err
+			if !errors.Is(err, ErrModuleNotFound) {
+				return nil, err
+			}
+			logger.Printf("%s needs %s, which was not found; its imports stay unresolved.\n",
+				color.Blue.Sprint(module.Name),
+				color.Yellow.Sprint(needed),
+			)
 		}
 	}
 

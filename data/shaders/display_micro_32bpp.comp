@@ -24,15 +24,16 @@ layout(push_constant) uniform image_info {
     uint is_retile;
 } info;
 
+// Display micro-tile element order for 32bpp: x0, x1, y0, x2, y1, y2 (AddrLib).
 const uint lut_32bpp[16] = {
-    0x05040100, 0x0d0c0908,
-    0x07060302, 0x0f0e0b0a,
-    0x15141110, 0x1d1c1918,
-    0x17161312, 0x1f1e1b1a,
-    0x25242120, 0x2d2c2928,
-    0x27262322, 0x2f2e2b2a,
-    0x35343130, 0x3d3c3938,
-    0x37363332, 0x3f3e3b3a,
+    0x03020100, 0x0b0a0908,
+    0x07060504, 0x0f0e0d0c,
+    0x13121110, 0x1b1a1918,
+    0x17161514, 0x1f1e1d1c,
+    0x23222120, 0x2b2a2928,
+    0x27262524, 0x2f2e2d2c,
+    0x33323130, 0x3b3a3938,
+    0x37363534, 0x3f3e3d3c,
 };
 
 #define MICRO_TILE_DIM      (8)

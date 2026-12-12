@@ -290,8 +290,8 @@ func libScePosix_pthread_cond_timedwait(condHandlePtr, mutexHandlePtr *uintptr, 
 	cond := (*PthreadCond)(unsafe.Pointer(condAddr))
 	hostCond := GetCond(condAddr)
 
-	// Calculate actual timeout from absolute time.
-	targetTime := time.Unix(int64(timestamp.Seconds), int64(timestamp.Nanoseconds))
+	// Calculate actual timeout from absolute time on the cond's clock.
+	targetTime := ClockDeadline(cond.ClockId, timestamp)
 	timeout := time.Until(targetTime)
 	if timeout <= 0 {
 		if logger.LogSyncingFail {

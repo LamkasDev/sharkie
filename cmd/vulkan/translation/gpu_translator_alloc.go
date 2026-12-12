@@ -54,15 +54,64 @@ func (t *GpuTranslator) installDirectMemoryHooks() {
 		defer t.directAllocationsMutex.Unlock()
 		t.removeDirectMapping(addr)
 	}
-	HookFreeMemoryVulkan = func(offset uintptr) {
-		t.directAllocationsMutex.Lock()
-		defer t.directAllocationsMutex.Unlock()
-		if alloc, ok := t.directAllocations[offset]; ok {
-			t.releaseDirectAllocation(alloc)
-			delete(t.directAllocations, offset)
-			t.removeDirectMappingsOf(alloc.Buffer)
-		}
+	HookFreeMemoryVulkan = t.freeDirectMemory
+}
+
+// freeDirectMemory drops the allocations based inside a released physical
+// range. Their memory is destroyed now when no GPU work can reference it,
+// otherwise once in-flight GPU work has finished.
+func (t *GpuTranslator) freeDirectMemory(start uintptr, length uint64) {
+	freed := t.unindexDirectAllocations(start, start+uintptr(length))
+	if len(freed) == 0 {
+		return
 	}
+
+	// Lookups happen under WorkMutex after a frame is marked active, so an
+	// idle renderer cannot still hold these unindexed allocations. Games that
+	// stream assets before their first submit would otherwise pile them up.
+	if t.WorkMutex.TryLock() {
+		if t.framesInFlight.Load() == 0 {
+			for _, alloc := range freed {
+				t.releaseDirectAllocation(alloc)
+			}
+			t.WorkMutex.Unlock()
+
+			return
+		}
+		t.WorkMutex.Unlock()
+	}
+	for _, alloc := range freed {
+		t.handles.DeferDestroyFunction(func() {
+			t.releaseDirectAllocation(alloc)
+		})
+	}
+}
+
+// unindexDirectAllocations removes and returns the allocations based in [start, end).
+func (t *GpuTranslator) unindexDirectAllocations(start, end uintptr) []DirectAllocation {
+	t.directAllocationsMutex.Lock()
+	defer t.directAllocationsMutex.Unlock()
+	var freed []DirectAllocation
+	for offset, alloc := range t.directAllocations {
+		if offset < start || offset >= end {
+			continue
+		}
+		delete(t.directAllocations, offset)
+		t.removeDirectMappingsOf(alloc.Buffer)
+		freed = append(freed, alloc)
+	}
+
+	return freed
+}
+
+// BeginFrameWork marks a guest frame as translating or executing on the GPU.
+func (t *GpuTranslator) BeginFrameWork() {
+	t.framesInFlight.Add(1)
+}
+
+// EndFrameWork marks a frame's GPU work as complete.
+func (t *GpuTranslator) EndFrameWork() {
+	t.framesInFlight.Add(-1)
 }
 
 // removeDirectMappingsOf drops the mappings of a buffer that are still

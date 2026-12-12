@@ -150,6 +150,7 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 
 		// Translate command streams.
 		r.GpuTranslator.WorkMutex.Lock()
+		r.GpuTranslator.BeginFrameWork()
 		r.GpuTranslator.ResetFrameState(ringWork.Number)
 		if IsDumpRequested() {
 			r.GpuTranslator.EnableDebugDump(ringWork.Number)
@@ -167,6 +168,7 @@ func (r *Renderer) ConsumeRingWork(done chan struct{}) {
 		r.GpuTranslator.SubmitCommandBuffers()
 		r.GpuTranslator.WorkMutex.Lock()
 		r.Handles.FlushDeferredDestruction()
+		r.GpuTranslator.EndFrameWork()
 		r.GpuTranslator.WorkMutex.Unlock()
 
 		// Signal that we're done.

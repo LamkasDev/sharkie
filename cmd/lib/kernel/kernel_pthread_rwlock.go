@@ -48,3 +48,36 @@ func libKernel_scePthreadRwlockUnlock(rwlockHandlePtr *uintptr) uintptr {
 
 	return 0
 }
+
+// 0x0000000000013DB0
+// __int64 scePthreadRwlockDestroy()
+func libKernel_scePthreadRwlockDestroy(rwlockHandlePtr *uintptr) uintptr {
+	err := posix.Pthread_rwlock_destroy(rwlockHandlePtr)
+	if err != 0 {
+		return err - SonyErrorOffset
+	}
+
+	return 0
+}
+
+// 0x0000000000013E30
+// __int64 scePthreadRwlockTryrdlock()
+func libKernel_scePthreadRwlockTryrdlock(rwlockHandlePtr *uintptr) uintptr {
+	err := posix.Pthread_rwlock_tryrdlock(rwlockHandlePtr)
+	if err != 0 {
+		return err - SonyErrorOffset
+	}
+
+	return 0
+}
+
+// 0x0000000000013E50
+// __int64 scePthreadRwlockTrywrlock()
+func libKernel_scePthreadRwlockTrywrlock(rwlockHandlePtr *uintptr) uintptr {
+	err := posix.Pthread_rwlock_trywrlock(rwlockHandlePtr)
+	if err != 0 {
+		return err - SonyErrorOffset
+	}
+
+	return 0
+}

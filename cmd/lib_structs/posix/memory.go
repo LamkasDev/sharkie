@@ -30,7 +30,7 @@ var (
 	HookPrepareGuestWrite func(addr uintptr, size uintptr)
 
 	HookAllocateMemoryVulkan func(offset uintptr, length uint64)
-	HookFreeMemoryVulkan     func(offset uintptr)
+	HookFreeMemoryVulkan     func(start uintptr, length uint64)
 	HookMapMemoryVulkan      func(addr uintptr, length uint64, offset uintptr)
 	HookUnmapMemoryVulkan    func(addr uintptr)
 )

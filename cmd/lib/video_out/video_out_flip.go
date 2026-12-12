@@ -154,9 +154,10 @@ func libSceVideoOut_sceVideoOutSubmitEopFlip(rawHandle, bufferIndex, flipMode, f
 		return SCE_VIDEO_OUT_ERROR_INVALID_INDEX
 	}
 
-	// Ask GPU to present new buffer.
+	// Ask GPU to present new buffer; the flip is pending from now on.
+	handle.ReserveFlip()
 	pendingEopFlips.submit(func() {
-		handle.SubmitFlip(&VideoOutFlip{
+		handle.SubmitReservedFlip(&VideoOutFlip{
 			BufferIndex: int32(bufferIndex),
 			FlipArg:     int64(flipArg),
 			GpuAddress:  buffer.GpuAddress,
