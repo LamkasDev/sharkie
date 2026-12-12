@@ -1,13 +1,10 @@
 package pad
 
 import (
-	"github.com/LamkasDev/sharkie/cmd/app"
-	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/pad"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/user"
 	"github.com/LamkasDev/sharkie/cmd/logger"
-	"github.com/elokore/glfw/v3.4/glfw"
 	"github.com/gookit/color"
 )
 
@@ -23,24 +20,20 @@ func libScePad_scePadInit() uintptr {
 // 0x0000000000000580
 // __int64 __fastcall scePadOpen(unsigned int, unsigned int, unsigned int, __m128)
 func libScePad_scePadOpen(userId UserId, padType, index, param uintptr) uintptr {
-	handle := GlobalPadEngine.CreateHandle()
-	if config.GlobalConfig != nil && config.GlobalConfig.InputMode == "controller" {
-		joystick := glfw.Joystick1
-		if joystick.Present() {
-			handle.Device = &ControllerDevice{
-				Joystick: joystick,
-			}
-		} else {
-			handle.Device = &KeyboardDevice{Window: app.GlobalApplication.Window}
-		}
-	} else {
-		handle.Device = &KeyboardDevice{Window: app.GlobalApplication.Window}
+	// Each user's pad is its player slot; unknown users get player 1's.
+	user := GlobalUserManager.GetUser(userId)
+	if user == nil {
+		user = GlobalUserManager.GetInitialUser()
 	}
+	handle := GlobalPadEngine.CreateHandle()
+	handle.Device = &PlayerDevice{Slot: user.Slot()}
 
-	logger.Printf("%-132s %s opened %s.\n",
+	logger.Printf("%-132s %s opened %s for user %s (player %d).\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
 		color.Magenta.Sprint("scePadOpen"),
 		color.Yellow.Sprintf("0x%X", handle.Id),
+		color.Green.Sprint(userId),
+		user.PlayerIndex,
 	)
 	return uintptr(handle.Id)
 }

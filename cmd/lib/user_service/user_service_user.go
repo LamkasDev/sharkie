@@ -1,6 +1,8 @@
 package user_service
 
 import (
+	"unsafe"
+
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/user"
@@ -56,10 +58,9 @@ func libSceUserService_sceUserServiceGetUserName(userId UserId, userNamePtr Cstr
 			color.Magenta.Sprint("sceUserServiceGetUserName"),
 			color.Yellow.Sprintf("0x%X", userId),
 		)
-		user = NewDefaultUser()
+		user = GlobalUserManager.GetInitialUser()
 	}
-	CString(userNamePtr, user.UserName)
-	// TODO: size check
+	CStringFixed(unsafe.Slice((*byte)(userNamePtr), size), user.UserName)
 
 	logger.Printf("%-132s %s returned %s.\n",
 		emu.GlobalModuleManager.GetCallSiteText(),
@@ -94,7 +95,7 @@ func libSceUserService_sceUserServiceGetUserColor(userId UserId, userColor *User
 			color.Magenta.Sprint("sceUserServiceGetUserColor"),
 			color.Green.Sprint(userId),
 		)
-		user = NewDefaultUser()
+		user = GlobalUserManager.GetInitialUser()
 	}
 	*userColor = user.UserColor
 

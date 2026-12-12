@@ -12,6 +12,7 @@ import (
 	"github.com/LamkasDev/sharkie/cmd/elf"
 	symbol "github.com/LamkasDev/sharkie/cmd/elf_symbol"
 	"github.com/LamkasDev/sharkie/cmd/emu"
+	"github.com/LamkasDev/sharkie/cmd/input"
 	"github.com/LamkasDev/sharkie/cmd/lib"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/app_content"
@@ -117,6 +118,7 @@ func SetupEmulatorGuest(gameNameOrPath string) error {
 	audio_out.SetupAudioOutputEngine()
 	av_player.SetupAvPlayerEngine()
 	pad.SetupPadEngine()
+	input.Apply(config.GlobalConfig.Players)
 
 	net.SetupNetConnectionInstance()
 	http.SetupHttpHandler()

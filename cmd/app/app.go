@@ -15,6 +15,7 @@ import (
 	"github.com/LamkasDev/cimgui-go-vulkan/imgui"
 	"github.com/LamkasDev/sharkie"
 	"github.com/LamkasDev/sharkie/cmd/config"
+	"github.com/LamkasDev/sharkie/cmd/input"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/LamkasDev/sharkie/cmd/renderer"
 	"github.com/LamkasDev/sharkie/cmd/vulkan"
@@ -67,6 +68,7 @@ func SetupApplication() error {
 	if !glfw.UpdateGamepadMappings(string(gameControllerDb)) {
 		return fmt.Errorf("failed mapping gamecontrollerdb.txt: %w", err)
 	}
+	input.SetupGamepadMappings()
 	vk.SetGetInstanceProcAddr(glfw.GetVulkanGetInstanceProcAddress())
 	if err := vk.Init(); err != nil {
 		return fmt.Errorf("vulkan init: %w", err)

@@ -23,14 +23,22 @@ type User struct {
 	LoggedIn    bool
 }
 
-func NewDefaultUser() *User {
+// FirstUserId is player 1's user ID; player N gets FirstUserId+N-1.
+const FirstUserId = UserId(1000)
+
+// NewSlotUser returns the user of a player slot (0-based), logged out.
+func NewSlotUser(slot int, name string) *User {
 	return &User{
-		UserId:      1000,
-		UserName:    "sharkie",
-		UserColor:   UserColorRed,
-		PlayerIndex: 1,
-		LoggedIn:    true,
+		UserId:      FirstUserId + UserId(slot),
+		UserName:    name,
+		UserColor:   UserColor(slot % 4),
+		PlayerIndex: uint8(slot + 1),
 	}
+}
+
+// Slot returns the user's player slot (0-based).
+func (user *User) Slot() int {
+	return int(user.PlayerIndex) - 1
 }
 
 const MaxLoginUsers = 4

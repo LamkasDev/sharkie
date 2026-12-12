@@ -11,11 +11,14 @@ import (
 )
 
 type Config struct {
-	LibraryDirectories []string `json:"library_directories"`
-	InputMode          string   `json:"input_mode"` // "keyboard" or "controller"
-	SyncGuestFlips     bool     `json:"sync_guest_flips"`
-	NetworkEnabled     bool     `json:"network_enabled"`
-	PackageMode        string   `json:"package_mode"` // PackageModeStream or PackageModeExtract
+	LibraryDirectories []string       `json:"library_directories"`
+	SyncGuestFlips     bool           `json:"sync_guest_flips"`
+	NetworkEnabled     bool           `json:"network_enabled"`
+	PackageMode        string         `json:"package_mode"` // PackageModeStream or PackageModeExtract
+	Players            []PlayerConfig `json:"players"`
+
+	// InputMode is the old single-player input setting, read only to migrate it into Players.
+	InputMode string `json:"input_mode,omitempty"`
 }
 
 const (
@@ -42,9 +45,9 @@ func NewDefaultConfig() (*Config, error) {
 
 	return &Config{
 		LibraryDirectories: []string{dataDir},
-		InputMode:          "keyboard",
 		NetworkEnabled:     true,
 		PackageMode:        PackageModeStream,
+		Players:            NewDefaultPlayers(),
 	}, nil
 }
 
@@ -97,6 +100,7 @@ func LoadConfig() error {
 	if err = json.Unmarshal(data, GlobalConfig); err != nil {
 		return err
 	}
+	GlobalConfig.normalizePlayers()
 
 	return nil
 }
