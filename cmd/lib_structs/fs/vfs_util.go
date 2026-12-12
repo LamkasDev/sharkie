@@ -88,7 +88,7 @@ func (node *Node) backingHostPath() (string, error) {
 	switch {
 	case node.hostPath != "":
 		return node.hostPath, nil
-	case node.image != nil:
+	case node.image != nil && node.image.hostPath != "":
 		return node.image.hostPath, nil
 	}
 

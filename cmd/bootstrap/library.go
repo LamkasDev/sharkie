@@ -3,12 +3,11 @@ package bootstrap
 import (
 	"fmt"
 	"io/fs"
-	"os"
 	"path/filepath"
 	"slices"
 
-	"github.com/LamkasDev/sharkie-pkg/cmd/pkg"
-	"github.com/LamkasDev/sharkie/cmd/lib_structs/psf"
+	"github.com/LamkasDev/sharkie/cmd/config"
+	"github.com/LamkasDev/sharkie/cmd/content"
 )
 
 type GameInfo struct {
@@ -16,84 +15,52 @@ type GameInfo struct {
 	Title    string
 	TitleId  string
 	IconPath *string
-	// IconData holds a package's icon, which has no path on disk.
 	IconData []byte
+
+	Version       string
+	UpdateVersion string
+	AddonCount    int
 }
 
-// GetLibraryGames scans a list of directories and returns a list of games.
-// Packages (.pkg) are listed unless a directory with the same title ID is.
+// GetLibraryGames scans a list of directories and returns a list of games
+// with the updates and DLC found for each. Packages (.pkg) are listed unless
+// a folder with the same title ID is.
 func GetLibraryGames(libraryDirs []string) ([]GameInfo, error) {
+	library := content.Scan(slices.Concat(libraryDirs, []string{config.GetAddonsDir()})...)
+	for _, scanError := range library.Errors {
+		fmt.Printf("failed to read %s\n", scanError)
+	}
+
 	var games []GameInfo
-	for _, libraryDir := range libraryDirs {
-		entries, err := os.ReadDir(libraryDir)
-		if err != nil {
-			continue
+	for _, game := range library.Games() {
+		gameInfo := GameInfo{
+			Path:       game.Path,
+			Title:      game.Title,
+			TitleId:    game.TitleId,
+			Version:    game.Version,
+			AddonCount: len(library.Addcont(game.TitleId)),
 		}
-		var pkgPaths []string
-		for _, entry := range entries {
-			entryPath := filepath.Join(libraryDir, entry.Name())
-			if !entry.IsDir() {
-				if pkg.IsPkgPath(entry.Name()) {
-					pkgPaths = append(pkgPaths, entryPath)
-				}
-				continue
-			}
-			paramSfoPath := filepath.Join(entryPath, "Sc0", "param.sfo")
-			if _, err = os.Stat(paramSfoPath); err != nil {
-				continue
-			}
-			psfData, err := psf.NewPsfFromPath(paramSfoPath)
-			if err != nil {
-				fmt.Printf("failed to read %s: %v\n", paramSfoPath, err)
-				continue
-			}
-			gameInfo := GameInfo{
-				Path: entryPath,
-			}
-			gameInfo.Title, _ = psfData.MapStrings["TITLE"]
-			gameInfo.TitleId, _ = psfData.MapStrings["TITLE_ID"]
-			iconPath := filepath.Join(entryPath, "Sc0", "icon0.png")
-			if _, err := os.Stat(iconPath); err == nil {
-				gameInfo.IconPath = &iconPath
-			}
-			games = append(games, gameInfo)
+		if patch := library.Patch(game.TitleId); patch != nil {
+			gameInfo.UpdateVersion = patch.Version
 		}
-		for _, pkgPath := range pkgPaths {
-			gameInfo, err := getPkgGameInfo(pkgPath)
-			if err != nil {
-				fmt.Printf("failed to read %s: %v\n", pkgPath, err)
-				continue
-			}
-			if slices.ContainsFunc(games, func(g GameInfo) bool { return g.TitleId == gameInfo.TitleId }) {
-				continue // Already extracted.
-			}
-			games = append(games, gameInfo)
-		}
+		loadGameIcon(game, &gameInfo)
+		games = append(games, gameInfo)
 	}
 
 	return games, nil
 }
 
-func getPkgGameInfo(pkgPath string) (GameInfo, error) {
-	p, err := pkg.Open(pkgPath)
+// loadGameIcon points a folder game at its icon file or reads a package's icon.
+func loadGameIcon(game *content.Source, gameInfo *GameInfo) {
+	if !game.IsPackage {
+		iconPath := filepath.Join(game.Path, game.SfoDir, "icon0.png")
+		gameInfo.IconPath = &iconPath
+		return
+	}
+	fsys, closePackage, err := game.Open()
 	if err != nil {
-		return GameInfo{}, err
+		return
 	}
-	defer p.Close()
-	data, err := p.ReadParamSfo()
-	if err != nil {
-		return GameInfo{}, err
-	}
-	psfData, err := psf.NewPsfFromData(data)
-	if err != nil {
-		return GameInfo{}, err
-	}
-	gameInfo := GameInfo{Path: pkgPath}
-	gameInfo.Title, _ = psfData.MapStrings["TITLE"]
-	gameInfo.TitleId, _ = psfData.MapStrings["TITLE_ID"]
-	if fsys, err := p.FS(); err == nil {
-		gameInfo.IconData, _ = fs.ReadFile(fsys, "Sc0/icon0.png")
-	}
-
-	return gameInfo, nil
+	defer closePackage()
+	gameInfo.IconData, _ = fs.ReadFile(fsys, game.SfoDir+"/icon0.png")
 }

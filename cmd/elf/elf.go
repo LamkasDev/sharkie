@@ -33,6 +33,7 @@ type Elf struct {
 	ModuleIndex uint64
 	Name        string
 	Path        string
+	Hash        string
 	Linked      bool
 	Initialized bool
 

@@ -13,13 +13,28 @@ var GlobalAppContentInstance *AppContentInstance
 type AppContentInstance struct {
 	IsInitialized bool
 	ParamSfo      *psf.Psf
-	AddcontInfo   []AppContentAddcontInfo
+	Addcont       []*AppContentAddcont
+}
+
+type AppContentAddcont struct {
+	Info       AppContentAddcontInfo
+	Addon      config.GameAddon
+	MountPoint string
+}
+
+// FindAddcont returns the DLC with an entitlement label or nil.
+func (instance *AppContentInstance) FindAddcont(label string) *AppContentAddcont {
+	for _, addcont := range instance.Addcont {
+		if addcont.Addon.Source.EntitlementLabel() == label {
+			return addcont
+		}
+	}
+
+	return nil
 }
 
 func NewAppContentInstance() *AppContentInstance {
-	instance := &AppContentInstance{
-		AddcontInfo: []AppContentAddcontInfo{},
-	}
+	instance := &AppContentInstance{}
 
 	// Load app metadata.
 	sfoPath := filepath.Join(config.GameDirectory, "Sc0", "param.sfo")

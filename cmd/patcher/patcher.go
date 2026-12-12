@@ -64,8 +64,10 @@ func (p *Patcher) Patch(e *elf.Elf) error {
 	} else {
 		patchDir = filepath.Join(config.GetGameCacheDir(), "patches")
 	}
-	patchPath := filepath.Join(patchDir, fmt.Sprintf("%s.patch", e.Name))
-	failedPatchPath := filepath.Join(patchDir, fmt.Sprintf("%s.failed_patch", e.Name))
+
+	// Offsets are only valid for the exact binary, which an update may replace.
+	patchPath := filepath.Join(patchDir, fmt.Sprintf("%s.%s.patch", e.Name, e.Hash))
+	failedPatchPath := filepath.Join(patchDir, fmt.Sprintf("%s.%s.failed_patch", e.Name, e.Hash))
 	if !p.ForceGenerate {
 		if _, err := os.Stat(patchPath); err == nil {
 			return p.PatchFast(e, patchPath, failedPatchPath)

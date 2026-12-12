@@ -22,15 +22,17 @@ type imageBacking struct {
 
 // child returns the backing of an entry inside this directory.
 func (image *imageBacking) child(name string) *imageBacking {
-	return &imageBacking{
-		fsys:     image.fsys,
-		name:     path.Join(image.name, name),
-		hostPath: filepath.Join(image.hostPath, name),
+	child := &imageBacking{fsys: image.fsys, name: path.Join(image.name, name)}
+	if image.hostPath != "" {
+		child.hostPath = filepath.Join(image.hostPath, name)
 	}
+
+	return child
 }
 
 // MountImage maps the directory root of a read-only fs.FS into the virtual
-// filesystem; hostPath is the host-style path that stands for that directory.
+// filesystem; hostPath is the host-style path that stands for that directory
+// or empty when it has none.
 func (fsys *FS) MountImage(path string, image fs.FS, root string, hostPath string) error {
 	if err := fsys.MkdirAll(path, 0777); err != nil {
 		return err

@@ -46,6 +46,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn())
 		}
+	case func(*AppContentMountPoint) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn((*AppContentMountPoint)(unsafe.Pointer(ctx.DI))))
+		}
 	case func(*AvPlayerInitData) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn((*AvPlayerInitData)(unsafe.Pointer(ctx.DI))))
@@ -576,6 +580,22 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), (*MouseData)(unsafe.Pointer(ctx.SI)), ctx.DX))
 		}
+	case func(uint32, *NpUnifiedEntitlementLabel) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), (*NpUnifiedEntitlementLabel)(unsafe.Pointer(ctx.SI))))
+		}
+	case func(uint32, *NpUnifiedEntitlementLabel, *AppContentAddcontInfo) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), (*NpUnifiedEntitlementLabel)(unsafe.Pointer(ctx.SI)), (*AppContentAddcontInfo)(unsafe.Pointer(ctx.DX))))
+		}
+	case func(uint32, *NpUnifiedEntitlementLabel, *AppContentMountPoint) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), (*NpUnifiedEntitlementLabel)(unsafe.Pointer(ctx.SI)), (*AppContentMountPoint)(unsafe.Pointer(ctx.DX))))
+		}
+	case func(uint32, *NpUnifiedEntitlementLabel, uintptr) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), (*NpUnifiedEntitlementLabel)(unsafe.Pointer(ctx.SI)), ctx.DX))
+		}
 	case func(uint32, *PadControllerInformation) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), (*PadControllerInformation)(unsafe.Pointer(ctx.SI))))
@@ -710,6 +730,10 @@ func CreateDispatcher(goFn any) asm.StubDispatcher {
 	case func(uint32, uintptr, *int8, *NpParentalControlInfo) uintptr:
 		return func(ctx *asm.RegContext) uintptr {
 			return uintptr(fn(uint32(ctx.DI), ctx.SI, (*int8)(unsafe.Pointer(ctx.DX)), (*NpParentalControlInfo)(unsafe.Pointer(ctx.CX))))
+		}
+	case func(uint32, uintptr, uint32, *uint32) uintptr:
+		return func(ctx *asm.RegContext) uintptr {
+			return uintptr(fn(uint32(ctx.DI), ctx.SI, uint32(ctx.DX), (*uint32)(unsafe.Pointer(ctx.CX))))
 		}
 	case func(uint32, uintptr, uint32, int32, uintptr, *uint32) uintptr:
 		return func(ctx *asm.RegContext) uintptr {

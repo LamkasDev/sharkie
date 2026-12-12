@@ -161,7 +161,7 @@ func GetDownloadDir() string {
 
 // ResolveGame resolves a game directory, a .pkg file (streamed, or extracted
 // next to it on first launch, per PackageMode) or either of those by name
-// inside a library directory.
+// inside a library directory, then attaches its update and DLC.
 func ResolveGame(arg string) error {
 	candidates := []string{arg}
 	if GlobalConfig != nil {
@@ -170,33 +170,45 @@ func ResolveGame(arg string) error {
 		}
 	}
 	for _, candidate := range candidates {
-		info, err := os.Stat(candidate)
+		found, err := resolveBaseGame(candidate)
 		if err != nil {
-			continue
+			return err
 		}
-		if info.IsDir() {
-			if isGameDirectory(candidate) {
-				GameDirectory = candidate
-				GameName = filepath.Base(candidate)
-				return nil
-			}
-			continue
-		}
-		if pkg.IsPkgPath(candidate) {
-			if GlobalConfig.GetPackageMode() == PackageModeStream {
-				return OpenGamePackage(candidate)
-			}
-			gameDir, err := InstallPkg(candidate)
-			if err != nil {
-				return err
-			}
-			GameDirectory = gameDir
-			GameName = filepath.Base(gameDir)
-			return nil
+		if found {
+			return attachGameContent(candidate)
 		}
 	}
 
 	return fmt.Errorf("could not resolve game: %s (checked direct path and library directories)", arg)
+}
+
+// resolveBaseGame sets up the game at path if it is a game directory or package.
+func resolveBaseGame(path string) (bool, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return false, nil
+	}
+	switch {
+	case info.IsDir():
+		if !isGameDirectory(path) {
+			return false, nil
+		}
+		GameDirectory = path
+		GameName = filepath.Base(path)
+	case !pkg.IsPkgPath(path):
+		return false, nil
+	case GlobalConfig.GetPackageMode() == PackageModeStream:
+		return true, openGamePackage(path)
+	default:
+		gameDir, err := InstallPkg(path)
+		if err != nil {
+			return false, err
+		}
+		GameDirectory = gameDir
+		GameName = filepath.Base(gameDir)
+	}
+
+	return true, nil
 }
 
 func isGameDirectory(dir string) bool {
@@ -211,8 +223,19 @@ func isGameDirectory(dir string) bool {
 
 // InstallPkg extracts a .pkg next to itself (once), printing progress and returns the game directory.
 func InstallPkg(pkgPath string) (string, error) {
+	gameDir, err := pkg.Install(pkgPath, filepath.Dir(pkgPath), extractProgress(pkgPath))
+	if err != nil {
+		return "", fmt.Errorf("install %s: %w", filepath.Base(pkgPath), err)
+	}
+
+	return gameDir, nil
+}
+
+// extractProgress prints a package's extraction progress in 10% steps.
+func extractProgress(pkgPath string) pkg.Progress {
 	lastPercent := int64(-1)
-	gameDir, err := pkg.Install(pkgPath, filepath.Dir(pkgPath), func(done, total int64, _ string) {
+
+	return func(done, total int64, _ string) {
 		if total <= 0 {
 			return
 		}
@@ -220,10 +243,5 @@ func InstallPkg(pkgPath string) (string, error) {
 			lastPercent = percent
 			fmt.Printf("Extracting %s... %d%%\n", filepath.Base(pkgPath), percent)
 		}
-	})
-	if err != nil {
-		return "", fmt.Errorf("install %s: %w", filepath.Base(pkgPath), err)
 	}
-
-	return gameDir, nil
 }

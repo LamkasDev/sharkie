@@ -1,14 +1,11 @@
 package app_content
 
 import (
-	"os"
-	"path/filepath"
-
 	"github.com/LamkasDev/sharkie/cmd/config"
 	"github.com/LamkasDev/sharkie/cmd/emu"
+	. "github.com/LamkasDev/sharkie/cmd/lib_structs"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/app_content"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
-	"github.com/LamkasDev/sharkie/cmd/lib_structs/psf"
 	"github.com/LamkasDev/sharkie/cmd/lib_structs/system_service"
 	"github.com/LamkasDev/sharkie/cmd/logger"
 	"github.com/gookit/color"
@@ -26,49 +23,19 @@ func libSceAppContent_sceAppContentInitialize(initParamPtr, bootParamPtr uintptr
 	}
 	GlobalAppContentInstance.IsInitialized = true
 
-	// Iterate addons and load their metadata.
-	addonsDir := config.GetGameAddonsDir()
-	if _, err := os.Stat(addonsDir); err == nil {
-		entries, _ := os.ReadDir(addonsDir)
-		for _, entry := range entries {
-			if !entry.IsDir() {
-				continue
-			}
-
-			dlcSfoPath := filepath.Join(addonsDir, entry.Name(), "sce_sys", "param.sfo")
-			dlcPsf, err := psf.NewPsfFromPath(dlcSfoPath)
-			if err != nil {
-				logger.Printf("Additional content folder %s has no param.sfo.\n", entry.Name())
-				continue
-			}
-
-			category := dlcPsf.MapStrings["CATEGORY"]
-			if len(category) >= 2 && category[:2] == "ac" {
-				contentId := dlcPsf.MapStrings["CONTENT_ID"]
-				if contentId == "" {
-					logger.Printf("Additional content %s param.sfo is missing CONTENT_ID.\n", entry.Name())
-					continue
-				}
-				if len(contentId) <= AppContentEntitlementLabelOffset {
-					logger.Printf("Additional content %s param.sfo has malformed CONTENT_ID.\n", entry.Name())
-					continue
-				}
-
-				entitlementId := contentId[AppContentEntitlementLabelOffset:]
-				info := AppContentAddcontInfo{
-					Status: AppContentAddcontDownloadStatusInstalled,
-				}
-				copy(info.EntitlementLabel.Data[:], entitlementId)
-
-				GlobalAppContentInstance.AddcontInfo = append(GlobalAppContentInstance.AddcontInfo, info)
-			} else {
-				logger.Printf("Additional content folder %s is not additional content.\n", entry.Name())
-			}
+	// Expose the DLC found next to the game; license-only DLC has no data to mount.
+	for _, addon := range config.GameAddons {
+		addcont := &AppContentAddcont{Addon: addon}
+		addcont.Info.Status = AppContentAddcontDownloadStatusInstalled
+		if !addon.HasData {
+			addcont.Info.Status = AppContentAddcontDownloadStatusNoExtraData
 		}
+		CStringFixed(addcont.Info.EntitlementLabel.Data[:], addon.Source.EntitlementLabel())
+		GlobalAppContentInstance.Addcont = append(GlobalAppContentInstance.Addcont, addcont)
 	}
 
 	// Send event.
-	if len(GlobalAppContentInstance.AddcontInfo) > 0 {
+	if len(GlobalAppContentInstance.Addcont) > 0 {
 		event := system_service.SystemServiceEvent{
 			Type: system_service.SystemServiceEventTypeEntitlementUpdate,
 		}

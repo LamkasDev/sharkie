@@ -8,8 +8,13 @@ import (
 )
 
 func RegisterAppContentStubs() {
-	elf.RegisterStub("libSceAppContent", "sceAppContentGetEntitlementKey", libSceAppContent_stub)
-	elf.RegisterStub("libSceAppContent", "sceAppContentGetAddcontInfoList", libSceAppContent_stub)
+	// Additional content (DLC) functions.
+	elf.RegisterStub("libSceAppContent", "sceAppContentGetAddcontInfoList", libSceAppContent_sceAppContentGetAddcontInfoList)
+	elf.RegisterStub("libSceAppContent", "sceAppContentGetAddcontInfo", libSceAppContent_sceAppContentGetAddcontInfo)
+	elf.RegisterStub("libSceAppContent", "sceAppContentAddcontMount", libSceAppContent_sceAppContentAddcontMount)
+	elf.RegisterStub("libSceAppContent", "sceAppContentAddcontUnmount", libSceAppContent_sceAppContentAddcontUnmount)
+	elf.RegisterStub("libSceAppContent", "sceAppContentGetEntitlementKey", libSceAppContent_sceAppContentGetEntitlementKey)
+	elf.RegisterStub("libSceAppContent", "sceAppContentAddcontEnqueueDownload", libSceAppContent_sceAppContentAddcontEnqueueDownload)
 
 	// Setup functions.
 	elf.RegisterStub("libSceAppContent", "sceAppContentInitialize", libSceAppContent_sceAppContentInitialize)

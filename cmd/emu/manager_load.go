@@ -1,6 +1,8 @@
 package emu
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -119,6 +121,8 @@ func (m *ModuleManager) _RecursiveLoadModule(pathOrName string, force bool) (*el
 	module := elf.NewElf(data)
 	module.ModuleIndex = moduleIndex
 	module.Path = *modulePath
+	dataHash := sha256.Sum256(data)
+	module.Hash = hex.EncodeToString(dataHash[:8])
 	m.Modules = append(m.Modules, module)
 
 	// We strip any extensions from pathOrName and module name; Sometimes module name and file name don't match.
