@@ -1,6 +1,8 @@
 package kernel
 
 import (
+	"sync"
+
 	"github.com/LamkasDev/sharkie/cmd/emu"
 	. "github.com/LamkasDev/sharkie/cmd/lib_structs/posix"
 	"github.com/LamkasDev/sharkie/cmd/logger"
@@ -23,6 +25,10 @@ func hostRangeClaimable(function string, address uintptr, size uint64) bool {
 
 	return false
 }
+
+// virtualPlacementMutex serializes guest address placement (hint checks, free
+// range searches) with the page-table update that claims the chosen range.
+var virtualPlacementMutex sync.Mutex
 
 // lowAddressLimit is where address hints stop being treated as low-memory requests;
 // titles that hint below it keep pointers in 32 bits (LuaJIT without GC64 needs its memory below 2 GiB).

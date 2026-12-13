@@ -32,6 +32,7 @@ func (t *GpuTranslator) Dispatch(frame uint64, dispatch *gpu.LiverpoolDispatch) 
 
 	pushData := t.basePushConstants(dispatch.UserDataHash, dispatch.ComputeShRsrc2, t.activeImageBases[imageTableRangeCompute])
 	pushData.AddressTranslationBase = t.activeTranslationBases[imageTableRangeCompute]
+	pushData.StorageSwapMask = t.activeStorageSwapMasks[imageTableRangeCompute]
 	block := spirvStructs.PackPushConstants(&pushData, nil)
 	vk.CmdPushConstants(t.commandBuffer.CommandBuffer, t.pipelineLayout, vulkan.PushConstantStageFlags,
 		0, spirvStructs.PushConstantsSize, unsafe.Pointer(&block))

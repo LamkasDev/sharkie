@@ -82,6 +82,11 @@ func libKernel_sceKernelMapFlexibleMemory(addrPtr uintptr, length uint64, prot, 
 	alignedAddr := addr & ^(uintptr(MemoryPageSize) - 1)
 	alignedSize := (length + MemoryPageSize - 1) & ^(MemoryPageSize - 1)
 
+	// Choosing an address and committing the mapping must not interleave
+	// with another thread's placement or both can take the same free range.
+	virtualPlacementMutex.Lock()
+	defer virtualPlacementMutex.Unlock()
+
 	// Get virtual address.
 	allocatedAddr := alignedAddr
 	if allocatedAddr == 0 {

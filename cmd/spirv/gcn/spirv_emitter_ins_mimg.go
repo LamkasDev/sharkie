@@ -495,6 +495,7 @@ func EmitMIMG(b *SpvBuilder, instr *gcnSpec.Instruction, ctx *SpirvBlockContext)
 				}
 			}
 		}
+		dataParts[0], dataParts[2] = storageRedBlueSwap(b, ctx, binding.BindingIndex, dataParts[0], dataParts[2])
 		texel := b.EmitCompositeConstruct(typeV4Float, dataParts...)
 
 		// Image write.
@@ -919,6 +920,18 @@ func emitGetResinfo(b *SpvBuilder, details *gcnSpec.MimgDetails, ctx *SpirvBlock
 			vgprOffset++
 		}
 	}
+}
+
+// storageRedBlueSwap exchanges a store's X and Z values when the push
+// constant mask marks the binding's storage view as lacking its T#'s R/B swap.
+func storageRedBlueSwap(b *SpvBuilder, ctx *SpirvBlockContext, binding uint32, x, z SpirvId) (SpirvId, SpirvId) {
+	if binding >= 32 {
+		return x, z
+	}
+	typeFloat := ctx.GetId(BlockContextIdTypeFloat)
+	swap := ctx.TestMask(b, ctx.LoadPushConstantValue(b, PushConstantStorageSwapMask), 1<<binding)
+
+	return b.EmitSelect(typeFloat, swap, z, x), b.EmitSelect(typeFloat, swap, x, z)
 }
 
 // storeMipLod picks image_store_mip's mip operand (the VGPR after the coordinates).

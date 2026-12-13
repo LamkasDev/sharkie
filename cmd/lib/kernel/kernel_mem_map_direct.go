@@ -105,6 +105,11 @@ func libKernel_sys_sceKernelMapDirectMemory(addrPtr uintptr, length uint64, prot
 	alignedAddr := addr & ^(addrAlignment - 1)
 	alignedSize := (length + uint64(addrAlignment) - 1) & ^(uint64(addrAlignment) - 1)
 
+	// Choosing an address and committing the mapping must not interleave
+	// with another thread's placement or both can take the same free range.
+	virtualPlacementMutex.Lock()
+	defer virtualPlacementMutex.Unlock()
+
 	// Get virtual address.
 	allocatedAddr := alignedAddr
 	if allocatedAddr == 0 {

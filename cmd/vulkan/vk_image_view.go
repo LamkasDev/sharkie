@@ -17,6 +17,11 @@ type VulkanImageView struct {
 	Image            *VulkanImage
 	ImageView        vk.ImageView
 	StorageImageView vk.ImageView
+
+	// StorageSwapsRedBlue reports that the storage view's byte order lacks
+	// the R/B exchange its T# selectors ask for (the device can't store the
+	// exchanged format), so image stores must exchange X and Z themselves.
+	StorageSwapsRedBlue bool
 }
 
 type VulkanImageViewRequest struct {
@@ -32,6 +37,7 @@ func CreateImageView(handles *VulkanHandles, request VulkanImageViewRequest) (*V
 		return nil, err
 	}
 	var storageImageView vk.ImageView
+	var storageSwapsRedBlue bool
 	isBlock := request.Descriptor.DataFormat >= gcn2.GcnDataFormatBC1 && request.Descriptor.DataFormat <= gcn2.GcnDataFormatBC7
 	if !isBlock && !IsDepthFormat(request.Image.ImageFormat) && request.Image.ImageUsage&vk.ImageUsageFlags(vk.ImageUsageStorageBit) != 0 {
 		storageImageView, err = CreateVkImageView(handles, request, true)
@@ -39,15 +45,17 @@ func CreateImageView(handles *VulkanHandles, request VulkanImageViewRequest) (*V
 			vk.DestroyImageView(handles.Device, imageView, nil)
 			return nil, err
 		}
+		_, storageSwapsRedBlue = storageViewByteOrder(handles, request, StorageImageFormat(request.Image.ImageFormat))
 	} else {
 		storageImageView = vk.NullImageView
 	}
 
 	return &VulkanImageView{
-		Descriptor:       request.Descriptor,
-		Image:            request.Image,
-		ImageView:        imageView,
-		StorageImageView: storageImageView,
+		Descriptor:          request.Descriptor,
+		Image:               request.Image,
+		ImageView:           imageView,
+		StorageImageView:    storageImageView,
+		StorageSwapsRedBlue: storageSwapsRedBlue,
 	}, nil
 }
 
@@ -55,7 +63,7 @@ func CreateVkImageView(handles *VulkanHandles, request VulkanImageViewRequest, s
 	components := imageViewComponentMapping(request, storageLayout)
 	format := request.Image.ImageFormat
 	if storageLayout {
-		format = storageViewByteOrder(handles, request, StorageImageFormat(format))
+		format, _ = storageViewByteOrder(handles, request, StorageImageFormat(format))
 	}
 	if !request.IsSurface && !request.ForPresentation {
 		format = ShaderViewFormat(format)
@@ -158,29 +166,31 @@ func (view *VulkanImageView) Destroy(device vk.Device) {
 // matches the T#: an image store applies the inverse of its X/Z selectors, so
 // a Z,Y,X,W descriptor writes blue to the first byte. Storage views cannot
 // swizzle, so the R/B-exchanged format of the same class carries the swap.
-func storageViewByteOrder(handles *VulkanHandles, request VulkanImageViewRequest, format vk.Format) vk.Format {
+// When the device can't store that format, the image's own order is kept and
+// unswapped reports that the shader has to exchange red and blue instead.
+func storageViewByteOrder(handles *VulkanHandles, request VulkanImageViewRequest, format vk.Format) (_ vk.Format, unswapped bool) {
 	descriptor := request.Descriptor
 	if descriptor.DataFormat != gcn2.GcnDataFormat8_8_8_8 {
-		return format
+		return format, false
 	}
 	swapsRedBlue := descriptor.DstSelX == 6 && descriptor.DstSelZ == 4
 	if IsBgraFormat(format) == swapsRedBlue {
-		return format
+		return format, false
 	}
 	swapped, ok := RedBlueSwappedFormat(format)
 	if !ok {
-		return format
+		return format, false
 	}
 
-	// Keep the image's own order when the device can't store the other one.
+	// NVIDIA has no storage support for B8G8R8A8_UINT, for example.
 	var props vk.FormatProperties
 	vk.GetPhysicalDeviceFormatProperties(handles.PhysicalDevice, swapped, &props)
 	props.Deref()
 	if props.OptimalTilingFeatures&vk.FormatFeatureFlags(vk.FormatFeatureStorageImageBit) == 0 {
-		return format
+		return format, true
 	}
 
-	return swapped
+	return swapped, false
 }
 
 func imageViewAspect(request VulkanImageViewRequest) vk.ImageAspectFlags {

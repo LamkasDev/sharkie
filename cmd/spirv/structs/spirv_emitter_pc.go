@@ -29,6 +29,10 @@ type PushConstants struct {
 	// in the vertex shader for [-W, W] clip space.
 	VpZScale  float32
 	VpZOffset float32
+
+	// StorageSwapMask has a bit per image binding whose storage view can't
+	// carry the R/B exchange its T# asks for; stores to it swap X and Z.
+	StorageSwapMask uint32
 }
 
 // TODO: review
@@ -49,6 +53,7 @@ type PushConstantStage struct {
 	VteControl             uint32
 	ImageTableBase         uint32
 	AddressTranslationBase uint32
+	StorageSwapMask        uint32
 }
 
 // PushConstantBlock is the push constant memory every stage shares. Fields
@@ -121,17 +126,18 @@ func (p *PushConstants) stage() PushConstantStage {
 		VteControl:             p.VteControl,
 		ImageTableBase:         p.ImageTableBase,
 		AddressTranslationBase: p.AddressTranslationBase,
+		StorageSwapMask:        p.StorageSwapMask,
 	}
 }
 
 // PushConstantMemberOffsets returns the PushConstantBlock byte offset of each
 // PushConstants member in declaration order for a stage's shader.
-func PushConstantMemberOffsets(stage int) [16]uint32 {
+func PushConstantMemberOffsets(stage int) [17]uint32 {
 	var b PushConstantBlock
 	s := uint32(unsafe.Offsetof(b.Stages)) + uint32(stage)*uint32(unsafe.Sizeof(PushConstantStage{}))
 	var st PushConstantStage
 
-	return [16]uint32{
+	return [17]uint32{
 		uint32(unsafe.Offsetof(b.UserDataAddress)),
 		uint32(unsafe.Offsetof(b.OnionMemoryBaseAddress)),
 		uint32(unsafe.Offsetof(b.GarlicMemoryBaseAddress)),
@@ -148,6 +154,7 @@ func PushConstantMemberOffsets(stage int) [16]uint32 {
 		s + uint32(unsafe.Offsetof(st.AddressTranslationBase)),
 		uint32(unsafe.Offsetof(b.VpZScale)),
 		uint32(unsafe.Offsetof(b.VpZOffset)),
+		s + uint32(unsafe.Offsetof(st.StorageSwapMask)),
 	}
 }
 

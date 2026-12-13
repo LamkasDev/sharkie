@@ -34,6 +34,10 @@ type resourceBindingScratch struct {
 	// table range was written with sampled views only.
 	imageViews     []*vulkan.VulkanImageView
 	imagesReusable bool
+
+	// storageSwapMasks marks, per stage range, the storage bindings whose
+	// views lack their T#'s R/B exchange (see StorageSwapsRedBlue).
+	storageSwapMasks imageTableBases
 }
 
 // reset drops references to instructions, samplers and descriptor backing
@@ -67,6 +71,7 @@ func (s *resourceBindingScratch) reset() {
 	clear(s.imageViews)
 	s.imageViews = s.imageViews[:0]
 	s.imagesReusable = false
+	s.storageSwapMasks = imageTableBases{}
 }
 
 // resourceAccessCounts marks where one shader's accesses end in each slice.

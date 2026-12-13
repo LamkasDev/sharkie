@@ -142,7 +142,9 @@ func (t *GpuTranslator) setScissor(dynamicState *gpu.LiverpoolSetDynamicState) {
 		scissor = scissor.Intersect(decodeScissor(uint32(dynamicState.GenericScissorTl), dynamicState.GenericScissorBr, offsetX, offsetY))
 	}
 
-	// Vulkan needs a non-negative scissor; an empty one covers the target.
+	// Vulkan needs a non-negative scissor. An empty one stays empty; the
+	// hardware rejects every pixel and games draw letterbox bars with
+	// zero-area scissors.
 	targetWidth, targetHeight := int32(maxViewportExtent), int32(maxViewportExtent)
 	if width, height, ok := t.primaryTargetExtent(); ok {
 		targetWidth, targetHeight = int32(width), int32(height)
@@ -152,9 +154,6 @@ func (t *GpuTranslator) setScissor(dynamicState *gpu.LiverpoolSetDynamicState) {
 	rect := vk.Rect2D{
 		Offset: vk.Offset2D{X: x1, Y: y1},
 		Extent: vk.Extent2D{Width: uint32(max(0, x2-x1)), Height: uint32(max(0, y2-y1))},
-	}
-	if rect.Extent.Width == 0 || rect.Extent.Height == 0 {
-		rect = vk.Rect2D{Extent: vk.Extent2D{Width: uint32(targetWidth), Height: uint32(targetHeight)}}
 	}
 	if t.recordedDynamicState.scissor.update(scissorKey(rect)) {
 		vulkan.CmdSetScissor(t.commandBuffer.CommandBuffer, rect)

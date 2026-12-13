@@ -329,4 +329,5 @@ const (
 	PushConstantAddressTranslationBase  = 13
 	PushConstantVpZScale                = 14
 	PushConstantVpZOffset               = 15
+	PushConstantStorageSwapMask         = 16
 )

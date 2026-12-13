@@ -174,6 +174,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 	//  uint_t AddressTranslationBase;
 	//  float_t VpZScale;
 	//  float_t VpZOffset;
+	//  uint_t StorageSwapMask;
 	// }
 	typePc := b.EmitTypeStruct(
 		typePtrPsbUint, typeUint64, typeUint64, typeUint64,
@@ -181,6 +182,7 @@ func NewSpirvShader(shader *GcnShader, ctx SpirvShaderContext) (*SpirvShader, er
 		typeFloat, typeFloat, typeFloat, typeFloat,
 		typeUint, typeUint,
 		typeFloat, typeFloat,
+		typeUint,
 	)
 	typePtrPcPsbUint := b.EmitTypePointer(spec.SpvStoragePushConstant, typePtrPsbUint)
 	typePtrPcUint64 := b.EmitTypePointer(spec.SpvStoragePushConstant, typeUint64)

@@ -25,6 +25,7 @@ type boundResources struct {
 	globalSet        vk.DescriptorSet
 	imageBases       imageTableBases
 	translationBases imageTableBases
+	storageSwapMasks imageTableBases
 }
 
 // BindResources translates a draw's or dispatch's shaders and binds the
@@ -62,6 +63,7 @@ func (t *GpuTranslator) BindResources(frame uint64, bind *gpu.LiverpoolBindResou
 	t.activeComputeStoreBufferTargets = resources.storeBufferTargets
 	for _, r := range scratch.layoutRanges {
 		t.activeImageBases[r] = resources.imageBases[r]
+		t.activeStorageSwapMasks[r] = resources.storageSwapMasks[r]
 	}
 	t.activeTranslationBases = resources.translationBases
 	t.bindDescriptorSets(frame, resources)
@@ -162,6 +164,7 @@ func (t *GpuTranslator) bindResolvedResources(scratch *resourceBindingScratch) (
 		globalSet:          globalSet,
 		imageBases:         imageBases,
 		translationBases:   translationBases,
+		storageSwapMasks:   scratch.storageSwapMasks,
 	}, nil
 }
 
@@ -301,6 +304,9 @@ func (t *GpuTranslator) writeImageDescriptors(scratch *resourceBindingScratch, b
 		if storage {
 			view.Image.BarrierComputeStorageWrite(t.commandBuffer, view.Mips())
 			storageView = view
+			if view.StorageSwapsRedBlue && binding.BindingIndex < 32 {
+				scratch.storageSwapMasks[scratch.imageRanges[i]] |= 1 << binding.BindingIndex
+			}
 		} else {
 			view.Image.BarrierSampledRead(t.commandBuffer, view.Mips())
 			sampledView = view

@@ -215,6 +215,9 @@ type translationState struct {
 	// Image table bases of the last bind of each stage range.
 	activeImageBases imageTableBases
 
+	// Storage R/B swap masks of the last bind of each stage range.
+	activeStorageSwapMasks imageTableBases
+
 	// Address translation region bases of the last bind, per stage range.
 	activeTranslationBases imageTableBases
 

@@ -329,7 +329,7 @@ func (ctx *SpirvBlockContext) LoadPushConstantValue(b *SpvBuilder, i uint32) Spi
 		valType = ctx.GetId(BlockContextIdTypeUint64)
 		ptrType = ctx.GetId(BlockContextIdPtrPcUint64)
 	case PushConstantUserSgprCount, PushConstantShaderRsrc2, PushConstantVteControl, PushConstantClipControl, PushConstantImageTableBase,
-		PushConstantAddressTranslationBase:
+		PushConstantAddressTranslationBase, PushConstantStorageSwapMask:
 		valType = ctx.GetId(BlockContextIdTypeUint)
 		ptrType = ctx.GetId(BlockContextIdPtrPcUint)
 	case PushConstantVpXScale, PushConstantVpXOffset, PushConstantVpYScale, PushConstantVpYOffset,
